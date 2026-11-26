@@ -85,6 +85,7 @@ h1, h2, h3 { font-family: var(--display); color: var(--fg); text-wrap: balance; 
 .button.small { padding: 8px 14px; font-size: 0.94rem; margin-left: 8px; }
 
 /* Hero */
+.hero-band { overflow: clip; }
 .hero { text-align: center; padding-top: 48px; padding-bottom: 120px; }
 .hero-icon { width: 72px; margin: 0 auto 28px; }
 h1 { font-size: clamp(3.25rem, 9vw, 7rem); font-weight: 700; line-height: 0.95; letter-spacing: -0.045em; }
@@ -97,16 +98,17 @@ h1 { font-size: clamp(3.25rem, 9vw, 7rem); font-weight: 700; line-height: 0.95; 
 /* Sections */
 .section { padding-top: var(--section); }
 main > .section:last-child { padding-bottom: var(--section); }
-h2 { font-size: clamp(2.25rem, 4vw, 3.5rem); font-weight: 700; line-height: 1.02; letter-spacing: -0.035em; }
-.body-lg { font-size: 1.15rem; color: var(--muted); max-width: 30em; margin-top: 20px; }
+h2 { font-size: clamp(2.25rem, 4vw, 3.5rem); font-weight: 700; line-height: 1.04; letter-spacing: -0.03em; }
+p { text-wrap: pretty; }
+.body-lg { font-size: 1.15rem; color: var(--muted); max-width: 46ch; margin-top: 20px; }
 
 /* How it works: sticky real frames */
 .seq { display: grid; grid-template-columns: 1fr 380px; gap: 96px; }
-.seq-title { font-size: clamp(2.5rem, 5.5vw, 4.25rem); letter-spacing: -0.04em; line-height: 1; }
+.seq-title { font-size: clamp(2.5rem, 5.5vw, 4.25rem); letter-spacing: -0.035em; line-height: 1; }
 .step { padding: 56px 0 0 28px; border-left: 2px solid var(--border); transition: opacity .25s ease, border-color .25s ease; }
-.js .step:not(.on) { opacity: .3; }
+.js .step:not(.on) { opacity: .5; }
 .step.on { border-color: var(--accent); }
-.num { font: 500 0.85rem/1 var(--mono); color: var(--accent); margin-bottom: 14px; }
+.num { font: 500 0.82rem/1 var(--mono); letter-spacing: .08em; color: var(--accent); margin-bottom: 14px; }
 .step h3 { font-size: 2.5rem; font-weight: 700; letter-spacing: -0.035em; line-height: 1.05; }
 .step-text { font-size: 1.15rem; color: var(--muted); max-width: 22em; margin-top: 12px; }
 .step-shot { display: none; }
@@ -127,21 +129,21 @@ html:not(.js) .seq { grid-template-columns: 1fr; }
 html:not(.js) .step-shot { display: block; margin-top: 24px; border-radius: 24px; width: 100%; max-width: 420px; }
 
 /* Phone screenshots: framed by their own background so content clears the corners. */
-.phone-cut { max-height: 560px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
 .phone { width: 340px; padding: 14px; background: var(--shot); border-radius: 36px; border: 1px solid #2c313a; box-shadow: 0 40px 80px -40px rgba(0, 0, 0, .45); }
 
 .split { display: grid; grid-template-columns: 1fr auto; gap: 96px; align-items: center; }
+.split.flip { grid-template-columns: auto 1fr; }
+.split.flip .split-copy { order: 2; }
 
 /* Linux */
-.linux { display: grid; grid-template-columns: 1fr 600px; gap: 72px; align-items: center; }
-.hotkey { display: flex; align-items: center; gap: 16px; color: var(--muted); font-size: 1.15rem; margin-top: 40px; }
+.linux { display: grid; grid-template-columns: 1fr auto; gap: 72px; align-items: center; }
+.keycap { text-align: center; padding-right: 40px; }
+.keycap .mono { color: var(--muted); margin-top: 22px; letter-spacing: .12em; text-transform: uppercase; font-size: .78rem; }
 kbd {
-  font: 500 1.5rem/1 var(--mono); color: var(--fg);
-  background: var(--card); border: 1px solid var(--border); border-bottom-width: 4px;
-  border-radius: 12px; padding: 12px 18px;
+  display: inline-block; font: 500 clamp(3.5rem, 8vw, 6.5rem)/1 var(--mono); letter-spacing: -0.02em; color: var(--fg);
+  background: var(--card); border: 1px solid var(--border); border-bottom-width: 8px;
+  border-radius: 28px; padding: 40px 56px; box-shadow: 0 30px 60px -30px rgba(0, 0, 0, .35);
 }
-.desk-wrap { border-radius: 18px; overflow: hidden; }
-.desk { border-radius: 18px; border: 1px solid #2c313a; box-shadow: 0 40px 80px -40px rgba(0, 0, 0, .5); }
 
 /* Privacy */
 .privacy { display: grid; grid-template-columns: 1fr auto; gap: 96px; align-items: center; }
@@ -153,7 +155,7 @@ kbd {
 .where-text { color: var(--muted); margin-top: 6px; }
 .where .mono { margin-top: 14px; color: var(--fg); opacity: 0.8; }
 
-.also { margin-top: 40px; color: var(--muted); }
+.also { margin-top: 40px; }
 
 /* Download band bookends the hero */
 .download { padding-top: 120px; padding-bottom: 56px; }
@@ -165,11 +167,11 @@ kbd {
 .dl-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .coming { margin-top: 40px; color: var(--muted); }
 .chips { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 10px; }
-.chips li { border: 1px dashed var(--border); border-radius: 999px; padding: 6px 14px; color: var(--muted); }
+.chips li { border: 1px dashed color-mix(in srgb, var(--fg) 22%, transparent); border-radius: 999px; padding: 7px 14px; color: color-mix(in srgb, var(--fg) 78%, transparent); }
 .maker { margin-top: 96px; padding-top: 32px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 32px; font-size: 0.95rem; color: var(--muted); }
 .maker a { font-weight: 600; }
 .maker-name { color: var(--fg); }
-.maker .mono { margin-left: 6px; }
+.maker-line { font-size: 1rem; }
 .maker-links { display: flex; gap: 20px; }
 
 @media (max-width: 1000px) {
@@ -177,8 +179,9 @@ kbd {
   .seq-stage { display: none; }
   .js .step { min-height: 0; padding-top: 56px; }
   .step-shot { display: block !important; margin-top: 24px; border-radius: 24px; width: 100%; max-width: 420px; }
-  .linux, .privacy, .split { grid-template-columns: 1fr; gap: 48px; }
-  .desk { width: 100%; }
+  .linux, .privacy, .split, .split.flip { grid-template-columns: 1fr; gap: 48px; }
+  .split.flip .split-copy { order: 0; }
+  .keycap { text-align: left; padding: 0; }
   .hero-pill { right: 0; }
   .js .step { opacity: 1 !important; border-color: var(--border); }
 }
@@ -192,10 +195,9 @@ kbd {
   main > .section:last-child { padding-bottom: 96px; }
   .step h3 { font-size: 2rem; }
   .phone { width: 100%; max-width: 300px; border-radius: 30px; padding: 10px; margin-inline: auto; }
-  .desk { width: 170%; max-width: none; }
   .hero-pill { width: 220px; right: 8px; bottom: -28px; border-radius: 16px; }
   .step-shot { max-width: 280px !important; margin-inline: auto; }
-  kbd { font-size: 1.75rem; padding: 14px 20px; }
+  kbd { padding: 28px 36px; border-radius: 22px; }
   .where { grid-template-columns: 1fr; gap: 28px; }
   .where > div { padding: 0; border-left: 0; }
   .downloads { grid-template-columns: 1fr; }
