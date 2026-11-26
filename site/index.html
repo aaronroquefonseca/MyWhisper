@@ -47,11 +47,11 @@
     </div>
     <!-- Real screen recording of the released Android app (v1.4.0) dictating into Google Messages. -->
     <figure class="hero-video">
-      <video autoplay muted loop playsinline preload="auto" poster="assets/video/dictate-poster.jpg" width="1080" height="400" aria-label="Screen recording: tapping MyWhisper's floating button in a chat, speaking, and the reply being typed into the message field">
+      <video autoplay muted loop playsinline preload="auto" poster="assets/video/dictate-poster.jpg" width="1080" height="368" aria-label="Screen recording: tapping MyWhisper's floating button in a chat, speaking, and the reply being typed into the message field">
         <source src="assets/video/dictate.webm" type="video/webm">
         <source src="assets/video/dictate.mp4" type="video/mp4">
       </video>
-      <figcaption class="mono">Real recording · Android · Google Messages</figcaption>
+      <figcaption>Real recording · Android · Google Messages</figcaption>
     </figure>
   </section>
 </div>
@@ -59,7 +59,8 @@
 <main>
   <div class="tint"><section id="how" class="section wrap seq">
     <div class="seq-steps">
-      <h2 class="seq-title">How it works on Android</h2>
+      <p class="kicker">On Android</p>
+      <h2 class="seq-title">How it works</h2>
       <div class="step on" data-step="0">
         <p class="num">01</p>
         <h3>Ready.</h3>
@@ -74,12 +75,18 @@
       </div>
       <div class="step" data-step="2">
         <p class="num">03</p>
+        <h3>It types.</h3>
+        <p class="step-text">Your words land in the field, ready to send. Nothing to copy or paste.</p>
+        <img class="step-shot" src="assets/seq/typed.webp" alt="The dictated reply typed into the message field: Yes, I'll be there at 8. Should I bring anything?" width="1080" height="582" loading="lazy">
+      </div>
+      <div class="step" data-step="3">
+        <p class="num">04</p>
         <h3>Or hold.</h3>
         <p class="step-text">Release to send. Slide up to lock it on, slide down to cancel.</p>
         <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="1080" height="582" loading="lazy">
       </div>
-      <div class="step" data-step="3">
-        <p class="num">04</p>
+      <div class="step" data-step="4">
+        <p class="num">05</p>
         <h3>Or keep it tiny.</h3>
         <p class="step-text">Five sizes, down to extra small, so it never covers what you are reading.</p>
         <img class="step-shot" src="assets/seq/small.webp" alt="Floating button at its extra small size" width="1080" height="582" loading="lazy">
@@ -90,6 +97,7 @@
         <div class="seq-frame-wrap">
           <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="1080" height="582">
+          <img class="seq-frame" src="assets/seq/typed.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/small.webp" alt="" width="1080" height="582">
         </div>
@@ -104,12 +112,12 @@
     </div>
     <div class="phones">
       <figure>
-        <img class="phone" src="assets/android/button-appearance.webp" alt="Floating button settings: size from XS to XL, extra small mode and idle behavior" width="720" height="1600" loading="lazy">
-        <figcaption><span class="mono">01</span> Five sizes, XS to XL, and what it does when idle.</figcaption>
+        <img class="phone" src="assets/android/button-appearance.webp" alt="Floating button settings: size from XS to XL, extra small mode and idle behavior" width="720" height="1060" loading="lazy">
+        <figcaption><span class="cap-num">01</span> Five sizes, XS to XL, plus idle behavior.</figcaption>
       </figure>
       <figure>
-        <img class="phone" src="assets/android/activity.webp" alt="Activity tab: words spoken, words per minute, dictation count, streak and speaking activity heatmap" width="720" height="1600" loading="lazy">
-        <figcaption><span class="mono">02</span> Words spoken, words per minute, streak.</figcaption>
+        <img class="phone" src="assets/android/activity.webp" alt="Activity tab: words spoken, words per minute, dictation count, streak and speaking activity heatmap" width="720" height="1000" loading="lazy">
+        <figcaption><span class="cap-num">02</span> Words spoken, words per minute, streak.</figcaption>
       </figure>
     </div>
   </section>
@@ -121,8 +129,8 @@
       <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history, and the dictionary teaches it the names you use.</p>
     </div>
     <div class="keycap" aria-label="Default shortcut: hold F13">
-      <kbd>F13</kbd>
-      <p class="mono">hold · talk · release</p>
+      <kbd><span>F13</span></kbd>
+      <p class="keycap-cap">Hold · talk · release</p>
     </div>
   </section>
 
@@ -130,29 +138,31 @@
     <div class="privacy-copy">
       <h2>Your audio, your&nbsp;call.</h2>
       <p class="body-lg">Pick where speech becomes text, per device. List several in order and the next one takes over if one fails.</p>
-      <div class="where">
-        <div>
-          <p class="where-tag">On device</p>
-          <p class="where-word">This machine</p>
-          <p class="where-text">Nothing leaves it.</p>
-          <p class="mono names"><span>whisper</span> <span>sherpa-onnx</span> <span>Parakeet</span></p>
-        </div>
-        <div>
-          <p class="where-tag">LAN</p>
-          <p class="where-word">Your server</p>
-          <p class="where-text">One box serves every device.</p>
-          <p class="mono names"><span>OpenAI-compatible</span> <span>sherpa ws</span></p>
-        </div>
-        <div>
-          <p class="where-tag">Internet</p>
-          <p class="where-word">Cloud</p>
-          <p class="where-text">With your own API key.</p>
-          <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
-        </div>
-      </div>
-      <ul class="chips mono also"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
     </div>
     <img class="phone" src="assets/android/providers.webp" alt="Providers tab on Android: language auto-detect and a provider chain with a home Whisper server" width="720" height="1600" loading="lazy">
+    <div class="privacy-row">
+        <div class="where">
+          <div>
+            <p class="where-tag">On device</p>
+            <p class="where-word">This machine</p>
+            <p class="where-text">Nothing leaves it.</p>
+            <p class="mono names"><span>whisper</span> <span>sherpa-onnx</span> <span>Parakeet</span></p>
+          </div>
+          <div>
+            <p class="where-tag">LAN</p>
+            <p class="where-word">Your server</p>
+            <p class="where-text">One box serves every device.</p>
+            <p class="mono names"><span>OpenAI-compatible</span> <span>sherpa ws</span></p>
+          </div>
+          <div>
+            <p class="where-tag">Internet</p>
+            <p class="where-word">Cloud</p>
+            <p class="where-text">With your own API key.</p>
+            <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
+          </div>
+        </div>
+        <ul class="chips also"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
+    </div>
   </section>
 
 </main>
@@ -182,11 +192,11 @@
     </div>
     <div class="coming">
       <p>Coming next</p>
-      <ul class="chips mono"><li>iOS · in progress</li><li>macOS</li><li>Windows</li><li>MyWhisper Server · self-hosted models for all your devices</li></ul>
+      <ul class="chips"><li>iOS · in progress</li><li>macOS</li><li>Windows</li><li>Self-hosted server</li></ul>
     </div>
 
     <div class="maker">
-      <p class="maker-line">Designed, built and maintained by <a class="maker-name" href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca (@aaronroquefonseca)</a></p>
+      <p class="maker-line">Designed, built and maintained by <a class="maker-name" href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a></p>
       <p class="maker-links">
         <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a>
         <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a>
