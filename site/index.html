@@ -47,7 +47,10 @@
       <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper">View source</a>
     </div>
     <!-- Real crop from an Android screenshot; the band uses the screenshot's own background. -->
-    <img class="hero-pill" src="assets/seq/hero-pill.webp" alt="MyWhisper's floating button while recording: cancel, live voice bars, and confirm" width="240" height="80" fetchpriority="high">
+    <div class="hero-shot">
+      <img class="hero-desk" src="assets/desktop/list.webp" alt="MyWhisper on Linux: searchable history of recent dictations" width="600" height="330" fetchpriority="high">
+      <img class="hero-pill" src="assets/seq/hero-pill.webp" alt="MyWhisper on Android: the floating button recording, with cancel, live voice bars and confirm" width="240" height="80">
+    </div>
   </section>
 </div>
 
@@ -55,7 +58,7 @@
   <section id="how" class="section wrap seq">
     <div class="seq-steps">
       <h2 class="seq-title">How it works on Android</h2>
-      <div class="step" data-step="0">
+      <div class="step on" data-step="0">
         <p class="num">01</p>
         <h3>Ready.</h3>
         <p class="step-text">A small button waits next to the field you are typing in, in any app.</p>
@@ -88,7 +91,6 @@
           <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="290" height="280">
           <img class="seq-frame" src="assets/seq/small.webp" alt="" width="290" height="280">
         </div>
-        <ol class="rail"><li class="on">01</li><li>02</li><li>03</li><li>04</li></ol>
       </div>
     </div>
   </section>
@@ -98,17 +100,17 @@
       <h2>Tune every detail.</h2>
       <p class="body-lg">Button size and opacity, tap or hold, lock gestures, snooze. All of it in one plain settings screen.</p>
     </div>
-    <img class="phone" src="assets/android/dictation.webp" alt="Dictation tab with the floating button switch, appearance and microphone settings" width="540" height="1122">
+    <div class="phone-cut"><img class="phone" src="assets/android/dictation.webp" alt="Dictation tab with the floating button switch, appearance and microphone settings" width="540" height="1122"></div>
   </section>
 
   <!-- Desktop screenshot changes with the desktop redesign: swap only this section. -->
   <section id="linux" class="section wrap linux">
     <div class="linux-copy">
       <h2>One key, any&nbsp;window.</h2>
-      <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history you can copy from later.</p>
+      <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history, and the dictionary teaches it the names you use.</p>
       <p class="hotkey"><span>Hold</span> <kbd>F13</kbd></p>
     </div>
-    <img class="desk" src="assets/desktop/list.webp" alt="MyWhisper desktop app: searchable list of recent dictations with words per minute and copy buttons" width="600" height="330">
+    <div class="desk-wrap"><img class="desk" src="assets/desktop/list.webp" alt="MyWhisper desktop app: searchable list of recent dictations with words per minute and copy buttons" width="600" height="330"></div>
   </section>
 
   <section id="privacy" class="section wrap privacy">
@@ -135,18 +137,11 @@
           <p class="mono">OpenAI · Groq · Mistral · Gemini · Deepgram</p>
         </div>
       </div>
+      <p class="mono also">History encrypted with SQLCipher · LAN sync, no server · Optional LLM cleanup</p>
     </div>
     <img class="phone" src="assets/android/speech-providers.webp" alt="Speech provider chain on Android with a self-hosted Whisper server first" width="540" height="1122">
   </section>
 
-  <section class="section wrap">
-    <dl class="extras">
-      <div><dt>Encrypted history</dt><dd>Searchable, stored locally with SQLCipher.</dd></div>
-      <div><dt>Optional cleanup</dt><dd>A language model fixes punctuation. Off by default.</dd></div>
-      <div><dt>Dictionary and snippets</dt><dd>Teach it names. Expand spoken shortcuts.</dd></div>
-      <div><dt>Sync between devices</dt><dd>Over your local network, encrypted. No sync server.</dd></div>
-    </dl>
-  </section>
 </main>
 
 <div class="band download-band">
@@ -169,10 +164,13 @@
         </div>
       </div>
     </div>
-    <p class="coming">Coming next: iOS (in progress), macOS, Windows, and MyWhisper Server, a self-hosted server that runs the models for all your devices.</p>
+    <div class="coming">
+      <p>Coming next</p>
+      <ul class="chips mono"><li>iOS · in progress</li><li>macOS</li><li>Windows</li><li>MyWhisper Server · self-hosted models for all your devices</li></ul>
+    </div>
 
     <div class="maker">
-      <p>MyWhisper is designed, built and maintained by <a href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a>. Open source under the MIT license.</p>
+      <p>Designed, built and maintained by <a class="maker-name" href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a> <span class="mono">@aaronroquefonseca</span></p>
       <p class="maker-links">
         <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a>
         <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a>
@@ -186,14 +184,14 @@
   // Crossfade the sticky frame and rail to the step in the middle of the viewport.
   (function () {
     var frames = document.querySelectorAll('.seq-frame');
-    var rail = document.querySelectorAll('.rail li');
+    var steps = document.querySelectorAll('.step');
     if (!('IntersectionObserver' in window) || !frames.length) return;
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) {
         if (!e.isIntersecting) return;
         var i = +e.target.dataset.step;
         frames.forEach(function (f, j) { f.classList.toggle('on', i === j); });
-        rail.forEach(function (r, j) { r.classList.toggle('on', i === j); });
+        steps.forEach(function (r, j) { r.classList.toggle('on', i === j); });
       });
     }, { rootMargin: '-45% 0px -45% 0px' });
     document.querySelectorAll('.step').forEach(function (s) { io.observe(s); });
