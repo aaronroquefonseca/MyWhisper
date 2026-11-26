@@ -18,10 +18,10 @@
 /* Dark: the page itself is the screenshot surface, so bands and frames are seamless. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #181b21;
+    --bg: #1b1e24;
     --fg: #edf0f5;
     --muted: #aab3c2;
-    --card: #1f232a;
+    --card: #242830;
     --border: #353b46;
     --accent: #91b4ff;
     --accent-fg: #132343;
@@ -91,7 +91,7 @@ h1 { font-size: clamp(3.25rem, 9vw, 7rem); font-weight: 700; line-height: 0.95; 
 .lead { font-size: 1.2rem; color: var(--muted); max-width: 30em; margin: 20px auto 0; }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px; }
 .hero-video { width: min(680px, 100%); margin: 44px auto 0; }
-.hero-video video { display: block; width: 100%; height: auto; border-radius: 22px; background: #1b1f22; box-shadow: 0 0 0 1px rgb(255 255 255 / .09), 0 40px 90px -30px rgb(145 180 255 / .32); }
+.hero-video video { display: block; width: 100%; height: auto; border-radius: 22px; background: #1b1f22; box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 40px 90px -30px rgb(145 180 255 / .28); }
 .hero-video figcaption { margin-top: 14px; color: var(--muted); font-size: .85rem; }
 
 /* Sections */
@@ -102,10 +102,9 @@ p { text-wrap: pretty; }
 .body-lg { font-size: 1.15rem; color: var(--muted); max-width: 46ch; margin-top: 20px; }
 
 /* How it works: sticky real frames */
-.tint { background: color-mix(in srgb, var(--accent) 6%, var(--bg)); padding-bottom: var(--section); }
 .seq { display: grid; grid-template-columns: 1fr 640px; gap: 72px; }
 .kicker { color: var(--accent); font-weight: 600; font-size: .95rem; margin-bottom: 10px; }
-.seq-title { font-size: clamp(2.5rem, 5.5vw, 4.25rem); letter-spacing: -0.035em; line-height: 1; }
+.seq-title { font-size: clamp(2.25rem, 4vw, 3.5rem); letter-spacing: -0.03em; line-height: 1.04; }
 .step { padding: 56px 0 0 28px; border-left: 2px solid var(--border); transition: opacity .25s ease, border-color .25s ease; }
 .js .step:not(.on) { opacity: .38; }
 .step.on { border-color: var(--accent); }
@@ -135,14 +134,12 @@ html:not(.js) .step-shot { display: block; margin-top: 24px; border-radius: 24px
 /* Phone screenshots: framed by their own background so content clears the corners. */
 .phones { display: grid; grid-template-columns: 300px 300px; gap: 24px; }
 .phone { width: 300px; padding: 10px; background: var(--shot); border-radius: 36px; box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 40px 80px -40px rgba(0, 0, 0, .45); }
-@media (prefers-color-scheme: dark) { .phone { box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 30px 70px -20px rgb(145 180 255 / .18); } }
 
-.tune { text-align: center; }
-.tune .body-lg { margin-left: auto; margin-right: auto; }
-.tune .phones { justify-content: center; align-items: start; margin-top: 56px; grid-template-columns: 480px 420px; gap: 48px; }
+.tune { }
+.tune .phones { align-items: start; margin-top: 48px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
 .phones figure { margin: 0; }
 .crop { display: block; width: 100%; border-radius: 20px; box-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 30px 70px -30px rgba(0, 0, 0, .5); }
-@media (prefers-color-scheme: dark) { .crop { box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 30px 70px -20px rgb(145 180 255 / .16); } }
+@media (prefers-color-scheme: dark) { .crop { box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 24px 48px -24px rgb(0 0 0 / .6); } }
 .phones figcaption { margin-top: 18px; color: var(--muted); font-size: .95rem; text-align: left; }
 .cap-num { color: var(--accent); font-weight: 600; margin-right: 8px; font-feature-settings: 'tnum'; }
 .split { display: grid; grid-template-columns: 1fr auto; gap: 96px; align-items: center; }
@@ -155,9 +152,13 @@ html:not(.js) .step-shot { display: block; margin-top: 24px; border-radius: 24px
 #linux { padding-bottom: 24px; }
 .linux { gap: 40px !important; }
 .keyrow { display: flex; align-items: flex-end; justify-content: center; gap: 14px; }
-kbd.dim { opacity: .3; transform: scale(.62); transform-origin: bottom; margin-inline: -22px; }
+kbd.dim { opacity: .3; -webkit-mask-image: linear-gradient(90deg, transparent, #000 60%); mask-image: linear-gradient(90deg, transparent, #000 60%); }
+kbd.dim:last-child { -webkit-mask-image: linear-gradient(270deg, transparent, #000 60%); mask-image: linear-gradient(270deg, transparent, #000 60%); }
+.keyrow { padding-top: 12px; }
+kbd.dim span { font-size: 2rem; padding: 22px 22px 24px; border-radius: 18px; }
+kbd.dim { padding: 4px 5px 10px; border-radius: 22px; }
 kbd.dim span { animation: none; }
-.keycap-cap { color: var(--muted); margin-top: 22px; font-size: 1rem; }
+.keycap-cap { color: var(--muted); margin-top: 24px; font-size: 1.15rem; font-weight: 500; }
 @keyframes c1 { 0%, 4%, 22%, 100% { color: var(--muted); } 6%, 20% { color: var(--accent); } }
 @keyframes c2 { 0%, 20%, 45%, 100% { color: var(--muted); } 22%, 43% { color: var(--accent); } }
 @keyframes c3 { 0%, 43%, 62%, 100% { color: var(--muted); } 45%, 60% { color: var(--accent); } }
@@ -177,18 +178,17 @@ kbd span {
 }
 
 /* Privacy */
-.privacy { display: grid; grid-template-columns: 500px 1fr; gap: 72px; align-items: start; }
-.privacy-shot { margin: 8px 0 0; position: sticky; top: 96px; }
+.privacy { display: grid; grid-template-columns: 480px 1fr; gap: 72px; align-items: center; }
+.privacy-shot { margin: 0; }
 .privacy-shot figcaption { margin-top: 16px; color: var(--muted); font-size: .95rem; }
-.everywhere { margin-top: 28px; color: var(--muted); font-size: .95rem; }
+.everywhere { list-style: none; padding: 0; margin: 28px 0 0; display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font-size: .95rem; }
+.everywhere li::before { content: '✓'; color: var(--accent); margin-right: 8px; font-weight: 600; }
 .where { display: grid; grid-template-columns: 1fr; margin-top: 40px; }
-.where > div { padding: 22px 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: 210px 1fr; column-gap: 24px; }
-.where > div > * { grid-column: 2; }
-.where-tag, .where-word { grid-column: 1 !important; }
-.where-word { grid-row: 2; }
-.where-tag { grid-row: 1; }
-.where-text { grid-row: 1 / span 2; align-self: center; }
-.where .mono { grid-row: 3; }
+.where > div { padding: 20px 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: 170px 1fr; column-gap: 24px; align-items: baseline; }
+.where-tag { grid-column: 1; grid-row: 1; margin-bottom: 4px; }
+.where-word { grid-column: 1; grid-row: 2; }
+.where-text { grid-column: 2; grid-row: 2; margin-top: 0 !important; }
+.where .mono { grid-column: 2; grid-row: 3; margin-top: 8px; }
 .where-tag { font-weight: 600; font-size: .9rem; color: var(--accent); margin-bottom: 8px; }
 .where-word { font-family: var(--display); font-size: 1.75rem; font-weight: 700; letter-spacing: -0.025em; line-height: 1.15; }
 .where-text { color: var(--muted); margin-top: 6px; }
@@ -200,8 +200,8 @@ kbd span {
 .also { margin-top: 40px; }
 
 /* Download band bookends the hero */
-.download { padding-top: 120px; padding-bottom: 56px; }
-.downloads { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 48px; }
+.download { padding-top: 96px; padding-bottom: 56px; }
+.downloads { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 40px; }
 .dl { height: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 24px; padding: 36px; display: flex; flex-direction: column; align-items: flex-start; }
 .dl-meta { color: var(--muted); margin-bottom: 18px; }
 .dl h3 { font-size: 2rem; font-weight: 700; letter-spacing: -0.03em; }
@@ -223,6 +223,7 @@ kbd span {
   .js .step { min-height: 0; padding-top: 56px; }
   .step-shot { display: block !important; margin-top: 24px; border-radius: 20px; width: 100%; max-width: 520px; }
   .linux, .privacy, .split, .split.flip { grid-template-columns: 1fr; gap: 48px; }
+  .privacy-copy { order: -1; }
   .privacy-shot { position: static; }
   .tune .phones { grid-template-columns: 1fr 1fr; }
   .split.flip .split-copy { order: 0; }
@@ -239,6 +240,7 @@ kbd span {
   .step h3 { font-size: 2rem; }
   .phone { width: 100%; max-width: 300px; border-radius: 30px; padding: 10px; margin-inline: auto; }
   .step-shot { max-width: 100% !important; border-radius: 16px !important; }
+  .step[data-step="0"] .step-shot, .step[data-step="3"] .step-shot { display: none !important; }
   .tune .phones.snap { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 86%; overflow-x: auto; scroll-snap-type: x mandatory; gap: 14px; margin-inline: -16px; padding: 0 16px 8px; justify-content: start; }
   .tune .phones.snap figure { scroll-snap-align: center; }
   .hero-video { width: calc(100% + 16px); margin-left: -8px; }
