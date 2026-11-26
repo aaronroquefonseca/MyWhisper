@@ -51,7 +51,7 @@
         <source src="assets/video/dictate.webm" type="video/webm">
         <source src="assets/video/dictate.mp4" type="video/mp4">
       </video>
-      <figcaption>Real recording · Android · Google Messages</figcaption>
+      <figcaption>Real recording, trimmed · Android · Google Messages</figcaption>
     </figure>
   </section>
 </div>
@@ -100,6 +100,7 @@
           <img class="seq-frame" src="assets/seq/typed.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/small.webp" alt="" width="1080" height="582">
+          <span class="ring"></span>
         </div>
       </div>
     </div>
@@ -110,13 +111,13 @@
       <h2>Tune every detail.</h2>
       <p class="body-lg">Five button sizes, tap or hold, lock gestures, snooze. And an Activity tab with your words, speed and streak.</p>
     </div>
-    <div class="phones">
+    <div class="phones snap">
       <figure>
-        <img class="phone" src="assets/android/button-appearance.webp" alt="Floating button settings: size from XS to XL, extra small mode and idle behavior" width="720" height="1060" loading="lazy">
-        <figcaption><span class="cap-num">01</span> Five sizes, XS to XL, plus idle behavior.</figcaption>
+        <img class="crop" src="assets/android/button-appearance.webp" alt="Floating button size setting with a slider from XS to XL and a live preview" width="1080" height="686" loading="lazy">
+        <figcaption><span class="cap-num">01</span> Five sizes, XS to XL, with a live preview.</figcaption>
       </figure>
       <figure>
-        <img class="phone" src="assets/android/activity.webp" alt="Activity tab: words spoken, words per minute, dictation count, streak and speaking activity heatmap" width="720" height="1000" loading="lazy">
+        <img class="crop" src="assets/android/activity.webp" alt="Activity tab: 105 words spoken, 126 words per minute, 9 dictations, 1 day streak and a speaking activity heatmap" width="1080" height="1262" loading="lazy">
         <figcaption><span class="cap-num">02</span> Words spoken, words per minute, streak.</figcaption>
       </figure>
     </div>
@@ -129,19 +130,20 @@
       <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history, and the dictionary teaches it the names you use.</p>
     </div>
     <div class="keycap" aria-label="Default shortcut: hold F13">
-      <kbd><span>F13</span></kbd>
-      <p class="keycap-cap">Hold · talk · release</p>
+      <div class="keyrow" aria-hidden="true"><kbd class="dim"><span>F12</span></kbd><kbd class="main"><span>F13</span></kbd><kbd class="dim"><span>F14</span></kbd></div>
+      <p class="keycap-cap"><span class="c1">Hold</span> · <span class="c2">talk</span> · <span class="c3">release</span></p>
     </div>
   </section>
 
   <section id="privacy" class="section wrap privacy">
+    <figure class="privacy-shot">
+      <img class="crop" src="assets/android/providers.webp" alt="Provider chain on Android: a home Whisper server, tried first" width="1080" height="730" loading="lazy">
+      <figcaption>Providers are tried top to bottom. The first answer wins.</figcaption>
+    </figure>
     <div class="privacy-copy">
       <h2>Your audio, your&nbsp;call.</h2>
       <p class="body-lg">Pick where speech becomes text, per device. List several in order and the next one takes over if one fails.</p>
-    </div>
-    <img class="phone" src="assets/android/providers.webp" alt="Providers tab on Android: language auto-detect and a provider chain with a home Whisper server" width="720" height="1600" loading="lazy">
-    <div class="privacy-row">
-        <div class="where">
+      <div class="where">
           <div>
             <p class="where-tag">On device</p>
             <p class="where-word">This machine</p>
@@ -161,7 +163,7 @@
             <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
           </div>
         </div>
-        <ul class="chips also"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
+      <p class="everywhere">Everywhere: history encrypted with SQLCipher · LAN sync, no server · optional LLM cleanup</p>
     </div>
   </section>
 
