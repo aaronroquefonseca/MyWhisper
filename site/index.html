@@ -3,331 +3,164 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MyWhisper: private voice dictation for Linux and Android</title>
-  <meta name="description" content="Hold a key or tap a button, talk, and clean text lands wherever you type. Transcribe on your own device, your own server, or a cloud provider. Encrypted history, LAN sync, open source.">
+  <title>MyWhisper: voice dictation for Linux and Android</title>
+  <meta name="description" content="Hold a key or tap the floating button, talk, and the text is typed where your cursor is. Speech-to-text on your device, your own server, or a cloud provider. Open source.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b141f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#1b1e24" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="MyWhisper">
-  <meta property="og:title" content="MyWhisper: private voice dictation">
-  <meta property="og:description" content="Talk, and clean text lands wherever you type. Local, self-hosted, or cloud speech-to-text. Encrypted history and LAN sync across your devices.">
+  <meta property="og:title" content="MyWhisper: voice dictation for Linux and Android">
+  <meta property="og:description" content="Talk, and the text is typed where your cursor is. On your device, your own server, or a cloud provider. Open source.">
   <meta property="og:url" content="https://aaronroquefonseca.github.io/MyWhisper/">
   <meta property="og:image" content="https://aaronroquefonseca.github.io/MyWhisper/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="nav">
-  <div class="wrap nav-inner">
-    <a class="brand" href="./" aria-label="MyWhisper home">
-      <img src="assets/icon.svg" alt="" width="32" height="32">
-      <span class="brand-name">MyWhisper</span>
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>MyWhisper</span>
     </a>
     <nav aria-label="Sections">
-      <ul class="nav-links">
-        <li><a href="#how">How it works</a></li>
-        <li><a href="#privacy">Privacy</a></li>
-        <li><a href="#platforms">Platforms</a></li>
-        <li><a href="#server">Server</a></li>
-      </ul>
+      <a href="#android">Android</a>
+      <a href="#linux">Linux</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/aaronroquefonseca/MyWhisper">GitHub</a>
     </nav>
-    <a class="btn btn-ghost btn-sm" href="https://github.com/aaronroquefonseca/MyWhisper">
-      <svg class="gh" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-      GitHub
-    </a>
   </div>
 </header>
 
 <main id="main">
 
-  <!-- Hero -->
-  <section class="hero">
-    <div class="wrap hero-grid">
-      <div class="hero-copy">
-        <p class="eyebrow">Open source · Private by design</p>
-        <h1>Talk. Your words land wherever you type.</h1>
-        <p class="lead">Hold a shortcut on your desktop or tap a floating button on your phone, speak, and clean text appears in the app you are already using. You choose where the speech is transcribed: on your own device, on your own server, or with a cloud provider.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="#download">Download free</a>
-          <a class="btn btn-ghost" href="https://github.com/aaronroquefonseca/MyWhisper">View source</a>
+  <section class="hero wrap">
+    <div class="hero-copy">
+      <h1>Talk, and it types.</h1>
+      <p class="lead">Hold a key on your desktop or tap the floating button on your phone. Speak. The text is typed into whatever app has your cursor.</p>
+      <p class="lead dim">Speech-to-text runs on your device, on your own server, or with a cloud provider you choose. Open source, no account.</p>
+      <div class="actions">
+        <a class="button suggested" href="#download">Download</a>
+        <a class="button" href="https://github.com/aaronroquefonseca/MyWhisper">Source code</a>
+      </div>
+    </div>
+    <figure class="hero-phone">
+      <img src="assets/android/pill-recording.webp" alt="MyWhisper's floating button recording over a messaging app, with cancel, live level bars and a confirm button" width="540" height="1122" fetchpriority="high">
+    </figure>
+  </section>
+
+  <!-- Real crops from the Android app; no recreated UI. -->
+  <section id="android" class="section wrap">
+    <h2>A button that follows your keyboard</h2>
+    <p class="section-lead">On Android, MyWhisper puts a small button over any app when a text field is focused. Tap to dictate, or hold and release.</p>
+    <ul class="states">
+      <li>
+        <img src="assets/pill/ready.webp" alt="Floating button resting beside the conversation" width="540" height="300" loading="lazy">
+        <p><strong>Ready</strong><span>Sits beside the text field you are typing in.</span></p>
+      </li>
+      <li>
+        <img src="assets/pill/recording.webp" alt="Button expanded while recording, with cancel, level bars and confirm" width="540" height="300" loading="lazy">
+        <p><strong>Tap</strong><span>Opens with your voice level. Confirm or cancel.</span></p>
+      </li>
+      <li>
+        <img src="assets/pill/hold.webp" alt="Button held down, with a lock target above and a cancel target below" width="540" height="300" loading="lazy">
+        <p><strong>Hold</strong><span>Release to send. Slide up to lock, down to cancel.</span></p>
+      </li>
+      <li>
+        <img src="assets/pill/dot.webp" alt="Button reduced to a small dot at the screen edge" width="540" height="300" loading="lazy">
+        <p><strong>Idle</strong><span>Shrinks to a dot at the screen edge.</span></p>
+      </li>
+    </ul>
+
+    <div class="screens" role="region" aria-label="Android app screenshots" tabindex="0">
+      <figure><img src="assets/android/dictation.webp" alt="Dictation tab: floating button toggle, appearance, microphone behavior and app settings" width="540" height="1122" loading="lazy"><figcaption>Dictation</figcaption></figure>
+      <figure><img src="assets/android/voice.webp" alt="Voice tab: speech recognition and text cleanup settings" width="540" height="1122" loading="lazy"><figcaption>Voice</figcaption></figure>
+      <figure><img src="assets/android/speech-providers.webp" alt="Speech provider list with a self-hosted Whisper server" width="540" height="1122" loading="lazy"><figcaption>Speech providers</figcaption></figure>
+      <figure><img src="assets/android/library.webp" alt="Library tab: dictionary, history, activity and sync" width="540" height="1122" loading="lazy"><figcaption>Library</figcaption></figure>
+    </div>
+  </section>
+
+  <!-- Desktop screenshots change with the desktop redesign: swap only this section. -->
+  <section id="linux" class="section wrap">
+    <h2>A hotkey on Linux</h2>
+    <p class="section-lead">Hold a shortcut anywhere on Wayland or X11, talk, release. A small overlay shows that it is listening, and the text is typed into the focused window. The app keeps your history, dictionary and devices.</p>
+    <figure class="window">
+      <img src="assets/desktop/home.webp" alt="MyWhisper desktop app: dictation service status, shortcut hint and a searchable list of recent dictations" width="1280" height="693" loading="lazy">
+    </figure>
+  </section>
+
+  <section id="details" class="section wrap">
+    <h2>Where your audio goes</h2>
+    <p class="section-lead">You choose, per device. The settings say whether audio or text leaves it.</p>
+
+    <div class="group">
+      <div class="row">
+        <div><h3>On this device</h3><p>Linux: local whisper and sherpa-onnx servers, including the Bark 3.0 English models. Android: whisper.cpp with Whisper and NVIDIA Parakeet models.</p></div>
+      </div>
+      <div class="row">
+        <div><h3>Your own server</h3><p>Any OpenAI-compatible endpoint or sherpa WebSocket server on your network, with an optional bearer token.</p></div>
+      </div>
+      <div class="row">
+        <div><h3>A cloud provider</h3><p>Your own API key for OpenAI, Groq, Mistral, Gemini or Deepgram.</p></div>
+      </div>
+    </div>
+
+    <h2 class="sub">Also included</h2>
+    <div class="group">
+      <div class="row"><div><h3>Fallback chain</h3><p>List several providers in order. If one is down, the next one takes over.</p></div></div>
+      <div class="row"><div><h3>Optional cleanup</h3><p>A language model of your choice fixes punctuation and filler words. Off by default.</p></div></div>
+      <div class="row"><div><h3>Dictionary and snippets</h3><p>Spelling hints for names and jargon. Spoken shortcuts that expand into longer text.</p></div></div>
+      <div class="row"><div><h3>Encrypted history</h3><p>Searchable, stored locally with SQLCipher. The raw transcript is kept next to the cleaned text.</p></div></div>
+      <div class="row"><div><h3>Sync between your devices</h3><p>History and dictionary sync over your local network. Paired devices only, encrypted, no sync server.</p></div></div>
+    </div>
+  </section>
+
+  <section id="download" class="section wrap">
+    <h2>Download</h2>
+    <div class="group">
+      <div class="row">
+        <div><h3>Linux <span class="state ok">Available</span></h3><p>Release tarball, Arch package or NixOS flake.</p></div>
+        <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Releases</a>
+      </div>
+      <div class="row">
+        <div><h3>Android <span class="state ok">Available</span></h3><p>APK, or the F-Droid repository for automatic updates.</p></div>
+        <div class="row-actions">
+          <a class="button" href="https://f-droid.aaronroque.biz">F-Droid</a>
+          <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">APK</a>
         </div>
-        <ul class="hero-facts">
-          <li>Linux &amp; Android today</li>
-          <li>Encrypted history</li>
-          <li>MIT licensed</li>
-        </ul>
       </div>
-      <div class="hero-visual">
-        <figure class="phone phone-back">
-          <img src="assets/android/pill-hold.webp" alt="" width="540" height="1122">
-        </figure>
-        <figure class="phone phone-front">
-          <img src="assets/android/pill-recording.webp" alt="Android messaging app with the floating dictation button listening, showing live audio levels with confirm and cancel controls" width="540" height="1122" fetchpriority="high">
-        </figure>
-        <div class="pill-demo" aria-hidden="true">
-          <span class="dot"></span>
-          <span class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-        </div>
+      <div class="row">
+        <div><h3>iOS <span class="state">In progress</span></h3><p>Same engine as Android.</p></div>
       </div>
-    </div>
-  </section>
-
-  <!-- How it works -->
-  <section id="how" class="section">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="eyebrow">How it works</p>
-        <h2>Three steps. No new app to type in.</h2>
-        <p>Dictation follows you into the editor, chat, browser or terminal you already have open.</p>
-      </header>
-      <ol class="steps">
-        <li class="card">
-          <span class="step-num" aria-hidden="true">1</span>
-          <h3>Press, or tap</h3>
-          <p>On Linux, hold a global shortcut. Hold-to-talk, toggle and smart modes, through the desktop portal, X11, keyboard devices or your compositor's keybinds. On Android, tap or hold the floating button.</p>
-        </li>
-        <li class="card">
-          <span class="step-num" aria-hidden="true">2</span>
-          <h3>Speak naturally</h3>
-          <p>A small pill shows your voice level while you talk, with a live preview of the transcription on supported engines. Slide to lock or cancel on your phone.</p>
-        </li>
-        <li class="card">
-          <span class="step-num" aria-hidden="true">3</span>
-          <h3>Text lands in place</h3>
-          <p>The transcript is typed into the focused text field. An optional language model can tidy punctuation and filler words first.</p>
-        </li>
-      </ol>
-    </div>
-  </section>
-
-  <!-- Features -->
-  <section id="features" class="section section-alt">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="eyebrow">Features</p>
-        <h2>Small on the surface. Thorough underneath.</h2>
-      </header>
-      <ul class="features">
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h6"/></svg>
-          <h3>Fallback speech chain</h3>
-          <p>Stack several speech-to-text options in order. If the first one is unavailable, the next one takes over.</p>
-        </li>
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 19 9-9m-3-5 1.5 3L16 9.5 12.5 11 11 14l-1.5-3L6 9.5 9.5 8Z"/><path d="M18 3v4m-2-2h4"/></svg>
-          <h3>Optional text cleanup</h3>
-          <p>Send the transcript through a language model you pick to fix punctuation and phrasing, with its own fallbacks. Off unless you turn it on.</p>
-        </li>
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-          <h3>Encrypted history</h3>
-          <p>Every dictation is saved in an encrypted local database, searchable, with the original transcript kept beside the cleaned text.</p>
-        </li>
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/><path d="M8 9h6M8 13h8M8 17h4"/></svg>
-          <h3>Dictionary &amp; snippets</h3>
-          <p>Teach it names and jargon as spelling hints, and save spoken triggers that expand into longer, multi-line text.</p>
-        </li>
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m6 10V4m6 16v-7m4 7H3"/></svg>
-          <h3>Activity insights</h3>
-          <p>Words spoken, speaking speed and streaks, with a calendar heatmap of your dictation activity.</p>
-        </li>
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="11" height="8" rx="1.5"/><rect x="16" y="9" width="5" height="10" rx="1.5"/><path d="M6 17h7"/></svg>
-          <h3>Desktop and phone</h3>
-          <p>The same engine on Linux and Android, with your dictionary and history synced between them.</p>
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Privacy & model choice -->
-  <section id="privacy" class="section">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="eyebrow">Privacy &amp; model choice</p>
-        <h2>Your voice goes only where you send it.</h2>
-        <p>Pick the trade-off between privacy, speed and accuracy for each setup. Settings say plainly whether audio or text leaves your device.</p>
-      </header>
-      <div class="choice">
-        <article class="card choice-item">
-          <p class="tag">Most private</p>
-          <h3>On your device</h3>
-          <p>Run Whisper and other open speech models locally. On Linux: whisper, sherpa-onnx and Bark 3.0 engines. On Android: Whisper and NVIDIA Parakeet, plus on-device cleanup (experimental).</p>
-        </article>
-        <article class="card choice-item">
-          <p class="tag">Your hardware</p>
-          <h3>Your own server</h3>
-          <p>Point every device at a machine you control, over OpenAI-compatible HTTP or sherpa WebSocket, with an optional bearer token.</p>
-        </article>
-        <article class="card choice-item">
-          <p class="tag">Zero setup</p>
-          <h3>A cloud provider</h3>
-          <p>Bring your own key for OpenAI, Groq, Mistral, Gemini or Deepgram when you want hosted speed without running anything.</p>
-        </article>
+      <div class="row">
+        <div><h3>macOS and Windows <span class="state">Planned</span></h3></div>
       </div>
-      <ul class="privacy-notes">
-        <li><strong>No account.</strong> Nothing to sign up for.</li>
-        <li><strong>Encrypted at rest.</strong> SQLCipher database, key in your OS keychain on Linux.</li>
-        <li><strong>Open source.</strong> Every line is on GitHub to read and audit.</li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Sync -->
-  <section id="sync" class="section section-alt">
-    <div class="wrap sync-grid">
-      <div>
-        <p class="eyebrow">Cross-device sync</p>
-        <h2>Your devices talk to each other. Not to a cloud.</h2>
-        <p>History and dictionary sync directly between your devices over your local network. Devices find each other automatically, and only devices you pair can sync.</p>
-        <ul class="checks">
-          <li>Device-to-device, no sync server</li>
-          <li>End-to-end encrypted connections (Noise protocol)</li>
-          <li>Automatic discovery on your LAN</li>
-          <li>Deletions sync too</li>
-        </ul>
-      </div>
-      <div class="sync-visual" aria-hidden="true">
-        <div class="node node-desk"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8m-4-4v4"/></svg><span>Linux</span></div>
-        <div class="link"><span></span></div>
-        <div class="node node-phone"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>Android</span></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Android showcase -->
-  <section id="android" class="section">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="eyebrow">On Android</p>
-        <h2>A floating microphone over every app.</h2>
-        <p>Focus any text field and the button appears. Tap to dictate, or hold to talk and release to send. It follows the keyboard, snaps to the screen edge, and shrinks out of your way when idle.</p>
-      </header>
-      <div class="gallery" role="region" aria-label="Android screenshots" tabindex="0">
-        <figure><img src="assets/android/pill-ready.webp" alt="Floating button resting above the keyboard in a messaging app" width="540" height="1122" loading="lazy"><figcaption>Rests above the keyboard</figcaption></figure>
-        <figure><img src="assets/android/pill-recording.webp" alt="Floating button listening with live audio levels and confirm and cancel controls" width="540" height="1122" loading="lazy"><figcaption>Tap to dictate</figcaption></figure>
-        <figure><img src="assets/android/pill-hold.webp" alt="Floating button held down with a lock target above and a cancel target below" width="540" height="1122" loading="lazy"><figcaption>Hold, slide to lock or cancel</figcaption></figure>
-        <figure><img src="assets/android/pill-dot.webp" alt="Floating button reduced to a small dot at the screen edge" width="540" height="1122" loading="lazy"><figcaption>Shrinks to a dot when idle</figcaption></figure>
-        <figure><img src="assets/android/button-appearance.webp" alt="Settings with a size slider from XS to XL and idle options" width="540" height="1122" loading="lazy"><figcaption>Five sizes, four idle styles</figcaption></figure>
-        <figure><img src="assets/android/setup.webp" alt="Setup checklist for microphone, overlay, dictation service and speech recognition" width="540" height="1122" loading="lazy"><figcaption>Guided setup</figcaption></figure>
-        <figure><img src="assets/android/speech-providers.webp" alt="Speech provider chain with a self-hosted Whisper server" width="540" height="1122" loading="lazy"><figcaption>Your speech providers</figcaption></figure>
-        <figure><img src="assets/android/voice.webp" alt="Voice tab with speech recognition and text cleanup" width="540" height="1122" loading="lazy"><figcaption>Recognition &amp; cleanup</figcaption></figure>
-        <figure><img src="assets/android/library.webp" alt="Library tab with dictionary, history, activity and sync" width="540" height="1122" loading="lazy"><figcaption>Dictionary, history, sync</figcaption></figure>
-      </div>
-    </div>
-  </section>
-
-  <!-- Desktop showcase. Screenshots will be replaced when the desktop redesign ships: swap only this section. -->
-  <section id="desktop" class="section section-alt">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="eyebrow">On Linux</p>
-        <h2>A native GTK4 app with a background service.</h2>
-        <p>Global shortcuts on Wayland and X11, an overlay pill on top of any window, and a desktop app for history, activity, dictionary, devices and settings.</p>
-      </header>
-      <figure class="window">
-        <img src="assets/desktop/home.webp" alt="Dictation page with service status, shortcuts, and a searchable list of recent dictations" width="1280" height="693" loading="lazy">
-      </figure>
-      <ul class="desk-thumbs">
-        <li><figure><img src="assets/desktop/insights.webp" alt="Activity page with words spoken, speed, and a speaking-activity heatmap" width="1280" height="693" loading="lazy"><figcaption>Activity</figcaption></figure></li>
-        <li><figure><img src="assets/desktop/dictionary.webp" alt="Dictionary page with custom words" width="1280" height="693" loading="lazy"><figcaption>Dictionary</figcaption></figure></li>
-        <li><figure><img src="assets/desktop/sync.webp" alt="Devices page with LAN sync, nearby devices and pairing requests" width="1280" height="693" loading="lazy"><figcaption>Devices</figcaption></figure></li>
-        <li><figure><img src="assets/desktop/settings.webp" alt="Settings page with appearance, sound, language and microphone options" width="1280" height="693" loading="lazy"><figcaption>Settings</figcaption></figure></li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Platforms / download -->
-  <section id="platforms" class="section">
-    <div class="wrap">
-      <header class="section-head" id="download">
-        <p class="eyebrow">Platforms</p>
-        <h2>Get it on Linux and Android today.</h2>
-        <p>Free and open source. More platforms are on the way.</p>
-      </header>
-      <ul class="platforms">
-        <li class="card platform available">
-          <p class="status status-on">Available</p>
-          <h3>Linux</h3>
-          <p>GTK4 / libadwaita, Wayland-first with X11 support. Release tarballs, plus Arch and NixOS packaging in the repo.</p>
-          <a class="btn btn-primary btn-block" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Download for Linux</a>
-        </li>
-        <li class="card platform available">
-          <p class="status status-on">Available</p>
-          <h3>Android</h3>
-          <p>Floating dictation button, server or on-device speech-to-text. Install the APK, or add the F-Droid repository for automatic updates.</p>
-          <a class="btn btn-primary btn-block" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a>
-          <a class="btn btn-ghost btn-block" href="https://f-droid.aaronroque.biz">Add F-Droid repo</a>
-        </li>
-        <li class="card platform soon">
-          <p class="status">In progress</p>
-          <h3>iOS</h3>
-          <p>Nearly there. Coming to iPhone.</p>
-        </li>
-        <li class="card platform soon">
-          <p class="status">Coming soon</p>
-          <h3>macOS</h3>
-          <p>Planned, with the same hotkey-to-text workflow.</p>
-        </li>
-        <li class="card platform soon">
-          <p class="status">Coming soon</p>
-          <h3>Windows</h3>
-          <p>Planned, with the same hotkey-to-text workflow.</p>
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Server teaser -->
-  <section id="server" class="section">
-    <div class="wrap">
-      <div class="server">
-        <div>
-          <p class="status status-dark">Coming soon</p>
-          <h2>MyWhisper Server</h2>
-          <p>A self-hosted server that runs the models on one headless machine for all your devices. Inference tuned for each part of the dictation pipeline, more advanced features, and an OpenAI-compatible endpoint for your other tools.</p>
-        </div>
-        <ul class="server-points">
-          <li>One GPU box, every device</li>
-          <li>Pipeline-specific optimised inference</li>
-          <li>OpenAI-compatible API</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <!-- Open source CTA -->
-  <section class="section oss">
-    <div class="wrap oss-inner">
-      <img src="assets/icon.svg" alt="" width="72" height="72" loading="lazy">
-      <h2>Open source, MIT licensed.</h2>
-      <p>Built in Rust, with the desktop and mobile apps sharing one engine. Read the code, file an issue, or star the project to follow along.</p>
-      <div class="cta-row cta-center">
-        <a class="btn btn-primary" href="https://github.com/aaronroquefonseca/MyWhisper">Desktop on GitHub</a>
-        <a class="btn btn-ghost" href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile on GitHub</a>
+      <div class="row">
+        <div><h3>MyWhisper Server <span class="state">Planned</span></h3><p>Runs the models on one headless machine for all your devices, with inference built for this pipeline. Also speaks the OpenAI API.</p></div>
       </div>
     </div>
   </section>
 
 </main>
 
-<footer class="footer">
-  <div class="wrap footer-inner">
-    <div class="footer-brand">
-      <img src="assets/icon.svg" alt="" width="28" height="28" loading="lazy">
-      <span class="brand-name">MyWhisper</span>
-    </div>
-    <p class="credit">Designed and built by <a href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a>.</p>
-    <p class="legal">Released under the <a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/LICENSE">MIT License</a>. Speech models download separately under their own licenses.</p>
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <p>Made by <a href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a>.</p>
+    <p class="dim">
+      <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a> ·
+      <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a> ·
+      <a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/LICENSE">MIT License</a>
+    </p>
   </div>
 </footer>
 </body>
