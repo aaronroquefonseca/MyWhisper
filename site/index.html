@@ -46,11 +46,14 @@
       <a class="button suggested" href="#download">Download for free</a>
       <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper">View source</a>
     </div>
-    <!-- Real crop from an Android screenshot; the band uses the screenshot's own background. -->
-    <div class="hero-shot">
-      <img class="hero-desk" src="assets/desktop/list.webp" alt="MyWhisper on Linux: searchable history of recent dictations" width="600" height="330" fetchpriority="high">
-      <img class="hero-pill" src="assets/seq/hero-pill.webp" alt="MyWhisper on Android: the floating button recording, with cancel, live voice bars and confirm" width="240" height="80">
-    </div>
+    <!-- Real screen recording of the released Android app (v1.4.0) dictating into Google Messages. -->
+    <figure class="hero-video">
+      <video autoplay muted loop playsinline preload="auto" poster="assets/video/dictate-poster.jpg" width="1080" height="640" aria-label="Screen recording: tapping MyWhisper's floating button in a chat, speaking, and the reply being typed into the message field">
+        <source src="assets/video/dictate.webm" type="video/webm">
+        <source src="assets/video/dictate.mp4" type="video/mp4">
+      </video>
+      <figcaption class="mono">Real recording · Android · Google Messages</figcaption>
+    </figure>
   </section>
 </div>
 
@@ -62,34 +65,34 @@
         <p class="num">01</p>
         <h3>Ready.</h3>
         <p class="step-text">A small button waits next to the field you are typing in, in any app.</p>
-        <img class="step-shot" src="assets/seq/ready.webp" alt="Floating button resting at the edge of a conversation" width="290" height="280" loading="lazy">
+        <img class="step-shot" src="assets/seq/ready.webp" alt="Floating button resting at the edge of a conversation" width="1080" height="555" loading="lazy">
       </div>
       <div class="step" data-step="1">
         <p class="num">02</p>
         <h3>Tap. Talk.</h3>
         <p class="step-text">The bars follow your voice. The check types the text, the cross throws it away.</p>
-        <img class="step-shot" src="assets/seq/recording.webp" alt="Button expanded while recording, with cancel, voice bars and confirm" width="290" height="280" loading="lazy">
+        <img class="step-shot" src="assets/seq/recording.webp" alt="Button expanded while recording, with cancel, voice bars and confirm" width="1080" height="555" loading="lazy">
       </div>
       <div class="step" data-step="2">
         <p class="num">03</p>
         <h3>Or hold.</h3>
         <p class="step-text">Release to send. Slide up to lock it on, slide down to cancel.</p>
-        <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="290" height="280" loading="lazy">
+        <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="1080" height="555" loading="lazy">
       </div>
       <div class="step" data-step="3">
         <p class="num">04</p>
         <h3>Or keep it tiny.</h3>
         <p class="step-text">Five sizes, down to extra small, so it never covers what you are reading.</p>
-        <img class="step-shot" src="assets/seq/small.webp" alt="Floating button at its extra small size" width="290" height="280" loading="lazy">
+        <img class="step-shot" src="assets/seq/small.webp" alt="Floating button at its extra small size" width="1080" height="555" loading="lazy">
       </div>
     </div>
     <div class="seq-stage" aria-hidden="true">
       <div class="seq-sticky">
         <div class="seq-frame-wrap">
-          <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="290" height="280">
-          <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="290" height="280">
-          <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="290" height="280">
-          <img class="seq-frame" src="assets/seq/small.webp" alt="" width="290" height="280">
+          <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="1080" height="555">
+          <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="1080" height="555">
+          <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="1080" height="555">
+          <img class="seq-frame" src="assets/seq/small.webp" alt="" width="1080" height="555">
         </div>
       </div>
     </div>
@@ -98,9 +101,12 @@
   <section class="section wrap split flip">
     <div class="split-copy">
       <h2>Tune every detail.</h2>
-      <p class="body-lg">Button size and opacity, tap or hold, lock gestures, snooze. All of it in one plain settings screen.</p>
+      <p class="body-lg">Five button sizes, tap or hold, lock gestures, snooze. And an Activity tab with your words, speed and streak.</p>
     </div>
-    <img class="phone" src="assets/android/dictation.webp" alt="Dictation tab with the floating button switch, appearance and microphone settings" width="540" height="1122">
+    <div class="phones">
+      <img class="phone" src="assets/android/button-appearance.webp" alt="Floating button settings: size from XS to XL, extra small mode and idle behavior" width="720" height="1600" loading="lazy">
+      <img class="phone" src="assets/android/activity.webp" alt="Activity tab: words spoken, words per minute, dictation count, streak and speaking activity heatmap" width="720" height="1600" loading="lazy">
+    </div>
   </section>
 
   <!-- Desktop screenshot changes with the desktop redesign: swap only this section. -->
@@ -141,7 +147,7 @@
       </div>
       <ul class="chips mono also"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
     </div>
-    <img class="phone" src="assets/android/speech-providers.webp" alt="Speech provider chain on Android with a self-hosted Whisper server first" width="540" height="1122">
+    <img class="phone" src="assets/android/providers.webp" alt="Providers tab on Android: language auto-detect and a provider chain with a home Whisper server" width="720" height="1600" loading="lazy">
   </section>
 
 </main>
