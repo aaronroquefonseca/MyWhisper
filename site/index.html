@@ -34,12 +34,11 @@
       <a class="nav-link" href="#how">How it works</a>
       <a class="nav-link" href="#privacy">Privacy</a>
       <a class="nav-link" href="https://github.com/aaronroquefonseca/MyWhisper">GitHub</a>
-      <a class="button suggested small" href="#download">Download</a>
+      <a class="button ghost small" href="#download">Download</a>
     </nav>
   </header>
 
   <section class="hero wrap" id="main">
-    <img class="hero-icon" src="assets/icon.svg" alt="" width="72" height="72">
     <h1>Talk, and <span class="accent">it&nbsp;types.</span></h1>
     <p class="lead">Hold a key on Linux or tap the button on Android. Your words are typed into whatever app has the cursor.</p>
     <div class="actions">
@@ -48,7 +47,7 @@
     </div>
     <!-- Real screen recording of the released Android app (v1.4.0) dictating into Google Messages. -->
     <figure class="hero-video">
-      <video autoplay muted loop playsinline preload="auto" poster="assets/video/dictate-poster.jpg" width="1080" height="640" aria-label="Screen recording: tapping MyWhisper's floating button in a chat, speaking, and the reply being typed into the message field">
+      <video autoplay muted loop playsinline preload="auto" poster="assets/video/dictate-poster.jpg" width="1080" height="400" aria-label="Screen recording: tapping MyWhisper's floating button in a chat, speaking, and the reply being typed into the message field">
         <source src="assets/video/dictate.webm" type="video/webm">
         <source src="assets/video/dictate.mp4" type="video/mp4">
       </video>
@@ -58,54 +57,60 @@
 </div>
 
 <main>
-  <section id="how" class="section wrap seq">
+  <div class="tint"><section id="how" class="section wrap seq">
     <div class="seq-steps">
       <h2 class="seq-title">How it works on Android</h2>
       <div class="step on" data-step="0">
         <p class="num">01</p>
         <h3>Ready.</h3>
         <p class="step-text">A small button waits next to the field you are typing in, in any app.</p>
-        <img class="step-shot" src="assets/seq/ready.webp" alt="Floating button resting at the edge of a conversation" width="1080" height="555" loading="lazy">
+        <img class="step-shot" src="assets/seq/ready.webp" alt="Floating button resting at the edge of a conversation" width="1080" height="582" loading="lazy">
       </div>
       <div class="step" data-step="1">
         <p class="num">02</p>
         <h3>Tap. Talk.</h3>
         <p class="step-text">The bars follow your voice. The check types the text, the cross throws it away.</p>
-        <img class="step-shot" src="assets/seq/recording.webp" alt="Button expanded while recording, with cancel, voice bars and confirm" width="1080" height="555" loading="lazy">
+        <img class="step-shot" src="assets/seq/recording.webp" alt="Button expanded while recording, with cancel, voice bars and confirm" width="1080" height="582" loading="lazy">
       </div>
       <div class="step" data-step="2">
         <p class="num">03</p>
         <h3>Or hold.</h3>
         <p class="step-text">Release to send. Slide up to lock it on, slide down to cancel.</p>
-        <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="1080" height="555" loading="lazy">
+        <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="1080" height="582" loading="lazy">
       </div>
       <div class="step" data-step="3">
         <p class="num">04</p>
         <h3>Or keep it tiny.</h3>
         <p class="step-text">Five sizes, down to extra small, so it never covers what you are reading.</p>
-        <img class="step-shot" src="assets/seq/small.webp" alt="Floating button at its extra small size" width="1080" height="555" loading="lazy">
+        <img class="step-shot" src="assets/seq/small.webp" alt="Floating button at its extra small size" width="1080" height="582" loading="lazy">
       </div>
     </div>
     <div class="seq-stage" aria-hidden="true">
       <div class="seq-sticky">
         <div class="seq-frame-wrap">
-          <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="1080" height="555">
-          <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="1080" height="555">
-          <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="1080" height="555">
-          <img class="seq-frame" src="assets/seq/small.webp" alt="" width="1080" height="555">
+          <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="1080" height="582">
+          <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="1080" height="582">
+          <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="1080" height="582">
+          <img class="seq-frame" src="assets/seq/small.webp" alt="" width="1080" height="582">
         </div>
       </div>
     </div>
-  </section>
+  </section></div>
 
-  <section class="section wrap split flip">
+  <section class="section wrap tune">
     <div class="split-copy">
       <h2>Tune every detail.</h2>
       <p class="body-lg">Five button sizes, tap or hold, lock gestures, snooze. And an Activity tab with your words, speed and streak.</p>
     </div>
     <div class="phones">
-      <img class="phone" src="assets/android/button-appearance.webp" alt="Floating button settings: size from XS to XL, extra small mode and idle behavior" width="720" height="1600" loading="lazy">
-      <img class="phone" src="assets/android/activity.webp" alt="Activity tab: words spoken, words per minute, dictation count, streak and speaking activity heatmap" width="720" height="1600" loading="lazy">
+      <figure>
+        <img class="phone" src="assets/android/button-appearance.webp" alt="Floating button settings: size from XS to XL, extra small mode and idle behavior" width="720" height="1600" loading="lazy">
+        <figcaption><span class="mono">01</span> Five sizes, XS to XL, and what it does when idle.</figcaption>
+      </figure>
+      <figure>
+        <img class="phone" src="assets/android/activity.webp" alt="Activity tab: words spoken, words per minute, dictation count, streak and speaking activity heatmap" width="720" height="1600" loading="lazy">
+        <figcaption><span class="mono">02</span> Words spoken, words per minute, streak.</figcaption>
+      </figure>
     </div>
   </section>
 
@@ -130,19 +135,19 @@
           <p class="where-tag">On device</p>
           <p class="where-word">This machine</p>
           <p class="where-text">Nothing leaves it.</p>
-          <p class="mono">whisper · sherpa-onnx · Parakeet</p>
+          <p class="mono names"><span>whisper</span> <span>sherpa-onnx</span> <span>Parakeet</span></p>
         </div>
         <div>
           <p class="where-tag">LAN</p>
           <p class="where-word">Your server</p>
           <p class="where-text">One box serves every device.</p>
-          <p class="mono">OpenAI-compatible · sherpa ws</p>
+          <p class="mono names"><span>OpenAI-compatible</span> <span>sherpa ws</span></p>
         </div>
         <div>
           <p class="where-tag">Internet</p>
           <p class="where-word">Cloud</p>
           <p class="where-text">With your own API key.</p>
-          <p class="mono">OpenAI · Groq · Mistral · Gemini · Deepgram</p>
+          <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
         </div>
       </div>
       <ul class="chips mono also"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
@@ -160,7 +165,10 @@
         <p class="mono dl-meta">LINUX · v0.9.4 · Oct 2026</p>
         <h3>Linux</h3>
         <p class="dl-text">Release tarball, Arch PKGBUILD or NixOS flake. Wayland and X11.</p>
-        <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
+        <div class="dl-actions">
+          <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
+          <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper/tree/main/packaging/nixos">NixOS flake</a>
+        </div>
       </div>
       <div class="dl">
         <p class="mono dl-meta">ANDROID 10+ · v1.4.0 · Nov 2026</p>
