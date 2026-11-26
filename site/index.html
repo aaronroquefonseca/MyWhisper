@@ -39,147 +39,161 @@
   </header>
 
   <section class="hero wrap" id="main">
-    <img class="hero-icon" src="assets/icon.svg" alt="" width="88" height="88">
-    <h1>Talk, and <span class="accent">it types.</span></h1>
+    <img class="hero-icon" src="assets/icon.svg" alt="" width="72" height="72">
+    <h1>Talk, and <span class="accent">it&nbsp;types.</span></h1>
     <p class="lead">Hold a key on Linux or tap the button on Android. Your words are typed into whatever app has the cursor.</p>
     <div class="actions">
       <a class="button suggested" href="#download">Download for free</a>
       <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper">View source</a>
     </div>
-    <!-- Real Android screenshot crop; its background matches the band so the pill sits on the page. -->
-    <img class="hero-shot" src="assets/seq/recording.webp" alt="MyWhisper's floating button recording in a messaging app: cancel, live voice bars, and confirm" width="540" height="430" fetchpriority="high">
+    <!-- Real crop from an Android screenshot; the band uses the screenshot's own background. -->
+    <img class="hero-pill" src="assets/seq/hero-pill.webp" alt="MyWhisper's floating button while recording: cancel, live voice bars, and confirm" width="240" height="80" fetchpriority="high">
   </section>
 </div>
 
 <main>
   <section id="how" class="section wrap seq">
     <div class="seq-steps">
-      <h2 class="kicker-h">How it works on Android</h2>
+      <h2 class="seq-title">How it works on Android</h2>
       <div class="step" data-step="0">
+        <p class="num">01</p>
         <h3>Ready.</h3>
-        <p>A small button waits next to the field you are typing in, in any app.</p>
-        <img class="step-shot" src="assets/seq/ready.webp" alt="Floating button resting beside a conversation" width="540" height="430" loading="lazy">
+        <p class="step-text">A small button waits next to the field you are typing in, in any app.</p>
+        <img class="step-shot" src="assets/seq/ready.webp" alt="Floating button resting at the edge of a conversation" width="290" height="280" loading="lazy">
       </div>
       <div class="step" data-step="1">
+        <p class="num">02</p>
         <h3>Tap. Talk.</h3>
-        <p>The bars follow your voice. The check types the text, the cross throws it away.</p>
-        <img class="step-shot" src="assets/seq/recording.webp" alt="Button expanded while recording, with cancel, voice bars and confirm" width="540" height="430" loading="lazy">
+        <p class="step-text">The bars follow your voice. The check types the text, the cross throws it away.</p>
+        <img class="step-shot" src="assets/seq/recording.webp" alt="Button expanded while recording, with cancel, voice bars and confirm" width="290" height="280" loading="lazy">
       </div>
       <div class="step" data-step="2">
+        <p class="num">03</p>
         <h3>Or hold.</h3>
-        <p>Release to send. Slide up to lock it on, slide down to cancel.</p>
-        <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="540" height="430" loading="lazy">
+        <p class="step-text">Release to send. Slide up to lock it on, slide down to cancel.</p>
+        <img class="step-shot" src="assets/seq/hold.webp" alt="Button held down with a lock target above and a cancel target below" width="290" height="280" loading="lazy">
       </div>
       <div class="step" data-step="3">
-        <h3>Then it hides.</h3>
-        <p>When you are not dictating, it shrinks to a dot at the edge of the screen.</p>
-        <img class="step-shot" src="assets/seq/dot.webp" alt="Button reduced to a small dot at the screen edge" width="540" height="430" loading="lazy">
+        <p class="num">04</p>
+        <h3>Or keep it tiny.</h3>
+        <p class="step-text">Five sizes, down to extra small, so it never covers what you are reading.</p>
+        <img class="step-shot" src="assets/seq/small.webp" alt="Floating button at its extra small size" width="290" height="280" loading="lazy">
       </div>
     </div>
     <div class="seq-stage" aria-hidden="true">
-      <div class="seq-frame-wrap">
-        <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="540" height="430">
-        <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="540" height="430">
-        <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="540" height="430">
-        <img class="seq-frame" src="assets/seq/dot.webp" alt="" width="540" height="430">
+      <div class="seq-sticky">
+        <div class="seq-frame-wrap">
+          <img class="seq-frame on" src="assets/seq/ready.webp" alt="" width="290" height="280">
+          <img class="seq-frame" src="assets/seq/recording.webp" alt="" width="290" height="280">
+          <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="290" height="280">
+          <img class="seq-frame" src="assets/seq/small.webp" alt="" width="290" height="280">
+        </div>
+        <ol class="rail"><li class="on">01</li><li>02</li><li>03</li><li>04</li></ol>
       </div>
     </div>
   </section>
 
   <section class="section wrap split">
     <div class="split-copy">
-      <h2>Works in every app.</h2>
-      <p class="body-lg">Messages, email, notes, the browser. Anything with a text field. In the app you pick the speech provider, turn on cleanup, and tune how the button looks and behaves.</p>
+      <h2>Tune every detail.</h2>
+      <p class="body-lg">Button size and opacity, tap or hold, lock gestures, snooze. All of it in one plain settings screen.</p>
     </div>
-    <div class="phones">
-      <img src="assets/android/speech-providers.webp" alt="Speech providers screen with a self-hosted Whisper server first in the chain" width="540" height="1122" loading="lazy">
-      <img src="assets/android/dictation.webp" alt="Dictation tab with the floating button switch and its settings" width="540" height="1122" loading="lazy">
-    </div>
+    <img class="phone" src="assets/android/dictation.webp" alt="Dictation tab with the floating button switch, appearance and microphone settings" width="540" height="1122">
   </section>
 
   <!-- Desktop screenshot changes with the desktop redesign: swap only this section. -->
   <section id="linux" class="section wrap linux">
-    <div class="linux-head">
-      <h2>One key, any window.</h2>
-      <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. A small overlay shows it is listening, and the app keeps your history, dictionary and devices.</p>
-      <p class="hotkey"><span class="hold">Hold</span> <kbd>F13</kbd></p>
+    <div class="linux-copy">
+      <h2>One key, any&nbsp;window.</h2>
+      <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history you can copy from later.</p>
+      <p class="hotkey"><span>Hold</span> <kbd>F13</kbd></p>
     </div>
-    <figure class="desk">
-      <img src="assets/desktop/home-crop.webp" alt="MyWhisper desktop app: dictation status, shortcut hint and recent dictations" width="1010" height="560" loading="lazy">
-    </figure>
+    <img class="desk" src="assets/desktop/list.webp" alt="MyWhisper desktop app: searchable list of recent dictations with words per minute and copy buttons" width="600" height="330">
   </section>
 
-  <section id="privacy" class="section wrap">
-    <h2>Your audio, your call.</h2>
-    <p class="body-lg narrow">Pick where speech is turned into text, per device. Settings say plainly when audio leaves it.</p>
-    <div class="where">
-      <div>
-        <p class="where-word">Device</p>
-        <p>Nothing leaves the machine.</p>
-        <p class="mono">whisper · sherpa-onnx · Parakeet</p>
-      </div>
-      <div>
-        <p class="where-word">Your server</p>
-        <p>One box on your network serves every device.</p>
-        <p class="mono">OpenAI-compatible · sherpa ws</p>
-      </div>
-      <div>
-        <p class="where-word">Cloud</p>
-        <p>Bring your own API key.</p>
-        <p class="mono">OpenAI · Groq · Mistral · Gemini · Deepgram</p>
+  <section id="privacy" class="section wrap privacy">
+    <div class="privacy-copy">
+      <h2>Your audio, your&nbsp;call.</h2>
+      <p class="body-lg">Pick where speech becomes text, per device. List several in order and the next one takes over if one fails.</p>
+      <div class="where">
+        <div>
+          <p class="where-tag">On device</p>
+          <p class="where-word">This machine</p>
+          <p class="where-text">Nothing leaves it.</p>
+          <p class="mono">whisper · sherpa-onnx · Parakeet</p>
+        </div>
+        <div>
+          <p class="where-tag">LAN</p>
+          <p class="where-word">Your server</p>
+          <p class="where-text">One box serves every device.</p>
+          <p class="mono">OpenAI-compatible · sherpa ws</p>
+        </div>
+        <div>
+          <p class="where-tag">Internet</p>
+          <p class="where-word">Cloud</p>
+          <p class="where-text">With your own API key.</p>
+          <p class="mono">OpenAI · Groq · Mistral · Gemini · Deepgram</p>
+        </div>
       </div>
     </div>
+    <img class="phone" src="assets/android/speech-providers.webp" alt="Speech provider chain on Android with a self-hosted Whisper server first" width="540" height="1122">
+  </section>
 
+  <section class="section wrap">
     <dl class="extras">
-      <div><dt>Fallback chain</dt><dd>If one provider fails, the next one takes over.</dd></div>
+      <div><dt>Encrypted history</dt><dd>Searchable, stored locally with SQLCipher.</dd></div>
       <div><dt>Optional cleanup</dt><dd>A language model fixes punctuation. Off by default.</dd></div>
       <div><dt>Dictionary and snippets</dt><dd>Teach it names. Expand spoken shortcuts.</dd></div>
-      <div><dt>Encrypted history</dt><dd>Searchable, stored locally with SQLCipher.</dd></div>
-      <div><dt>Sync between devices</dt><dd>Over your local network. No sync server.</dd></div>
-      <div><dt>No account</dt><dd>Nothing to sign up for. MIT licensed.</dd></div>
+      <div><dt>Sync between devices</dt><dd>Over your local network, encrypted. No sync server.</dd></div>
     </dl>
-  </section>
-
-  <section id="download" class="section wrap">
-    <h2>Download</h2>
-    <div class="downloads">
-      <div class="dl">
-        <img src="assets/icon.svg" alt="" width="56" height="56" loading="lazy">
-        <h3>Linux</h3>
-        <p>Release tarball, Arch package or NixOS flake.</p>
-        <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
-      </div>
-      <div class="dl">
-        <img src="assets/icon.svg" alt="" width="56" height="56" loading="lazy">
-        <h3>Android</h3>
-        <p>APK, or the F-Droid repository for automatic updates.</p>
-        <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a>
-        <a class="text-link" href="https://f-droid.aaronroque.biz">Add the F-Droid repository</a>
-      </div>
-    </div>
-    <p class="coming">Coming next: iOS (in progress), macOS, Windows, and MyWhisper Server, a self-hosted server that runs the models for all your devices.</p>
   </section>
 </main>
 
-<footer class="foot wrap">
-  <p>Made by <a href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a>.</p>
-  <p class="dim">
-    <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a> ·
-    <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a> ·
-    <a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/LICENSE">MIT License</a>
-  </p>
-</footer>
+<div class="band download-band">
+  <section id="download" class="wrap download">
+    <h2>Download</h2>
+    <div class="downloads">
+      <div class="dl">
+        <p class="mono dl-meta">LINUX · v0.9.4 · Oct 2026</p>
+        <h3>Linux</h3>
+        <p class="dl-text">Release tarball, Arch PKGBUILD or NixOS flake. Wayland and X11.</p>
+        <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
+      </div>
+      <div class="dl">
+        <p class="mono dl-meta">ANDROID 10+ · v1.4.0 · Nov 2026</p>
+        <h3>Android</h3>
+        <p class="dl-text">APK, or the F-Droid repository for automatic updates.</p>
+        <div class="dl-actions">
+          <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a>
+          <a class="button ghost" href="https://f-droid.aaronroque.biz">F-Droid repo</a>
+        </div>
+      </div>
+    </div>
+    <p class="coming">Coming next: iOS (in progress), macOS, Windows, and MyWhisper Server, a self-hosted server that runs the models for all your devices.</p>
+
+    <div class="maker">
+      <p>MyWhisper is designed, built and maintained by <a href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a>. Open source under the MIT license.</p>
+      <p class="maker-links">
+        <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a>
+        <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a>
+        <a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/LICENSE">License</a>
+      </p>
+    </div>
+  </section>
+</div>
 
 <script>
-  // Crossfade the sticky frame to the step in the middle of the viewport.
+  // Crossfade the sticky frame and rail to the step in the middle of the viewport.
   (function () {
     var frames = document.querySelectorAll('.seq-frame');
+    var rail = document.querySelectorAll('.rail li');
     if (!('IntersectionObserver' in window) || !frames.length) return;
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) {
         if (!e.isIntersecting) return;
         var i = +e.target.dataset.step;
         frames.forEach(function (f, j) { f.classList.toggle('on', i === j); });
+        rail.forEach(function (r, j) { r.classList.toggle('on', i === j); });
       });
     }, { rootMargin: '-45% 0px -45% 0px' });
     document.querySelectorAll('.step').forEach(function (s) { io.observe(s); });
