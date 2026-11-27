@@ -71,3 +71,8 @@
 .mw-chat[data-typed] .mc-send { display: grid; }
 .mw-chat[data-typed] .mc-placeholder, .mw-chat[data-typed] .mc-plus,
 .mw-chat[data-typed] .mc-gallery, .mw-chat[data-typed] .mc-mic { display: none; }
+
+/* The field grows and the thread scrolls with it; the text itself appears at once, like an IME commit. */
+.mc-scroll { transition: translate .2s cubic-bezier(.2, 0, 0, 1); }
+.mc-field { transition: height .2s cubic-bezier(.2, 0, 0, 1), left .2s cubic-bezier(.2, 0, 0, 1); }
+@media (prefers-reduced-motion: reduce) { .mc-scroll, .mc-field { transition: none; } }

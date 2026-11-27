@@ -241,6 +241,7 @@
     var run = 0;
     return {
       f: f,
+      typed: typed,
       // Start a new script; older scripts stop at their next step.
       play: function (script) {
         var id = ++run;
@@ -265,32 +266,65 @@
     }
     hero.play(loop);
   })();
-  // How it works: the sticky stage plays the step in the middle of the viewport.
+  // How it works: the sticky stage follows the step nearest the reading line and
+  // moves between states with the app's own transitions. Transitions never cut
+  // each other off: a fast scroll queues, and only the latest step is played next.
   (function () {
     var chat = document.getElementById('seqChat');
-    var steps = document.querySelectorAll('.step');
-    var demo = chatDemo(chat);
-    var SCRIPTS = [
-      function () {},
-      function (f, live) { f.tap().then(function () { if (live()) f.playLevels(MwFloat.SPEECH, 30, true); }); },
-      function (f, live, typed) { typed(true); },
-      function (f, live) { f.holdStart(); f.playLevels(MwFloat.SPEECH, 30, true); },
-      function (f) { f.shrink('xs'); }
-    ];
-    var current = -1;
-    function show(i) {
-      if (i === current) return;
-      current = i;
-      chat.dataset.step = i;
-      steps.forEach(function (r, j) { r.classList.toggle('on', i === j); });
-      demo.play(SCRIPTS[i]);
+    var stage = document.querySelector('.seq-stage');
+    var steps = [].slice.call(document.querySelectorAll('.step'));
+    var demo = chatDemo(chat), f = demo.f, typed = demo.typed;
+    var READY = 0, TALK = 1, TYPED = 2, HOLD = 3, TINY = 4;
+    var shown = READY, wanted = READY, busy = false;
+
+    function talk() { f.playLevels(MwFloat.SPEECH, 30, true); }
+    // Leave a step. Talking into the typed step (either way) finishes the dictation:
+    // bar collapses, dots run, the text lands. Any other exit from a recording cancels.
+    function leave(from, to) {
+      if ((from === TALK || from === HOLD) && to === TYPED) {
+        return f.finish().then(function () { return wait(700); }).then(function () { f.done(); });
+      }
+      if (from === TALK || from === HOLD) return f.cancel();
+      if (from === TYPED) { typed(false); return wait(220); }
+      if (from === TINY) return f.shrink('full');
+      return Promise.resolve();
     }
-    show(0);
-    if (!('IntersectionObserver' in window)) return;
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) { if (e.isIntersecting) show(+e.target.dataset.step); });
-    }, { rootMargin: '-45% 0px -45% 0px' });
-    steps.forEach(function (s) { io.observe(s); });
+    function enter(to) {
+      if (to === TALK) return f.tap().then(talk);
+      if (to === TYPED) { typed(true); return wait(220); }
+      if (to === HOLD) { var held = f.holdStart(); talk(); return held; }
+      if (to === TINY) return f.shrink('xs');
+      return Promise.resolve();
+    }
+    function step() {
+      if (busy || wanted === shown) return;
+      busy = true;
+      var from = shown, to = wanted;
+      chat.dataset.step = to;
+      leave(from, to).then(function () { return enter(to); }).then(function () {
+        shown = to; busy = false; step();
+      });
+    }
+    // Reading line: viewport middle, or 40% down what the pinned stage leaves free on phones.
+    function pick() {
+      var top = 0;
+      if (getComputedStyle(stage).position === 'sticky') top = Math.max(0, stage.getBoundingClientRect().bottom);
+      var line = top + (innerHeight - top) * (top ? 0.4 : 0.5), best = 0, dist = Infinity;
+      steps.forEach(function (s, i) {
+        var r = s.getBoundingClientRect();
+        var d = line < r.top ? r.top - line : line > r.bottom ? line - r.bottom : 0;
+        if (d < dist) { dist = d; best = i; }
+      });
+      steps.forEach(function (s, i) { s.classList.toggle('on', i === best); });
+      if (best !== wanted) { wanted = best; step(); }
+    }
+    var ticking = false;
+    function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(function () { ticking = false; pick(); }); } }
+    addEventListener('scroll', onScroll, { passive: true });
+    addEventListener('resize', onScroll);
+    demo.play(function () {});
+    chat.dataset.step = READY;
+    pick();
   })();
   // Copy buttons for install snippets.
   document.querySelectorAll('.copy').forEach(function (b) {
