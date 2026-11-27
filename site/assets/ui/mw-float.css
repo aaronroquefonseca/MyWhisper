@@ -1,0 +1,169 @@
+/*
+  MyWhisper Android floating button, rebuilt from the app source
+  (MyWhisperMobile: OverlayService.kt, BubbleSurface.kt, BubbleAppearance.kt,
+  BarsView.kt, res/drawable/ic_float_*.xml). 1 --mw-dp = 1 Android dp.
+  Change the look through these variables, not by editing the rules below.
+*/
+.mw-float {
+  --mw-dp: 1px;                       /* scale: 1dp in CSS pixels */
+  --mw-size: 50;                      /* BubbleAppearance.sizes: 38 44 50 58 66 */
+  --mw-opacity: 0.65;                 /* float_opacity default 65 (window alpha) */
+  --mw-fill: #ffffff;                 /* idle surface */
+  --mw-fill-recording: #e8e8e8;       /* hold-recording surface */
+  --mw-edge: #000000;                 /* 1dp outline drawn under the fill */
+  --mw-glyph: #000000;                /* icon tint on the light surface */
+  --mw-pill: rgb(29 27 32 / 0.8);     /* 0xCC1D1B20 recording bar */
+  --mw-control: rgb(38 38 38 / 0.8);  /* 0xCC262626 lock / stop circles */
+  --mw-guide: rgb(255 255 255 / 0.4); /* 0x66FFFFFF hold guides */
+  --mw-bar: #ffffff;
+  --mw-anim: 180ms;                   /* surface morph duration */
+
+  --u: var(--mw-dp);
+  /* Button cell is max(50, size); recording bar and hold targets sit on its centered 50dp box (micInset). */
+  --cell: max(50, var(--mw-size));
+  --inset: calc((var(--cell) - 50) / 2 * var(--u));
+  position: relative;
+  width: calc(var(--cell) * var(--u));
+  height: calc(var(--cell) * var(--u));
+  flex: none;
+}
+
+/* Bubble: outline is the outer shape, the fill sits 1dp inside it. */
+.mw-bubble {
+  --d: var(--mw-size);
+  --r: min(calc(var(--d) / 2), 16);
+  position: absolute;
+  left: 50%; top: 50%;
+  width: calc(var(--d) * var(--u));
+  height: calc(var(--d) * var(--u));
+  translate: -50% -50%;
+  border-radius: calc(var(--r) * var(--u));
+  background: var(--mw-edge);
+  opacity: var(--mw-opacity);
+  transition: width var(--mw-anim) cubic-bezier(.2,.7,.4,1), height var(--mw-anim) cubic-bezier(.2,.7,.4,1), border-radius var(--mw-anim), opacity 120ms;
+}
+.mw-bubble::before {
+  content: "";
+  position: absolute;
+  inset: var(--u);
+  border-radius: calc((var(--r) - 1) * var(--u));
+  background: var(--mw-fill);
+  transition: border-radius var(--mw-anim), background 120ms;
+}
+/* Icon box is 60% of the drawn diameter (OverlayService.updateIdleSurface padding). */
+.mw-bubble .mw-glyph {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: calc(var(--d) * 0.6 * var(--u));
+  height: calc(var(--d) * 0.6 * var(--u));
+  translate: -50% -50%;
+  color: var(--mw-glyph);
+  transition: width var(--mw-anim), height var(--mw-anim);
+}
+.mw-glyph svg { display: block; width: 100%; height: 100%; }
+
+/* Processing: dots replace the mark inside the full button. */
+.mw-glyph .mw-dots { display: none; fill: currentColor; }
+.mw-float[data-state="processing"] .mw-glyph svg:first-child { display: none; }
+.mw-float[data-state="processing"] .mw-glyph .mw-dots { display: block; }
+.mw-dots circle { fill-opacity: .2; transform-box: fill-box; transform-origin: center; scale: .85; animation: mw-dot 1.2s linear infinite; }
+.mw-dots circle:nth-child(2) { animation-delay: .2s; }
+.mw-dots circle:nth-child(3) { animation-delay: .4s; }
+@keyframes mw-dot {
+  0% { fill-opacity: .2; scale: .85; animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
+  35% { fill-opacity: 1; scale: 1; animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
+  70%, 100% { fill-opacity: .2; scale: .85; }
+}
+
+/* Extra small: XS size (38dp) drawn at 64% as a circle. */
+.mw-float[data-state="xs"] .mw-bubble { --d: calc(38 * 0.64); --r: calc(var(--d) / 2); }
+
+/* Recording bar (toggle and hold share it; hold shows the shorter stage). */
+.mw-pill {
+  position: absolute;
+  top: var(--inset); right: var(--inset);
+  height: calc(52 * var(--u));
+  width: calc(var(--w, 52) * var(--u));
+  border-radius: calc(18 * var(--u));
+  background: var(--mw-pill);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: width 120ms cubic-bezier(.2,.7,.4,1), opacity 80ms;
+}
+.mw-pill .mw-ctl {
+  position: absolute; top: 0;
+  width: calc(52 * var(--u)); height: calc(52 * var(--u));
+  display: grid; place-items: center;
+}
+.mw-pill .mw-primary {
+  right: 0;
+  border-radius: calc(16 * var(--u));
+  background: #fff;
+  box-shadow: inset 0 0 0 var(--u) #000;
+  color: #000;
+}
+.mw-pill .mw-cancel { left: 0; color: #fff; opacity: 0; transition: opacity 100ms; }
+.mw-ctl svg { width: calc(24 * var(--u)); height: calc(24 * var(--u)); display: block; }
+.mw-pill .mw-primary .mw-mark { display: block; width: calc(32 * var(--u)); height: calc(32 * var(--u)); }
+.mw-pill .mw-primary .mw-mark svg { width: 100%; height: 100%; }
+
+/* BarsView: 11 bars, 3dp wide, 3dp gap, 24dp lane, round caps. */
+.mw-bars {
+  position: absolute;
+  top: 50%;
+  right: calc((52 + 12) * var(--u));
+  translate: 0 -50%;
+  width: calc(63 * var(--u));
+  height: calc(24 * var(--u));
+  display: flex; align-items: center; gap: calc(3 * var(--u));
+}
+.mw-bars i {
+  width: calc(3 * var(--u));
+  height: calc(var(--h, 4) * var(--u));
+  border-radius: calc(1.5 * var(--u));
+  background: var(--mw-bar);
+}
+
+/* Hold guides: lock target above, stop target below the button. */
+.mw-lock, .mw-stop {
+  position: absolute; left: 50%; translate: -50% 0;
+  width: calc(32 * var(--u)); height: calc(32 * var(--u));
+  border-radius: 50%;
+  background: var(--mw-control);
+  color: #fff;
+  display: grid; place-items: center;
+  opacity: 0; transition: opacity 120ms;
+}
+.mw-lock { top: calc(-80 * var(--u) + var(--inset)); }
+.mw-lock svg { width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
+.mw-stop { top: calc(98 * var(--u) + var(--inset)); }
+.mw-stop svg { width: calc(24 * var(--u)); height: calc(24 * var(--u)); color: var(--mw-stop-x, #b4b4b4); }
+.mw-guide {
+  position: absolute; left: 50%; translate: -50% 0;
+  width: calc(2 * var(--u)); height: calc(48 * var(--u));
+  border-radius: var(--u);
+  background: var(--mw-guide);
+  opacity: 0; transition: opacity 120ms;
+}
+.mw-guide.up { top: calc(-48 * var(--u) + var(--inset)); }
+.mw-guide.down { top: calc(50 * var(--u) + var(--inset)); }
+/* The bubble window (stop + its guide) is drawn at the overlay opacity. */
+.mw-stop, .mw-guide.down { --o: var(--mw-opacity); }
+
+/* States */
+.mw-float[data-state="recording"] .mw-bubble { opacity: 0; }
+.mw-float[data-state="recording"] .mw-pill { --w: 172; opacity: 1; }
+.mw-float[data-state="recording"] .mw-cancel { opacity: 1; }
+.mw-float[data-state="hold"] .mw-bubble { opacity: 0; }
+.mw-float[data-state="hold"] .mw-pill { --w: 139; opacity: 1; }
+/* Hold: the primary control is drawn at 80% (matches the capture: fill 210 over the bar, glyph 6). */
+.mw-float[data-state="hold"] .mw-primary { opacity: 0.8; }
+.mw-float[data-state="hold"] .mw-guide.up { opacity: 1; }
+/* Lock target window renders at 80% in the capture (glyph 210 over the dark circle). */
+.mw-float[data-state="hold"] .mw-lock { opacity: 0.8; }
+.mw-float[data-state="hold"] :is(.mw-stop, .mw-guide.down) { opacity: var(--mw-opacity); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-float * { transition: none !important; }
+}
