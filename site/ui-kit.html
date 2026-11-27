@@ -21,7 +21,22 @@
   p { margin: 0; color: var(--muted); max-width: 62ch; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
   figure { margin: 0; background: var(--stage); border-radius: 16px; overflow: hidden; }
-  .stage { height: 260px; display: grid; place-items: center; position: relative; }
+  .stage { height: 260px; display: grid; place-items: center; position: relative; background: #191c1e; }
+  /* What the overlay floats over. The button and bar keep their real colors; only the app behind changes. */
+  body[data-behind="light"] .stage { background: #f2f3f5; }
+  body[data-behind="content"] .stage {
+    background:
+      radial-gradient(circle at 18% 22%, #3d6ea8 0 14px, transparent 15px),
+      linear-gradient(#2b3a4a, #2b3a4a) 46px 12px / 60% 14px no-repeat,
+      linear-gradient(#5c7a99, #5c7a99) 46px 34px / 42% 10px no-repeat,
+      repeating-linear-gradient(180deg, transparent 0 58px, #2a2f35 58px 59px),
+      linear-gradient(90deg, #3b4652 0 46%, transparent 46%) 16px 70% / 100% 44px no-repeat,
+      linear-gradient(90deg, transparent 38%, #335e9e 38% 92%, transparent 92%) 0 40% / 100% 40px no-repeat,
+      #1f2428;
+  }
+  .behind { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
+  .behind button { font: 500 13px Inter, sans-serif; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 11px; cursor: pointer; }
+  .behind button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   .stage .mw-float { --mw-dp: 1.6px; }
   figcaption { padding: 10px 14px; font-size: 13px; color: #c8ccd2; background: #111315; display: flex; justify-content: space-between; gap: 8px; }
   figcaption code { color: #91b4ff; }
@@ -39,10 +54,15 @@
   .stage.tall { height: 400px; }
 </style>
 </head>
-<body>
+<body data-behind="content">
 <main>
   <h1>MyWhisper UI kit</h1>
   <p>Web rebuilds of the Android floating button, made from the app's source (sizes, colors, icons and bar motion), and checked pixel by pixel against captures of the released app (v1.4.0). Every look is a CSS variable on <code>.mw-float</code>.</p>
+  <div class="behind" id="behind" role="group" aria-label="App behind the button">
+    <button type="button" data-bg="content" aria-pressed="true">Over content</button>
+    <button type="button" data-bg="dark" aria-pressed="false">Over a dark app</button>
+    <button type="button" data-bg="light" aria-pressed="false">Over a light app</button>
+  </div>
 
   <h2>Live</h2>
   <figure class="live">
@@ -102,6 +122,11 @@
     later(function () { live.setState(mode); live.playLevels(MwFloat.SPEECH, 30); }, 300);
     later(function () { live.setState('processing'); }, 300 + MwFloat.SPEECH.length * 33 + 200);
     later(function () { live.setState('idle'); }, 300 + MwFloat.SPEECH.length * 33 + 1600);
+  });
+  document.getElementById('behind').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    document.body.dataset.behind = b.dataset.bg;
+    this.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
   });
   document.getElementById('op').addEventListener('input', function (e) {
     document.querySelectorAll('.mw-float').forEach(function (el) { el.style.setProperty('--mw-opacity', e.target.value / 100); });
