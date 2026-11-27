@@ -1,3 +1,4 @@
+@font-face { font-family: "JetBrains Mono"; src: url(assets/fonts/jetbrains-mono-500.woff2) format("woff2"); font-weight: 500; font-display: swap; }
 /* Colors come from the desktop app (src/app.css, DARK_CSS in src/app.rs).
    --shot is the Android screenshots' own background, so crops blend into bands. */
 :root {
@@ -54,7 +55,7 @@ a:hover { text-decoration: underline; }
 h1, h2, h3, p, dl, dd, ol { margin: 0; }
 h1, h2, h3 { font-family: var(--display); color: var(--fg); text-wrap: balance; }
 .accent { color: var(--accent); }
-.mono { font: 500 0.82rem/1.6 var(--mono); letter-spacing: 0.01em; }
+.mono { font: 500 0.86rem/1.6 var(--mono); }
 
 .wrap { width: 100%; max-width: var(--wrap); margin-left: auto; margin-right: auto; padding-left: 32px; padding-right: 32px; }
 .skip { position: absolute; left: -9999px; }
@@ -138,7 +139,7 @@ html:not(.js) .step-shot { display: block; margin-top: 24px; border-radius: 24px
 .tune { }
 .tune .phones { align-items: start; margin-top: 48px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
 .phones figure { margin: 0; }
-.crop { display: block; width: 100%; border-radius: 20px; box-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 30px 70px -30px rgba(0, 0, 0, .5); }
+.crop { display: block; width: 100%; aspect-ratio: 1.42; object-fit: cover; object-position: top; border-radius: 20px; box-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 30px 70px -30px rgba(0, 0, 0, .5); }
 @media (prefers-color-scheme: dark) { .crop { box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 24px 48px -24px rgb(0 0 0 / .6); } }
 .phones figcaption { margin-top: 18px; color: var(--muted); font-size: .95rem; text-align: left; }
 .cap-num { color: var(--accent); font-weight: 600; margin-right: 8px; font-feature-settings: 'tnum'; }
@@ -178,10 +179,11 @@ kbd span {
 }
 
 /* Privacy */
-.privacy { display: grid; grid-template-columns: 480px 1fr; gap: 72px; align-items: center; }
+.privacy { display: grid; grid-template-columns: 480px 1fr; gap: 72px; align-items: start; }
+.privacy-shot { padding-top: 34px; }
 .privacy-shot { margin: 0; }
 .privacy-shot figcaption { margin-top: 16px; color: var(--muted); font-size: .95rem; }
-.everywhere { list-style: none; padding: 0; margin: 28px 0 0; display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font-size: .95rem; }
+.everywhere { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 8px; color: var(--muted); font-size: .95rem; }
 .everywhere li::before { content: '✓'; color: var(--accent); margin-right: 8px; font-weight: 600; }
 .where { display: grid; grid-template-columns: 1fr; margin-top: 40px; }
 .where > div { padding: 20px 0; border-top: 1px solid var(--border); display: grid; grid-template-columns: 170px 1fr; column-gap: 24px; align-items: baseline; }
@@ -239,7 +241,8 @@ kbd span {
   main > .section:last-child { padding-bottom: 96px; }
   .step h3 { font-size: 2rem; }
   .phone { width: 100%; max-width: 300px; border-radius: 30px; padding: 10px; margin-inline: auto; }
-  .step-shot { max-width: 100% !important; border-radius: 16px !important; }
+  .step-shot { max-width: 100% !important; border-radius: 16px !important; aspect-ratio: 1080 / 420; object-fit: cover; object-position: bottom; }
+  .keycap-cap { text-align: center; }
   .step[data-step="0"] .step-shot, .step[data-step="3"] .step-shot { display: none !important; }
   .tune .phones.snap { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 86%; overflow-x: auto; scroll-snap-type: x mandatory; gap: 14px; margin-inline: -16px; padding: 0 16px 8px; justify-content: start; }
   .tune .phones.snap figure { scroll-snap-align: center; }
