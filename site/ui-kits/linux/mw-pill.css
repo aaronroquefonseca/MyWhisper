@@ -1,0 +1,31 @@
+/*
+  MyWhisper Linux recording pill, rebuilt from the desktop app source
+  (src/overlay.rs CSS and animations, src/viz.rs bars and spinner).
+  1 --px = 1 GTK pixel. Default: 11 bars, white, no ornament.
+*/
+.mwl-pill {
+  --px: 1px;
+  --pill: rgb(29 27 32 / .8);   /* .voice-pill background */
+  --bar: rgb(255 255 255 / .92); /* VizTheme::White, voice */
+  --w: 91;                       /* animated width: 63 bars + 2 x 14 padding; 58 while processing */
+  --s: 1;                        /* pop-in size factor (0.75 -> 1) */
+  position: relative;
+  width: calc(var(--w) * var(--s) * var(--px));
+  height: calc(52 * var(--s) * var(--px));
+  border-radius: calc(18 * var(--px));
+  background: var(--pill);
+  opacity: 0;
+  overflow: hidden;
+}
+.mwl-pill * { box-sizing: border-box; }
+/* Bars: 3 px wide, 3 px gap, round caps, 4-18 px tall around the middle. */
+.mwp-bars {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  display: flex; align-items: center; gap: calc(3 * var(--px));
+}
+.mwp-bars i {
+  display: block; width: calc(3 * var(--px)); height: calc(var(--h, 4) * var(--px));
+  border-radius: calc(1.5 * var(--px)); background: var(--bar);
+}
+/* Twin-arc spinner (draw_spinner): radius 9, bright 100deg head, dim trailer, pulsing core. */
+.mwp-spin { position: absolute; left: 50%; top: 50%; width: calc(30 * var(--px)); height: calc(26 * var(--px)); translate: -50% -50%; overflow: visible; }

@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="ui-kits/android/mw-float.css">
   <link rel="stylesheet" href="ui-kits/android/mw-chat.css">
   <link rel="stylesheet" href="ui-kits/android/mw-providers.css">
+  <link rel="stylesheet" href="ui-kits/linux/mw-pill.css">
   <!-- Roboto, subset to the provider card strings (edit text= when they change). -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap&text=%20%28%29-./0123689%3A%3B%3DACEHLabcdefghiklmnoprstuvwxy%C2%B7%E2%80%94">
   <link rel="stylesheet" href="style.css">
@@ -128,9 +129,11 @@
       <h2>One key, any&nbsp;window.</h2>
       <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history, and the dictionary teaches it the names you use.</p>
     </div>
-    <div class="keycap" aria-label="Default shortcut: hold F13">
-      <div class="keyrow" aria-hidden="true"><kbd class="dim far"><span>F11</span></kbd><kbd class="dim"><span>F12</span></kbd><kbd class="main"><span>F13</span></kbd><kbd class="dim"><span>F14</span></kbd><kbd class="dim far"><span>F15</span></kbd></div>
-      <p class="keycap-cap"><span class="c1">Hold</span> · <span class="c2">talk</span> · <span class="c3">release</span></p>
+    <div class="keycap" id="keycap" role="img" aria-label="Default shortcut: hold Ctrl and Super, talk while the recording pill shows your voice, release to type">
+      <div class="desk" aria-hidden="true"><div class="desk-pill"></div></div>
+      <div class="keyrow" aria-hidden="true"><kbd><span>Ctrl</span></kbd><span class="keyplus">+</span><kbd><span>Super</span></kbd></div>
+      <p class="keycap-cap" aria-hidden="true"><span class="c1">Hold</span> · <span class="c2">talk</span> · <span class="c3">release</span></p>
+      <p class="keycap-note">Default shortcut. Any key or combo works, each set to hold, toggle or smart.</p>
     </div>
   </section>
 
@@ -242,6 +245,7 @@
   </div>
 </template>
 <script src="ui-kits/android/mw-float.js"></script>
+<script src="ui-kits/linux/mw-pill.js"></script>
 <script>
   // Live floating button (ui-kits/android/mw-float.js) over the chat backdrop (mw-chat.css).
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -337,6 +341,24 @@
     demo.play(function () {});
     chat.dataset.step = READY;
     pick();
+  })();
+  // Linux: hold Ctrl+Super, the pill pops up and follows the voice, release types.
+  (function () {
+    var box = document.getElementById('keycap');
+    var pill = MwPill.mount(box.querySelector('.desk-pill'));
+    var keys = box.querySelector('.keyrow');
+    function say(i) { box.dataset.say = i; }
+    function loop() {
+      say(0);
+      wait(1100)
+        .then(function () { keys.classList.add('down'); say(1); return pill.show(); })
+        .then(function () { say(2); pill.playLevels(MwFloat.SPEECH, 30); return wait(talkMs); })
+        .then(function () { keys.classList.remove('down'); say(3); return pill.processing(); })
+        .then(function () { return wait(900); })
+        .then(function () { return pill.hide(); })
+        .then(loop);
+    }
+    loop();
   })();
   // Copy buttons for install snippets.
   document.querySelectorAll('.copy').forEach(function (b) {

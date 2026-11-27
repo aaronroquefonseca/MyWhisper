@@ -19,11 +19,13 @@ site/
 ├── index.html
 ├── style.css
 ├── ui-kits/
-│   └── android/                 Android UI kit (gallery: ui-kits/android/)
+│   ├── android/                 Android UI kit (gallery: ui-kits/android/)
 │       ├── index.html
 │       ├── mw-float.{css,js}    floating button, recording bar, hold and snooze targets
 │       ├── mw-chat.css          messaging app backdrop the button sits on (markup: #mwChat in index.html)
 │       └── mw-providers.css     Providers chain card (markup in the Privacy section; Roboto subset on the font link)
+│   └── linux/                   Linux UI kit
+│       └── mw-pill.{css,js}     recording pill: pop-in, bloom bars, spinner, hide (uses MwFloat.Bloom)
 └── assets/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header
