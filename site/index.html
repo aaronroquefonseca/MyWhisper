@@ -100,7 +100,7 @@
           <img class="seq-frame" src="assets/seq/typed.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/hold.webp" alt="" width="1080" height="582">
           <img class="seq-frame" src="assets/seq/small.webp" alt="" width="1080" height="582">
-          <span class="ring"></span>
+          <span class="ring"></span><span class="ring-tag">XS</span>
         </div>
       </div>
     </div>
@@ -132,7 +132,7 @@
       <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history, and the dictionary teaches it the names you use.</p>
     </div>
     <div class="keycap" aria-label="Default shortcut: hold F13">
-      <div class="keyrow" aria-hidden="true"><kbd class="dim"><span>F12</span></kbd><kbd class="main"><span>F13</span></kbd><kbd class="dim"><span>F14</span></kbd></div>
+      <div class="keyrow" aria-hidden="true"><kbd class="dim far"><span>F11</span></kbd><kbd class="dim"><span>F12</span></kbd><kbd class="main"><span>F13</span></kbd><kbd class="dim"><span>F14</span></kbd><kbd class="dim far"><span>F15</span></kbd></div>
       <p class="keycap-cap"><span class="c1">Hold</span> · <span class="c2">talk</span> · <span class="c3">release</span></p>
     </div>
   </section>
@@ -141,8 +141,6 @@
     <figure class="privacy-shot">
       <img class="crop" src="assets/android/providers.webp" alt="Provider chain on Android: a home Whisper server at 192.168.1.20 running whisper-large-v3-turbo" width="992" height="372" loading="lazy">
       <figcaption>Providers are tried top to bottom. The first answer wins.</figcaption>
-      <p class="also-label">Also</p>
-      <ul class="everywhere"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
     </figure>
     <div class="privacy-copy">
       <p class="kicker">Privacy</p>
@@ -168,6 +166,8 @@
             <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
           </div>
         </div>
+      <p class="also-label">Also</p>
+      <ul class="everywhere"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
     </div>
   </section>
 
@@ -175,15 +175,17 @@
 
 <div class="band download-band">
   <section id="download" class="wrap download">
-    <p class="kicker">Get it</p>
-    <h2>Download</h2>
-    <p class="body-lg">Free and open source under the MIT license.</p>
+    <div class="tune-head">
+      <div><p class="kicker">Get it</p>
+      <h2>Download</h2></div>
+      <p class="body-lg">Free and open source under the MIT license. Linux and Android today.</p>
+    </div>
     <div class="downloads">
       <div class="dl">
         <p class="mono dl-meta">v0.9.4 · Oct 2026 · Wayland + X11</p>
         <h3>Linux</h3>
         <p class="dl-text">Release tarball, Arch PKGBUILD or NixOS flake.</p>
-        <div class="snippet"><code id="flake">mywhisper.url = "github:aaronroquefonseca/MyWhisper?dir=packaging/nixos";</code><button class="copy" type="button" data-copy="flake">Copy</button></div>
+        <div class="snippet"><code>github:aaronroquefonseca/MyWhisper?dir=packaging/nixos</code><button class="copy" type="button" data-text='mywhisper.url = "github:aaronroquefonseca/MyWhisper?dir=packaging/nixos";' aria-label="Copy NixOS flake input">Copy</button></div>
         <div class="dl-actions">
           <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
           <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper#install-private-releases">Install guide</a>
@@ -193,7 +195,7 @@
         <p class="mono dl-meta">v1.4.0 · Nov 2026 · Android 10+</p>
         <h3>Android</h3>
         <p class="dl-text">APK, or the F-Droid repository for automatic updates.</p>
-        <div class="snippet"><code id="fdroid">https://f-droid.aaronroque.biz</code><button class="copy" type="button" data-copy="fdroid">Copy</button></div>
+        <div class="snippet"><code>f-droid.aaronroque.biz</code><button class="copy" type="button" data-text="https://f-droid.aaronroque.biz" aria-label="Copy F-Droid repository URL">Copy</button></div>
         <div class="dl-actions">
           <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a>
           <a class="button ghost" href="https://f-droid.aaronroque.biz">F-Droid repo</a>
@@ -201,12 +203,12 @@
       </div>
     </div>
     <div class="coming">
-      <p>Coming next</p>
-      <ul class="chips"><li>iOS · in progress</li><li>macOS</li><li>Windows</li><li>Self-hosted server</li></ul>
+      <p class="roadmap">Roadmap</p>
+      <ul class="chips"><li class="now">iOS · in progress</li><li>macOS</li><li>Windows</li><li>Self-hosted server</li></ul>
     </div>
 
     <div class="maker">
-      <p class="maker-line">Designed, built and maintained by <a class="maker-name" href="https://github.com/aaronroquefonseca">Aarón Roque Fonseca</a></p>
+      <p class="maker-line">Designed, built and maintained by <a class="maker-name" href="https://github.com/aaronroquefonseca"><span class="nowrap">Aarón Roque Fonseca</span></a></p>
       <p class="maker-links">
         <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a>
         <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a>
@@ -235,7 +237,7 @@
   // Copy buttons for install snippets.
   document.querySelectorAll('.copy').forEach(function (b) {
     b.addEventListener('click', function () {
-      var text = document.getElementById(b.dataset.copy).textContent;
+      var text = b.dataset.text;
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(text).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); });
     });
