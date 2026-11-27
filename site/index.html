@@ -114,11 +114,11 @@
     </div>
     <div class="phones snap">
       <figure>
-        <img class="crop" src="assets/android/button-appearance.webp" alt="Floating button size setting with a slider from XS to XL and a live preview" width="1040" height="728" loading="lazy">
+        <img class="crop" src="assets/android/button-appearance.webp" alt="Floating button size setting with a slider from XS to XL and a live preview" width="1000" height="736" loading="lazy">
         <figcaption><span class="cap-num">01</span> Five sizes, XS to XL, with a live preview.</figcaption>
       </figure>
       <figure>
-        <img class="crop" src="assets/android/activity.webp" alt="Activity tab: 105 words spoken, 126 words per minute, 9 dictations, 1 day streak" width="1080" height="760" loading="lazy">
+        <img class="crop" src="assets/android/activity.webp" alt="Activity tab: 105 words spoken, 126 words per minute, 9 dictations, 1 day streak" width="1032" height="770" loading="lazy">
         <figcaption><span class="cap-num">02</span> Words spoken, words per minute, streak.</figcaption>
       </figure>
     </div>
@@ -139,8 +139,9 @@
 
   <section id="privacy" class="section wrap privacy">
     <figure class="privacy-shot">
-      <img class="crop" src="assets/android/providers.webp" alt="Provider chain on Android: a home Whisper server, tried first" width="1080" height="730" loading="lazy">
+      <img class="crop" src="assets/android/providers.webp" alt="Provider chain on Android: a home Whisper server, tried first" width="1040" height="728" loading="lazy">
       <figcaption>Providers are tried top to bottom. The first answer wins.</figcaption>
+      <ul class="everywhere"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
     </figure>
     <div class="privacy-copy">
       <p class="kicker">Privacy</p>
@@ -166,7 +167,6 @@
             <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
           </div>
         </div>
-      <ul class="everywhere"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
     </div>
   </section>
 
@@ -182,6 +182,7 @@
         <p class="mono dl-meta">v0.9.4 · Oct 2026 · Wayland + X11</p>
         <h3>Linux</h3>
         <p class="dl-text">Release tarball, Arch PKGBUILD or NixOS flake.</p>
+        <pre class="snippet"><code>mywhisper.url = "github:aaronroquefonseca/MyWhisper?dir=packaging/nixos";</code></pre>
         <div class="dl-actions">
           <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
           <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper/tree/main/packaging/nixos">NixOS flake</a>
@@ -218,6 +219,7 @@
   (function () {
     var frames = document.querySelectorAll('.seq-frame');
     var steps = document.querySelectorAll('.step');
+    var wrap = document.querySelector('.seq-frame-wrap');
     if (!('IntersectionObserver' in window) || !frames.length) return;
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) {
@@ -225,6 +227,7 @@
         var i = +e.target.dataset.step;
         frames.forEach(function (f, j) { f.classList.toggle('on', i === j); });
         steps.forEach(function (r, j) { r.classList.toggle('on', i === j); });
+        if (wrap) wrap.classList.toggle('zoom', i >= 3);
       });
     }, { rootMargin: '-45% 0px -45% 0px' });
     document.querySelectorAll('.step').forEach(function (s) { io.observe(s); });
