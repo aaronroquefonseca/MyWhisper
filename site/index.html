@@ -25,6 +25,9 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&display=swap&text=%20%26%27%28%29%2C./1268%3A%3FAIMPSTYabcdeghilmnorstuwxy%E2%80%A2">
   <link rel="stylesheet" href="ui-kits/android/mw-float.css">
   <link rel="stylesheet" href="ui-kits/android/mw-chat.css">
+  <link rel="stylesheet" href="ui-kits/android/mw-providers.css">
+  <!-- Roboto, subset to the provider card strings (edit text= when they change). -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap&text=%20%28%29-./0123689%3A%3B%3DACEHLabcdefghiklmnoprstuvwxy%C2%B7%E2%80%94">
   <link rel="stylesheet" href="style.css">
   <script>document.documentElement.classList.add('js')</script>
 </head>
@@ -133,7 +136,16 @@
 
   <section id="privacy" class="section wrap privacy">
     <figure class="privacy-shot">
-      <img class="crop" src="assets/android/providers.webp" alt="Provider chain on Android: a home Whisper server at 192.168.1.20 running whisper-large-v3-turbo" width="992" height="372" loading="lazy">
+      <div class="mw-chain" role="img" aria-label="Provider chain on Android: a home Whisper server at 192.168.1.20 running whisper-large-v3-turbo">
+        <p class="mch-title">Chain (top = first tried)</p>
+        <p class="mch-body">Entries are tried top-down; the first success wins. Local<br>on-device speech is experimental and off by default —<br>without its verified model pack the entry is skipped and the<br>server chain is used.</p>
+        <svg class="mch-handle" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+        <p class="mch-name">Home server</p>
+        <p class="mch-detail">http://192.168.1.20:8080/v1 ·<br>whisper-large-v3-turbo</p>
+        <span class="mch-switch"></span>
+        <svg class="mch-more" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
+        <span class="mch-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Add service</span>
+      </div>
       <figcaption>Providers are tried top to bottom. The first answer wins.</figcaption>
     </figure>
     <div class="privacy-copy">

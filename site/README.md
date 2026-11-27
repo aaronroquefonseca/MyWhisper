@@ -22,7 +22,8 @@ site/
 │   └── android/                 Android UI kit (gallery: ui-kits/android/)
 │       ├── index.html
 │       ├── mw-float.{css,js}    floating button, recording bar, hold and snooze targets
-│       └── mw-chat.css          messaging app backdrop the button sits on (markup: #mwChat in index.html)
+│       ├── mw-chat.css          messaging app backdrop the button sits on (markup: #mwChat in index.html)
+│       └── mw-providers.css     Providers chain card (markup in the Privacy section; Roboto subset on the font link)
 └── assets/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header
