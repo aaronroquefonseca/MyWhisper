@@ -32,6 +32,7 @@
   --ox: 0;              /* dot shift toward the docked edge, dp */
   --w: 52;              /* recording bar visible width, dp */
   --t: 0;               /* hold travel, dp (negative = up) */
+  --x: 0; --y: 0;       /* drag offset of the button, dp */
   position: relative;
   width: calc(var(--cell) * var(--u));
   height: calc(var(--cell) * var(--u));
@@ -44,6 +45,7 @@
   position: absolute; inset: 0;
   opacity: var(--mw-opacity);
   transform-origin: 50% 50%;
+  translate: calc(var(--x) * var(--u)) calc(var(--y) * var(--u));
 }
 .mw-win.mw-hidden { opacity: 0; scale: 0.96; }
 
@@ -181,11 +183,16 @@
 .mw-guide.up.armed { background: #fff; }
 .mw-guide.down.armed { background: var(--mw-armed-cancel); }
 
-/* Snooze target (dragging the button) and first-run move hint. */
+/* Snooze target: 64dp ring, 2dp white stroke, 18dp padding. Its center sits at
+   (--mw-snooze-x, --mw-snooze-y) dp from the button center; in the app it is
+   bottom-center, 80dp above the screen edge. */
 .mw-snooze {
-  position: absolute; left: 50%; top: calc(var(--mw-snooze-top, 190) * var(--u));
+  position: absolute;
+  left: calc(50% + var(--mw-snooze-x, 0) * var(--u));
+  top: calc(50% + var(--mw-snooze-y, 160) * var(--u));
   width: calc(64 * var(--u)); height: calc(64 * var(--u));
-  translate: -50% calc(112 * var(--u));
+  margin: calc(-32 * var(--u)) 0 0 calc(-32 * var(--u));
+  translate: 0 calc(112 * var(--u));
   border-radius: 50%;
   border: calc(2 * var(--u)) solid #fff;
   color: #fff; display: grid; place-items: center;

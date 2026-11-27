@@ -8,13 +8,20 @@ Not hosted yet.
 
 - Colors, radii and buttons are copied from the desktop app (`src/app.css`,
   `DARK_CSS` in `src/app.rs`). Change them there first, then here.
-- The app is shown only through real screenshots or crops of them. Don't draw
-  recreations of the UI (pill, visualizer, windows).
+- App UI is rebuilt as web elements from the app source, never invented, and
+  checked against real captures with a pixel diff. Each OS gets its own UI kit
+  in `ui-kits/<os>/`: the components plus an unlinked gallery page
+  (`index.html`, `noindex`) that shows every state and animation. Change the
+  look through the CSS variables at the top of each component.
 
 ```
 site/
 ├── index.html
 ├── style.css
+├── ui-kits/
+│   └── android/                 Android UI kit (gallery: ui-kits/android/)
+│       ├── index.html
+│       └── mw-float.{css,js}    floating button, recording bar, hold and snooze targets
 └── assets/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header

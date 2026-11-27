@@ -8,7 +8,7 @@
   Animated: f.show() f.hide() f.shrink('small' | 'dot' | 'full')
             f.tap() f.finish() f.cancel() f.done()            (tap to record)
             f.holdStart() f.holdTo(dy) f.release()           (hold; dy in dp, negative = up)
-            f.dragStart() f.dragArm(true|false) f.dragEnd()   (snooze target)
+            f.dragStart() f.dragTo(dx, dy) f.dragEnd()       (drag to snooze; dp from start)
             f.hint(true|false)                                (first-run move hint)
   Bars:     f.pushLevel(0..1) f.playLevels(levels, fps, loop) f.setBars(heights)
   Each animated call returns a Promise that resolves when its motion ends.
@@ -93,7 +93,8 @@
       snooze = q('.mw-snooze'), hintEl = q('.mw-hint');
     var bars = root.querySelectorAll('.mw-bars i');
     var bloom = new Bloom(7), raf = 0, last = 0, player = 0;
-    var vars = { d: 50, round: 0, ox: 0, w: 52, t: 0 };
+    var vars = { d: 50, round: 0, ox: 0, w: 52, t: 0, x: 0, y: 0 };
+    var drag = { on: false, ready: false, armed: false, reveal: 0, fx: 0, fy: 0, tx: 0, ty: 0, raf: 0, last: 0 };
     var unstuck = false, lockArmed = false, cancelArmed = false;
     var holdDelay = opts.holdDelay == null ? 300 : opts.holdDelay;
     var tweens = {};
@@ -182,11 +183,42 @@
       return Promise.resolve();
     }
 
+    function num(k, d) { var v = parseFloat(getComputedStyle(root).getPropertyValue(k)); return isNaN(v) ? d : v; }
+    function track() {
+      var sx = num('--mw-snooze-x', 0), sy = num('--mw-snooze-y', 160);
+      var armed = drag.ready && Math.hypot(drag.fx - sx, drag.fy - sy) <= (drag.armed ? 96 : 64);
+      // Captured: center the drawn surface on the target (a dot sits off-center by --ox).
+      drag.tx = armed ? sx - vars.ox : drag.fx;
+      drag.ty = armed ? sy : drag.fy;
+      if (armed !== drag.armed) {
+        drag.armed = armed;
+        fade(snooze, parseFloat(getComputedStyle(snooze).opacity), armed ? 1 : 0.65, 75,
+          [{ translate: '0 0', scale: getComputedStyle(snooze).scale === 'none' ? 1 : getComputedStyle(snooze).scale }, { translate: '0 0', scale: armed ? 1.08 : 1 }]);
+      }
+      if (!drag.raf) drag.raf = requestAnimationFrame(follow);
+    }
+    // One position writer per frame, eased toward the destination (1 - e^(-30 dt)).
+    function follow(now) {
+      var dt = drag.last ? Math.min(0.05, (now - drag.last) / 1000) : 1 / 60;
+      drag.last = now;
+      var k = reduced ? 1 : 1 - Math.exp(-30 * dt);
+      var x = vars.x + (drag.tx - vars.x) * k, y = vars.y + (drag.ty - vars.y) * k;
+      var settled = Math.abs(drag.tx - x) < 0.2 && Math.abs(drag.ty - y) < 0.2;
+      setVar('x', settled ? drag.tx : x); setVar('y', settled ? drag.ty : y);
+      drag.raf = settled || !drag.on ? 0 : requestAnimationFrame(follow);
+      if (!drag.raf) drag.last = 0;
+    }
+    function hideTarget() {
+      clearTimeout(drag.reveal); clearAnims(snooze);
+      if (drag.raf) cancelAnimationFrame(drag.raf);
+      drag.on = drag.ready = drag.armed = false; drag.raf = drag.last = 0;
+    }
+
     var api = {
       el: root,
       // Static poses for stills (no motion).
       setState: function (s) {
-        resetPill(); resetHold(); bubble(true, 0);
+        resetPill(); resetHold(); hideTarget(); setVar('x', 0); setVar('y', 0); bubble(true, 0);
         applyShape(s === 'xs' || s === 'small' || s === 'dot' ? s : 'full', 0);
         phase(s === 'recording' || s === 'hold' || s === 'processing' ? s : 'idle');
         if (s === 'recording' || s === 'hold') {
@@ -279,15 +311,31 @@
           return bubble(true, 85);
         });
       },
-      // Snooze target: rises 112dp to 80% (160ms); armed = 100% at 1.08x (75ms).
+      // Drag to snooze (OverlayService.beginSnoozeDrag / trackSnooze). The target rises
+      // 300ms into the drag (112dp, to 80%, 160ms); the button follows the finger and,
+      // within 64dp of the target (let go past 96dp), snaps onto it: target 100% at 1.08x.
       dragStart: function () {
-        return fade(snooze, 0, 0.8, 160, [{ translate: '-50% calc(112 * var(--u))' }, { translate: '-50% 0' }]);
+        hideTarget();
+        drag.on = true; drag.fx = drag.fy = 0;
+        return new Promise(function (resolve) {
+          drag.reveal = setTimeout(function () {
+            fade(snooze, 0, 0.8, 160, [{ translate: '0 calc(112 * var(--u))' }, { translate: '0 0' }]).then(function () {
+              if (drag.on) { drag.ready = true; track(); }
+              resolve();
+            });
+          }, reduced ? 0 : 300);
+        });
       },
-      dragArm: function (on) {
-        return fade(snooze, on ? 0.65 : 1, on ? 1 : 0.65, 75,
-          [{ translate: '-50% 0', scale: on ? 1 : 1.08 }, { translate: '-50% 0', scale: on ? 1.08 : 1 }]);
+      dragTo: function (dx, dy) { drag.fx = dx; drag.fy = dy; track(); },
+      // Release on the armed target snoozes: target goes, the button exits (60ms).
+      // Otherwise the button snaps back to its docked edge.
+      dragEnd: function () {
+        var snoozed = drag.armed;
+        hideTarget();
+        if (snoozed) return api.hide().then(function () { return 'snoozed'; });
+        setVar('x', 0);
+        return Promise.resolve();
       },
-      dragEnd: function () { clearAnims(snooze); return Promise.resolve(); },
       // First-run move hint: arrow bobs 8dp every 450ms (hides after 4s in the app).
       hint: function (on) { hintEl.classList.toggle('on', on !== false); },
       pushLevel: function (v) { bloom.push(v, performance.now()); kick(); },

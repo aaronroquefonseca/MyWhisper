@@ -6,7 +6,7 @@
 <title>MyWhisper UI kit</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="assets/ui/mw-float.css">
+<link rel="stylesheet" href="mw-float.css">
 <style>
   :root { --bg: #f7f8fa; --fg: #202631; --muted: #5b6472; --card: #ffffff; --border: #dfe3e9; --accent: #315fcb; --on-accent: #ffffff; color-scheme: light; }
   @media (prefers-color-scheme: dark) {
@@ -30,6 +30,8 @@
   .stage.docked { justify-items: end; padding-right: 24px; }
   .stage.tall { height: 380px; }
   .stage.tall .mw-float { margin-top: 30px; }
+  .stage.top { align-items: start; }
+  .stage.top .mw-float { margin-top: 40px; }
   /* What the overlay floats over. The button and bar keep their real colors; only the app behind changes. */
   body[data-behind="light"] .stage { background: #f2f3f5; }
   body[data-behind="content"] .stage {
@@ -96,21 +98,22 @@
     <figcaption><span>38, 44, 50, 58, 66 dp</span><code>--mw-size</code></figcaption>
   </figure>
 </main>
-<script src="assets/ui/mw-float.js"></script>
+<script src="mw-float.js"></script>
 <script>
   function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function talk(f) { f.playLevels(MwFloat.SPEECH, 30); return delay(MwFloat.SPEECH.length * 33); }
-  // Smooth finger drag for the hold demos (dp, eased like a real swipe).
-  function drag(f, to, ms) {
+  // Smooth finger motion for the drag demos (eased like a real swipe).
+  function slide(move, ms) {
     return new Promise(function (resolve) {
       var start = performance.now();
       requestAnimationFrame(function step(now) {
         var p = Math.min(1, (now - start) / ms);
-        f.holdTo(to * (p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2));
+        move(p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
         if (p < 1) requestAnimationFrame(step); else resolve();
       });
     });
   }
+  function drag(f, to, ms) { return slide(function (p) { f.holdTo(to * p); }, ms); }
   function then(fn) { return function () { return fn(); }; }
 
   var ANIMS = [
@@ -122,7 +125,20 @@
     ['Hold, release', 'holdStart / release', true, function (f) { var t = f.holdStart(); f.playLevels(MwFloat.SPEECH, 30); return t.then(function () { return delay(2200); }).then(f.release).then(function () { return delay(1400); }).then(f.done); }],
     ['Hold, slide up to lock', 'holdTo(-dy) / lock', true, function (f) { var t = f.holdStart(); f.playLevels(MwFloat.SPEECH, 30, true); return t.then(function () { return drag(f, -95, 450); }).then(function () { return delay(350); }).then(f.release).then(function () { return delay(1600); }).then(f.finish).then(function () { return delay(1200); }).then(f.done); }],
     ['Hold, slide down to cancel', 'holdTo(+dy) / cancel', true, function (f) { var t = f.holdStart(); f.playLevels(MwFloat.SPEECH, 30, true); return t.then(function () { return drag(f, 95, 450); }).then(function () { return delay(450); }).then(f.release); }],
-    ['Drag to snooze', 'dragStart / dragArm', false, function (f) { return f.dragStart().then(function () { return delay(500); }).then(function () { return f.dragArm(true); }).then(function () { return delay(500); }).then(function () { return f.dragArm(false); }).then(function () { return delay(400); }).then(f.dragEnd); }],
+    ['Drag to snooze', 'dragStart / dragTo / dragEnd', true, function (f) {
+      // Target sits bottom-center of the stage, like the bottom of the phone screen.
+      var stage = f.el.parentNode.getBoundingClientRect(), me = f.el.getBoundingClientRect();
+      var dp = parseFloat(getComputedStyle(f.el).getPropertyValue('--mw-dp'));
+      var sx = (stage.left + stage.width / 2 - (me.left + me.width / 2)) / dp;
+      var sy = (stage.bottom - 64 - (me.top + me.height / 2)) / dp;
+      f.el.style.setProperty('--mw-snooze-x', sx);
+      f.el.style.setProperty('--mw-snooze-y', sy);
+      var up = f.dragStart();
+      return slide(function (p) { f.dragTo(sx * p + 8 * Math.sin(p * Math.PI), sy * p); }, 900)
+        .then(function () { return up; }).then(function () { return delay(600); })
+        .then(f.dragEnd).then(function () { return delay(1200); })
+        .then(function () { f.setState('idle'); return f.show(); });
+    }],
     ['First-run hint', 'hint', false, function (f) { f.hint(true); return delay(4000).then(function () { f.hint(false); }); }]
   ];
   var anims = document.getElementById('anims');
@@ -133,7 +149,7 @@
       '<figcaption><span>' + a[0] + '<br><code>' + a[1] + '</code></span><button type="button">Replay</button></figcaption>';
     anims.appendChild(fig);
     var el = fig.querySelector('.mw-float');
-    if (/snooze/.test(a[0])) el.style.setProperty('--mw-snooze-top', 70);
+    if (/snooze/.test(a[0])) fig.querySelector('.stage').classList.add('top');
     var f = MwFloat.mount(el, { dock: 'right' });
     var busy = false;
     function run() { if (busy) return; busy = true; f.setState('idle'); a[3](f).then(function () { busy = false; }); }
