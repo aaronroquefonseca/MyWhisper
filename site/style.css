@@ -95,12 +95,10 @@ h1 { font-size: clamp(3.25rem, 9vw, 7rem); font-weight: 700; line-height: 0.95; 
 .hero-demo .chat { border-radius: 22px; box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 40px 90px -30px rgb(145 180 255 / .28); }
 .hero-demo figcaption { margin-top: 14px; color: var(--muted); font-size: .85rem; }
 
-/* Chat screenshot (1080x582 at 2.625 px/dp) with the live floating button placed
+/* Chat backdrop (ui-kits/android/mw-chat.css, 1080x582 capture px at 2.625 px/dp) with the live floating button placed
    where the app docks it: center (983.5, 280.5) px. */
 .chat { position: relative; aspect-ratio: 1080 / 582; container-type: inline-size; overflow: hidden; background: #191b1d; }
-.chat img { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity .35s ease; }
-.chat .typed { opacity: 0; }
-.chat.is-typed .typed { opacity: 1; }
+.chat .mw-chat { position: absolute; inset: 0; }
 .chat .mw-float { position: absolute; left: calc(983.5 / 1080 * 100%); top: calc(280.5 / 582 * 100%); translate: -50% -50%; --mw-dp: calc(100cqw * 2.625 / 1080); }
 
 /* Sections */
@@ -275,5 +273,5 @@ kbd span {
 }
 @media (prefers-reduced-motion: reduce) {
   kbd span { animation: none; }
-  .chat img, .rail li { transition: none; }
+  .rail li { transition: none; }
 }

@@ -21,21 +21,24 @@ site/
 ├── ui-kits/
 │   └── android/                 Android UI kit (gallery: ui-kits/android/)
 │       ├── index.html
-│       └── mw-float.{css,js}    floating button, recording bar, hold and snooze targets
+│       ├── mw-float.{css,js}    floating button, recording bar, hold and snooze targets
+│       └── mw-chat.css          messaging app backdrop the button sits on (markup: #mwChat in index.html)
 └── assets/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header
     ├── og.png                   1200×630 social card (real screenshot + text)
-    ├── seq/chat*.webp           Google Messages crops (1080×582, 2.625 px/dp) with the
-    │                            floating button painted out; the live button sits on top
     ├── android/*.webp           phone screenshots (MyWhisperMobile docs/screenshots)
     └── desktop/home.webp        desktop screenshot; swap after the desktop redesign
 ```
 
 The hero and "How it works" use the live floating button from
-`ui-kits/android/` over `assets/seq/chat*.webp`. The button is centered at
-(983.5, 280.5) px of those crops (`.chat .mw-float` in `style.css`); keep that
-in sync if the crops change. Settings, Activity and Providers stay screenshots.
+`ui-kits/android/` over the `mw-chat.css` backdrop, a web rebuild of a Google
+Messages capture (1080×582 px at 2.625 px/dp, checked to about 1 dp per
+element). Its markup is the `#mwChat` template in `index.html`; set
+`data-typed` to show the dictated reply. If you change any of its strings,
+update the `text=` list on the Google Sans font link. The button center is
+(983.5, 280.5) px of that box (`.chat .mw-float` in `style.css`). Settings,
+Activity and Providers stay screenshots.
 
 ## Renaming the product
 

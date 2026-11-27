@@ -1,0 +1,73 @@
+/*
+  Messaging app backdrop for the floating button demos, rebuilt from a Google
+  Messages capture (Pixel emulator, dark theme, 1080 px wide at 2.625 px/dp).
+  1 --dp = 1 Android dp; the box is 411.43 x 221.71 dp (1080 x 582 px).
+  Set data-typed on .mw-chat to show the dictated reply in the field.
+  Font: Google Sans (load it with the page).
+*/
+.mw-chat {
+  --bg: #191b1d;
+  --band: #1d2529;
+  --panel: #2f3133;          /* incoming bubble and compose field */
+  --ink: #c6cacd;            /* icons, secondary text */
+  --ink-strong: #e5e7e9;     /* bubble text */
+  --typed: #ffffff;
+  --send: #81d3fb;
+  --dp: calc(100cqw / 411.4286);
+  --lift: 0;                 /* content scroll when the field grows, dp */
+  position: relative;
+  aspect-ratio: 1080 / 582;
+  container-type: inline-size;
+  overflow: hidden;
+  background: var(--bg);
+  font-family: 'Google Sans', Roboto, system-ui, sans-serif;
+  color: var(--ink);
+  text-align: left; letter-spacing: normal; line-height: normal; font-weight: 400; text-wrap: wrap;
+  -webkit-font-smoothing: antialiased;
+}
+.mw-chat * { box-sizing: border-box; margin: 0; }
+.mw-chat svg { display: block; fill: currentColor; }
+.mw-chat[data-typed] { --lift: 10.67; }
+
+/* Everything above the compose row scrolls up when the field grows. */
+.mc-scroll { position: absolute; inset: 0; translate: 0 calc(var(--lift) * -1 * var(--dp)); }
+.mc-date, .mc-band, .mc-react { position: absolute; white-space: nowrap; line-height: 1; }
+.mc-date { left: 0; right: 0; text-align: center; top: calc(13 * var(--dp)); font-size: calc(12 * var(--dp)); font-weight: 500; }
+.mc-band { left: 0; right: 0; top: calc(38.86 * var(--dp)); height: calc(35.05 * var(--dp)); background: var(--band);
+  display: grid; place-items: center; padding-top: calc(2.2 * var(--dp)); font-size: calc(12.1 * var(--dp)); }
+.mc-bubble { position: absolute; left: calc(12.19 * var(--dp)); top: calc(89.9 * var(--dp)); height: calc(39.62 * var(--dp));
+  padding: calc(2.4 * var(--dp)) calc(17.7 * var(--dp)) 0 calc(15.7 * var(--dp)); border-radius: calc(19.81 * var(--dp));
+  background: var(--panel); color: var(--ink-strong); white-space: nowrap;
+  display: flex; align-items: center; font-size: calc(16.3 * var(--dp)); line-height: 1; }
+.mc-react { left: calc(27.5 * var(--dp)); top: calc(132.8 * var(--dp)); font-size: calc(12.1 * var(--dp)); }
+
+/* Compose row: field grows upward from a fixed bottom edge. */
+.mc-icon { position: absolute; width: calc(24 * var(--dp)); height: calc(24 * var(--dp)); translate: -50% -50%; }
+.mc-plus { left: calc(28.76 * var(--dp)); top: calc(183.81 * var(--dp)); width: calc(28 * var(--dp)); height: calc(28 * var(--dp)); }
+.mc-gallery { left: calc(70.67 * var(--dp)); top: calc(183.81 * var(--dp)); width: calc(28 * var(--dp)); height: calc(28 * var(--dp)); }
+.mc-chev { left: calc(28.5 * var(--dp)); top: calc(184.2 * var(--dp)); }
+.mc-field {
+  position: absolute; right: calc(8.76 * var(--dp)); bottom: calc(14.48 * var(--dp));
+  left: calc(100.95 * var(--dp)); height: calc(47.62 * var(--dp));
+  border-radius: calc(24 * var(--dp)); background: var(--panel);
+}
+.mw-chat[data-typed] .mc-field { left: calc(57.14 * var(--dp)); height: calc(58.29 * var(--dp)); }
+.mc-placeholder { position: absolute; left: calc(15.6 * var(--dp)); top: calc(50% + 0.6 * var(--dp)); translate: 0 -50%; font-size: calc(16 * var(--dp)); line-height: 1; white-space: nowrap; }
+.mc-placeholder::before { /* caret */
+  content: ""; position: absolute; left: calc(-1.4 * var(--dp)); top: 50%; translate: 0 -50%;
+  width: calc(1.3 * var(--dp)); height: calc(22.1 * var(--dp)); background: var(--typed);
+}
+.mc-text { position: absolute; left: calc(13.9 * var(--dp)); top: calc(9.4 * var(--dp)); width: calc(220 * var(--dp));
+  font-size: calc(16.7 * var(--dp)); line-height: calc(20.2 * var(--dp)); color: var(--typed); }
+.mc-emoji { left: calc(332.57 * var(--dp)); top: calc(183.24 * var(--dp)); }
+.mc-mic { left: calc(372.95 * var(--dp)); top: calc(182.57 * var(--dp)); }
+.mc-send { position: absolute; left: calc(372.95 * var(--dp)); top: calc(185.7 * var(--dp)); translate: -50% -50%;
+  color: var(--send); display: grid; justify-items: center; font-size: calc(12.5 * var(--dp)); line-height: 1; }
+.mc-send svg { width: calc(24 * var(--dp)); height: calc(24 * var(--dp)); margin-bottom: calc(-3.3 * var(--dp)); }
+
+/* Typed swaps: placeholder/plus/gallery/mic out, text/chevron/send in. */
+.mw-chat .mc-text, .mw-chat .mc-chev, .mw-chat .mc-send { display: none; }
+.mw-chat[data-typed] .mc-text, .mw-chat[data-typed] .mc-chev { display: block; }
+.mw-chat[data-typed] .mc-send { display: grid; }
+.mw-chat[data-typed] .mc-placeholder, .mw-chat[data-typed] .mc-plus,
+.mw-chat[data-typed] .mc-gallery, .mw-chat[data-typed] .mc-mic { display: none; }
