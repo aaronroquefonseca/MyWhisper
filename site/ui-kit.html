@@ -8,20 +8,28 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="assets/ui/mw-float.css">
 <style>
-  :root { --bg: #f7f8fa; --fg: #202631; --muted: #5b6472; --card: #ffffff; --border: #dfe3e9; --stage: #191c1e; --accent: #315fcb; color-scheme: light; }
+  :root { --bg: #f7f8fa; --fg: #202631; --muted: #5b6472; --card: #ffffff; --border: #dfe3e9; --accent: #315fcb; --on-accent: #ffffff; color-scheme: light; }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) { --bg: #1b1e24; --fg: #edf0f5; --muted: #aab3c2; --card: #242830; --border: #363d49; --accent: #91b4ff; color-scheme: dark; }
+    :root:not([data-theme="light"]) { --bg: #1b1e24; --fg: #edf0f5; --muted: #aab3c2; --card: #242830; --border: #363d49; --accent: #91b4ff; --on-accent: #132343; color-scheme: dark; }
   }
-  :root[data-theme="dark"] { --bg: #1b1e24; --fg: #edf0f5; --muted: #aab3c2; --card: #242830; --border: #363d49; --accent: #91b4ff; color-scheme: dark; }
+  :root[data-theme="dark"] { --bg: #1b1e24; --fg: #edf0f5; --muted: #aab3c2; --card: #242830; --border: #363d49; --accent: #91b4ff; --on-accent: #132343; color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 400 15px/1.5 Inter, system-ui, sans-serif; }
-  main { max-width: 1040px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-left, 0px)) 80px max(16px, env(safe-area-inset-right, 0px)); }
+  main { max-width: 1040px; margin: 0 auto; padding-block: 40px 80px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
   h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.02em; }
-  h2 { font-size: 17px; margin: 40px 0 12px; }
+  h2 { font-size: 17px; margin: 40px 0 4px; }
+  h2 + p { margin-bottom: 12px; }
   p { margin: 0; color: var(--muted); max-width: 62ch; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-  figure { margin: 0; background: var(--stage); border-radius: 16px; overflow: hidden; }
-  .stage { height: 260px; display: grid; place-items: center; position: relative; background: #191c1e; }
+  code { font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  figure { margin: 0; border-radius: 16px; overflow: hidden; background: #111315; }
+  .stage { height: 250px; display: grid; place-items: center; position: relative; overflow: hidden; background: #191c1e; }
+  .stage .mw-float { --mw-dp: 1.15px; }
+  #try { --mw-dp: 1.6px; }
+  @media (max-width: 420px) { #try { --mw-dp: 1.3px; } }
+  .stage.docked { justify-items: end; padding-right: 24px; }
+  .stage.tall { height: 380px; }
+  .stage.tall .mw-float { margin-top: 30px; }
   /* What the overlay floats over. The button and bar keep their real colors; only the app behind changes. */
   body[data-behind="light"] .stage { background: #f2f3f5; }
   body[data-behind="content"] .stage {
@@ -34,46 +42,50 @@
       linear-gradient(90deg, transparent 38%, #335e9e 38% 92%, transparent 92%) 0 40% / 100% 40px no-repeat,
       #1f2428;
   }
-  .behind { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
-  .behind button { font: 500 13px Inter, sans-serif; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 11px; cursor: pointer; }
-  .behind button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-  .stage .mw-float { --mw-dp: 1.6px; }
-  figcaption { padding: 10px 14px; font-size: 13px; color: #c8ccd2; background: #111315; display: flex; justify-content: space-between; gap: 8px; }
+  figcaption { padding: 10px 14px; font-size: 13px; color: #c8ccd2; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   figcaption code { color: #91b4ff; }
-  .live .stage { height: 340px; }
-  .live .stage .mw-float { --mw-dp: 1.8px; }
-  @media (max-width: 420px) { .live .stage .mw-float { --mw-dp: 1.5px; } }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px; background: #111315; }
-  .controls button, .controls label { font: 500 13px Inter, sans-serif; color: #edf0f5; background: #242830; border: 1px solid #363d49; border-radius: 8px; padding: 7px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
-  .controls button[aria-pressed="true"] { background: #91b4ff; color: #132343; border-color: #91b4ff; }
+  figcaption button, .controls button, .controls label, .behind button {
+    font: 500 13px Inter, sans-serif; color: #edf0f5; background: #242830; border: 1px solid #363d49;
+    border-radius: 8px; padding: 6px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  }
+  button:focus-visible { outline: 2px solid #91b4ff; outline-offset: 2px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px; }
   .controls input[type="range"] { width: 110px; }
-  .sizes .stage { min-height: 160px; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 20px 28px; }
+  #tryHold { touch-action: none; user-select: none; }
+  .behind { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
+  .behind button { color: var(--fg); background: var(--card); border-color: var(--border); }
+  .behind button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .note { font-size: 12.5px; color: #8b93a1; padding: 0 14px 12px; margin: 0; }
+  .sizes .stage { height: auto; min-height: 150px; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 20px 28px; }
   .sizes .stage .mw-float { --mw-dp: 1.2px; }
-  /* The bar grows left from the button, as when the button is docked at the right edge. */
-  .stage.docked { justify-items: end; padding-right: 24px; }
-  .stage.tall { height: 400px; }
 </style>
 </head>
 <body data-behind="content">
 <main>
   <h1>MyWhisper UI kit</h1>
-  <p>Web rebuilds of the Android floating button, made from the app's source (sizes, colors, icons and bar motion), and checked pixel by pixel against captures of the released app (v1.4.0). Every look is a CSS variable on <code>.mw-float</code>.</p>
+  <p>Web rebuilds of the Android floating button, made from the app's source (sizes, colors, icons, timings and bar motion) and checked pixel by pixel against captures of the released app (v1.4.0). Every look is a CSS variable on <code>.mw-float</code>.</p>
   <div class="behind" id="behind" role="group" aria-label="App behind the button">
     <button type="button" data-bg="content" aria-pressed="true">Over content</button>
     <button type="button" data-bg="dark" aria-pressed="false">Over a dark app</button>
     <button type="button" data-bg="light" aria-pressed="false">Over a light app</button>
   </div>
 
-  <h2>Live</h2>
-  <figure class="live">
-    <div class="stage docked tall"><div id="live" class="mw-float"></div></div>
-    <div class="controls" id="liveControls">
-      <button type="button" data-run="tap">Tap, talk, finish</button>
-      <button type="button" data-run="hold">Hold, talk, release</button>
+  <h2>Try it</h2>
+  <p>Tap records until you finish. Hold records while you hold: drag up to lock, drag down to cancel, let go to finish.</p>
+  <figure>
+    <div class="stage docked tall"><div id="try" class="mw-float"></div></div>
+    <div class="controls">
+      <button type="button" id="tryTap">Tap</button>
+      <button type="button" id="tryHold">Hold (press and drag)</button>
       <label for="op">Opacity <input id="op" type="range" min="30" max="100" value="65"></label>
       <label for="sz">Size <input id="sz" type="range" min="0" max="4" value="2"></label>
     </div>
+    <p class="note" id="tryNote">Ready.</p>
   </figure>
+
+  <h2>Animations</h2>
+  <p>Each one replays the app's own motion, with the same durations and easing.</p>
+  <div class="grid" id="anims"></div>
 
   <h2>States</h2>
   <div class="grid" id="states"></div>
@@ -86,43 +98,96 @@
 </main>
 <script src="assets/ui/mw-float.js"></script>
 <script>
-  var STATES = [
-    ['idle', 'Ready'], ['xs', 'Extra small'], ['recording', 'Tap to record'],
-    ['hold', 'Hold to record'], ['processing', 'Transcribing']
+  function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function talk(f) { f.playLevels(MwFloat.SPEECH, 30); return delay(MwFloat.SPEECH.length * 33); }
+  // Smooth finger drag for the hold demos (dp, eased like a real swipe).
+  function drag(f, to, ms) {
+    return new Promise(function (resolve) {
+      var start = performance.now();
+      requestAnimationFrame(function step(now) {
+        var p = Math.min(1, (now - start) / ms);
+        f.holdTo(to * (p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2));
+        if (p < 1) requestAnimationFrame(step); else resolve();
+      });
+    });
+  }
+  function then(fn) { return function () { return fn(); }; }
+
+  var ANIMS = [
+    ['Appear', 'show / hide', false, function (f) { return f.hide().then(then(function () { return delay(400); })).then(f.show); }],
+    ['Shrink when idle', 'shrink(small)', false, function (f) { return f.shrink('small').then(then(function () { return delay(900); })).then(function () { return f.shrink('full'); }); }],
+    ['Dot when idle', 'shrink(dot)', true, function (f) { return f.shrink('dot').then(then(function () { return delay(900); })).then(function () { return f.shrink('full'); }); }],
+    ['Tap, talk, finish', 'tap / finish', true, function (f) { return f.tap().then(function () { return talk(f); }).then(f.finish).then(function () { return delay(1400); }).then(f.done); }],
+    ['Tap, then cancel', 'tap / cancel', true, function (f) { return f.tap().then(function () { f.playLevels(MwFloat.SPEECH.slice(0, 40), 30); return delay(1300); }).then(f.cancel); }],
+    ['Hold, release', 'holdStart / release', true, function (f) { var t = f.holdStart(); f.playLevels(MwFloat.SPEECH, 30); return t.then(function () { return delay(2200); }).then(f.release).then(function () { return delay(1400); }).then(f.done); }],
+    ['Hold, slide up to lock', 'holdTo(-dy) / lock', true, function (f) { var t = f.holdStart(); f.playLevels(MwFloat.SPEECH, 30, true); return t.then(function () { return drag(f, -95, 450); }).then(function () { return delay(350); }).then(f.release).then(function () { return delay(1600); }).then(f.finish).then(function () { return delay(1200); }).then(f.done); }],
+    ['Hold, slide down to cancel', 'holdTo(+dy) / cancel', true, function (f) { var t = f.holdStart(); f.playLevels(MwFloat.SPEECH, 30, true); return t.then(function () { return drag(f, 95, 450); }).then(function () { return delay(450); }).then(f.release); }],
+    ['Drag to snooze', 'dragStart / dragArm', false, function (f) { return f.dragStart().then(function () { return delay(500); }).then(function () { return f.dragArm(true); }).then(function () { return delay(500); }).then(function () { return f.dragArm(false); }).then(function () { return delay(400); }).then(f.dragEnd); }],
+    ['First-run hint', 'hint', false, function (f) { f.hint(true); return delay(4000).then(function () { f.hint(false); }); }]
   ];
-  var grid = document.getElementById('states');
+  var anims = document.getElementById('anims');
+  ANIMS.forEach(function (a) {
+    var fig = document.createElement('figure');
+    var tall = /Hold|snooze/.test(a[0]);
+    fig.innerHTML = '<div class="stage' + (a[2] ? ' docked' : '') + (tall ? ' tall' : '') + '"><div class="mw-float"></div></div>' +
+      '<figcaption><span>' + a[0] + '<br><code>' + a[1] + '</code></span><button type="button">Replay</button></figcaption>';
+    anims.appendChild(fig);
+    var el = fig.querySelector('.mw-float');
+    if (/snooze/.test(a[0])) el.style.setProperty('--mw-snooze-top', 70);
+    var f = MwFloat.mount(el, { dock: 'right' });
+    var busy = false;
+    function run() { if (busy) return; busy = true; f.setState('idle'); a[3](f).then(function () { busy = false; }); }
+    fig.querySelector('button').addEventListener('click', run);
+  });
+
+  var STATES = [['idle', 'Ready'], ['xs', 'Extra small'], ['small', 'Shrunk'], ['dot', 'Dot'],
+    ['recording', 'Tap to record'], ['hold', 'Hold to record'], ['processing', 'Transcribing']];
+  var states = document.getElementById('states');
   STATES.forEach(function (s) {
     var fig = document.createElement('figure');
-    var cls = (s[0] === 'recording' || s[0] === 'hold' ? ' docked' : '') + (s[0] === 'hold' ? ' tall' : '');
-    fig.innerHTML = '<div class="stage' + cls + '"><div class="mw-float"></div></div><figcaption><span>' + s[1] + '</span><code>' + s[0] + '</code></figcaption>';
-    grid.appendChild(fig);
-    var f = MwFloat.mount(fig.querySelector('.mw-float'));
-    f.setState(s[0]);
+    var docked = s[0] === 'recording' || s[0] === 'hold' || s[0] === 'dot';
+    fig.innerHTML = '<div class="stage' + (docked ? ' docked' : '') + (s[0] === 'hold' ? ' tall' : '') + '"><div class="mw-float"></div></div><figcaption><span>' + s[1] + '</span><code>' + s[0] + '</code></figcaption>';
+    states.appendChild(fig);
+    var f = MwFloat.mount(fig.querySelector('.mw-float'), { state: s[0] });
     if (s[0] === 'recording' || s[0] === 'hold') f.playLevels(MwFloat.SPEECH, 30, true);
   });
 
   var sizes = document.getElementById('sizes');
   [38, 44, 50, 58, 66].forEach(function (n) {
     var el = document.createElement('div');
-    el.className = 'mw-float';
     el.style.setProperty('--mw-size', n);
     sizes.appendChild(el);
     MwFloat.mount(el);
   });
 
-  var live = MwFloat.mount(document.getElementById('live'));
-  var timers = [];
-  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
-  function reset() { timers.forEach(clearTimeout); timers = []; live.setState('idle'); }
-  document.getElementById('liveControls').addEventListener('click', function (e) {
-    var run = e.target.closest('button') && e.target.closest('button').dataset.run;
-    if (!run) return;
-    reset();
-    var mode = run === 'tap' ? 'recording' : 'hold';
-    later(function () { live.setState(mode); live.playLevels(MwFloat.SPEECH, 30); }, 300);
-    later(function () { live.setState('processing'); }, 300 + MwFloat.SPEECH.length * 33 + 200);
-    later(function () { live.setState('idle'); }, 300 + MwFloat.SPEECH.length * 33 + 1600);
+  // Interactive demo: tap toggles; hold follows the pointer like the real gesture.
+  var tryEl = document.getElementById('try'), note = document.getElementById('tryNote');
+  var tryF = MwFloat.mount(tryEl, { dock: 'right' });
+  var mode = 'idle';
+  function say(t) { note.textContent = t; }
+  document.getElementById('tryTap').addEventListener('click', function () {
+    if (mode === 'idle') { mode = 'tap'; say('Recording. Tap again to finish.'); tryF.tap(); tryF.playLevels(MwFloat.SPEECH, 30, true); }
+    else if (mode === 'tap') { mode = 'busy'; say('Transcribing…'); tryF.finish().then(function () { return delay(1400); }).then(function () { tryF.done(); mode = 'idle'; say('Typed. Ready.'); }); }
   });
+  var holdBtn = document.getElementById('tryHold'), startY = 0, scale = 1.5;
+  holdBtn.addEventListener('pointerdown', function (e) {
+    if (mode !== 'idle') return;
+    mode = 'hold'; startY = e.clientY; holdBtn.setPointerCapture(e.pointerId);
+    say('Holding. Drag up to lock, down to cancel, let go to finish.');
+    tryF.holdStart(); tryF.playLevels(MwFloat.SPEECH, 30, true);
+  });
+  holdBtn.addEventListener('pointermove', function (e) { if (mode === 'hold') tryF.holdTo((e.clientY - startY) / scale); });
+  holdBtn.addEventListener('pointerup', function () {
+    if (mode !== 'hold') return;
+    mode = 'busy';
+    tryF.release().then(function () {
+      var phase = tryEl.dataset.phase;
+      if (phase === 'recording') { mode = 'tap'; say('Locked. Press Tap to finish.'); }
+      else if (phase === 'processing') { say('Transcribing…'); delay(1400).then(function () { tryF.done(); mode = 'idle'; say('Typed. Ready.'); }); }
+      else { mode = 'idle'; say('Canceled. Ready.'); }
+    });
+  });
+
   document.getElementById('behind').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     document.body.dataset.behind = b.dataset.bg;
@@ -132,7 +197,8 @@
     document.querySelectorAll('.mw-float').forEach(function (el) { el.style.setProperty('--mw-opacity', e.target.value / 100); });
   });
   document.getElementById('sz').addEventListener('input', function (e) {
-    document.getElementById('live').style.setProperty('--mw-size', [38, 44, 50, 58, 66][e.target.value]);
+    tryEl.style.setProperty('--mw-size', [38, 44, 50, 58, 66][e.target.value]);
+    tryF.setState('idle'); mode = 'idle'; say('Ready.');
   });
 </script>
 </body>
