@@ -443,6 +443,7 @@ pub fn exchange(
     .ok_or_else(|| REQUEST_RECORDED.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn exchange_inner(
     session: &mut NoiseStream,
     session_hash: &[u8],
