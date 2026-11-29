@@ -38,6 +38,10 @@
 //! VPN, or internet with a known address. Hole punching and relays
 //! (libp2p-class) are the later internet phase.
 
+#[path = "../shared/sync_addresses.rs"]
+mod sync_addresses;
+use sync_addresses::{contact_addresses, route_addresses};
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
@@ -602,12 +606,7 @@ pub fn exchange(
 
     // Contact bookkeeping: unknown nodes become pending requests,
     // known ones refresh addresses.
-    let mut contact_addrs: Vec<String> = peer.addresses.clone();
-    if let Some(remote) = remote
-        && !contact_addrs.contains(&remote)
-    {
-        contact_addrs.push(remote);
-    }
+    let contact_addrs = contact_addresses(&peer.addresses, remote.as_deref());
     let is_new = store
         .record_seen(&peer.node_id, &peer.name, &contact_addrs)
         .map_err(|e| format!("record contact: {e}"))?;
@@ -798,6 +797,30 @@ pub fn sync_now(
     expect_node: &str,
     own_addresses: &[String],
 ) -> Result<SyncReport, String> {
+    let listen_port = own_addresses
+        .iter()
+        .find_map(|address| address.parse::<SocketAddr>().ok())
+        .map_or(0, |address| address.port());
+    dial(
+        addresses,
+        db_path,
+        creds,
+        name,
+        expect_node,
+        listen_port,
+        own_addresses,
+    )
+}
+
+fn dial(
+    addresses: &[String],
+    db_path: &Path,
+    creds: &SyncCreds,
+    name: &str,
+    expect_node: &str,
+    listen_port: u16,
+    fallback: &[String],
+) -> Result<SyncReport, String> {
     if addresses.is_empty() {
         return Err("no known address for peer".to_string());
     }
@@ -821,9 +844,15 @@ pub fn sync_now(
             }
         };
         for addr in resolved {
-            let session = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-                .map_err(|e| format!("dial {address}: {e}"))
-                .and_then(|stream| NoiseStream::handshake(stream, &creds.noise_static, true));
+            let stream = match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
+                Ok(stream) => stream,
+                Err(e) => {
+                    last_err = format!("dial {address}: {e}");
+                    continue;
+                }
+            };
+            let own_addresses = route_addresses(stream.local_addr().ok(), listen_port, fallback);
+            let session = NoiseStream::handshake(stream, &creds.noise_static, true);
             let (mut session, hash, _remote_static) = match session {
                 Ok(session) => session,
                 Err(e) => {
@@ -837,7 +866,7 @@ pub fn sync_now(
                 db_path,
                 creds,
                 name,
-                own_addresses,
+                &own_addresses,
                 true,
                 Some(expect_node),
                 None,
@@ -1025,6 +1054,11 @@ pub fn start_mdns(
     advertise: bool,
 ) -> Result<MdnsHandles, String> {
     let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| format!("mdns: {e}"))?;
+    // The IPv4 listener cannot accept connections to advertised IPv6 addresses.
+    daemon
+        .disable_interface(mdns_sd::IfKind::IPv6)
+        .map_err(|e| format!("mdns: {e}"))?;
+
     if advertise {
         let short_id = &node_id[..node_id.len().min(8)];
         let mut txt = std::collections::HashMap::new();

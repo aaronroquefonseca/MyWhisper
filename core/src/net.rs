@@ -35,6 +35,10 @@
 //! VPN, or internet with a known address. Hole punching and relays
 //! (libp2p-class) are the later internet phase.
 
+#[path = "../../shared/sync_addresses.rs"]
+mod sync_addresses;
+use sync_addresses::{contact_addresses, route_addresses};
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::collections::{BTreeSet, HashSet};
@@ -625,31 +629,6 @@ fn short(node_id: &str) -> String {
 /// Peers with a dialed round running in this process.
 static DIALING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Addresses to store for a contact: what it advertised, plus its
-/// observed IP on each advertised port (corrects a wrong self-reported
-/// IP). The observed source port itself is ephemeral, never a
-/// listener: storing it made every later dial "connection refused".
-fn contact_addresses(advertised: &[String], remote: Option<&str>) -> Vec<String> {
-    let mut addrs = advertised.to_vec();
-    let Some(ip) = remote
-        .and_then(|r| r.parse::<SocketAddr>().ok())
-        .map(|a| a.ip())
-    else {
-        return addrs;
-    };
-    for port in advertised
-        .iter()
-        .filter_map(|a| a.parse::<SocketAddr>().ok())
-        .map(|a| a.port())
-    {
-        let addr = SocketAddr::new(ip, port).to_string();
-        if !addrs.contains(&addr) {
-            addrs.push(addr);
-        }
-    }
-    addrs
-}
-
 /// Dial a peer's known addresses (every resolved address of each) in
 /// order; first success wins. Runs the Noise handshake, then requires
 /// the proven session to belong to `expect_node` before any record
@@ -665,6 +644,30 @@ pub fn sync_now(
     name: &str,
     expect_node: &str,
     own_addresses: &[String],
+) -> Result<SyncReport, String> {
+    let listen_port = own_addresses
+        .iter()
+        .find_map(|address| address.parse::<SocketAddr>().ok())
+        .map_or(0, |address| address.port());
+    dial(
+        addresses,
+        db_path,
+        creds,
+        name,
+        expect_node,
+        listen_port,
+        own_addresses,
+    )
+}
+
+fn dial(
+    addresses: &[String],
+    db_path: &Path,
+    creds: &SyncCreds,
+    name: &str,
+    expect_node: &str,
+    listen_port: u16,
+    fallback: &[String],
 ) -> Result<SyncReport, String> {
     if addresses.is_empty() {
         return Err("no known address for peer".to_string());
@@ -698,9 +701,15 @@ pub fn sync_now(
             }
         };
         for addr in resolved {
-            let session = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-                .map_err(|e| format!("dial {address}: {e}"))
-                .and_then(|stream| NoiseStream::handshake(stream, &creds.noise_static, true));
+            let stream = match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
+                Ok(stream) => stream,
+                Err(e) => {
+                    last_err = format!("dial {address}: {e}");
+                    continue;
+                }
+            };
+            let own_addresses = route_addresses(stream.local_addr().ok(), listen_port, fallback);
+            let session = NoiseStream::handshake(stream, &creds.noise_static, true);
             let (mut session, hash, _remote_static) = match session {
                 Ok(session) => session,
                 Err(e) => {
@@ -714,7 +723,7 @@ pub fn sync_now(
                 db_path,
                 creds,
                 name,
-                own_addresses,
+                &own_addresses,
                 true,
                 Some(expect_node),
                 None,
