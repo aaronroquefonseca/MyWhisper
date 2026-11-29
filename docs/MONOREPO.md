@@ -6,7 +6,7 @@
 | `android/` | Android Kotlin and Compose app, Gradle wrapper and NDK integration |
 | `ios/` | iOS SwiftUI app and keyboard extension, Xcode project |
 | `core/`, `core/Cargo.toml` and `core/Cargo.lock` | Rust mobile engine, Android JNI and iOS C ABI |
-| `shared/` | Portable Rust modules compiled by both manifests. Currently dictionary prompts and snippet matching |
+| `shared/` | Portable Rust audio processing, text normalization, and sync address and pairing logic compiled by both manifests |
 | `packaging/`, `fastlane/` | Linux packaging and Android F-Droid listing, respectively |
 | `site/` | Static landing page deployed by the Website workflow. See the [Pages setup](../site/README.md) |
 
@@ -69,3 +69,17 @@ stable version and still validates the asset digest before installing.
    platform-only and docs-only changes can merge after their applicable
    checks pass. Confirm distribution license coverage for the imported mobile
    source and bundled assets before publication.
+
+## Cross-device sync acceptance
+
+Use test profiles on the same LAN. Check Linux ↔ Android, Linux ↔ iOS, and
+Android ↔ iOS. Add by device ID before discovery, then make the other device
+reachable and confirm it receives a pending request. Accept it and verify
+words, snippets, history changes and deletions in both directions. Repeat
+after changing a device's network address and verify a cancelled request
+stops retrying.
+
+On iOS, confirm that discovery works with Devices closed and that turning
+advertising off withdraws the iPhone from nearby lists while it can still
+discover other devices. On Android, confirm a saved port change rebinds the
+listener and an explicit Stop survives a foreground transition.
