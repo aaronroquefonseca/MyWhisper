@@ -1,5 +1,6 @@
 //! Isolated native UI preview. No keychain, microphone, service, or real user data.
-//! Run with: cargo run --example ui_preview -- [home|insights|dictionary|sync|settings] [light|dark] [en|es] [section] [empty]
+//! Run with: cargo run --example ui_preview -- [activity|providers|dictionary|devices|settings] [light|dark] [en|es] [section] [empty]
+//! Add `--size WIDTHxHEIGHT` to exercise responsive layouts.
 //! Add `--png PATH` to render the window offscreen to a PNG and quit
 //! (README screenshots; works without a visible desktop).
 use gtk4::prelude::*;
@@ -101,8 +102,12 @@ fn main() -> gtk4::glib::ExitCode {
             app,
             &state,
             args.get(1).map(String::as_str).unwrap_or("home"),
-            args.get(4).map(String::as_str).unwrap_or("Preferences"),
+            args.get(4).map(String::as_str).unwrap_or(""),
         );
+        if let Some(size) = args.windows(2).find(|pair| pair[0] == "--size") {
+            let (width, height) = size[1].split_once('x').expect("--size WIDTHxHEIGHT");
+            window.set_default_size(width.parse().unwrap(), height.parse().unwrap());
+        }
         window.present();
         if args.iter().any(|a| a == "--expanded") {
             smoke::expand(&window, args.get(4).map(String::as_str) == Some("Snippets"));
