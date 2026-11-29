@@ -28,9 +28,14 @@ pub fn expand(window: &gtk4::ApplicationWindow, snippets: bool) {
 fn button(root: &gtk4::Widget, tag: &str) -> gtk4::Button {
     let main: gtk4::Stack = named(root, "main-pages");
     let mut page = main.visible_child().unwrap();
-    if main.visible_child_name().as_deref() == Some("settings") {
-        let settings: gtk4::Stack = named(&page, "settings-pages");
-        page = settings.visible_child().unwrap();
+    if let Some(section_stack) = match main.visible_child_name().as_deref() {
+        Some("settings") => Some("settings-pages"),
+        Some("providers") => Some("providers-pages"),
+        _ => None,
+    } {
+        page = named::<gtk4::Stack>(&page, section_stack)
+            .visible_child()
+            .unwrap();
     }
     if main.visible_child_name().as_deref() == Some("dictionary") {
         let tabs = descendants(&page)
@@ -324,10 +329,27 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 main.set_visible_child_name("home");
             }
             12 => {
-                let search = descendants(&root)
+                let search = named::<gtk4::SearchEntry>(&root, "activity-search");
+                named::<gtk4::CheckButton>(&root, "activity-discarded").set_active(true);
+                assert!(descendants(&root).iter().any(|widget| {
+                    widget.downcast_ref::<gtk4::Label>().is_some_and(|label| {
+                        label.is_mapped() && label.text().contains(tr("home.discarded"))
+                    })
+                }));
+                search.set_text("um so for the standup");
+                search.emit_by_name::<()>("search-changed", &[]);
+                let more = descendants(&root)
                     .into_iter()
-                    .find_map(|widget| widget.downcast::<gtk4::SearchEntry>().ok())
-                    .unwrap();
+                    .find_map(|widget| {
+                        widget.downcast::<gtk4::Button>().ok().filter(|button| {
+                            button.is_mapped()
+                                && button.tooltip_text().as_deref() == Some(tr("home.more"))
+                        })
+                    })
+                    .expect("raw-only search match");
+                more.emit_clicked();
+                button(&root, "home.viewraw").emit_clicked();
+                assert!(button(&root, "home.copyraw").is_mapped());
                 search.set_text("no dictation matches this query");
             }
             13 => {
@@ -337,8 +359,8 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     })
                 }));
                 button(&root, "home.setup").emit_clicked();
-                assert_eq!(main.visible_child_name().as_deref(), Some("settings"));
-                let settings: gtk4::Stack = named(&root, "settings-pages");
+                assert_eq!(main.visible_child_name().as_deref(), Some("providers"));
+                let settings: gtk4::Stack = named(&root, "providers-pages");
                 assert_eq!(
                     settings.visible_child_name().as_deref(),
                     Some("Speech to Text")
@@ -359,7 +381,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
             }
             16 => {
                 assert_eq!(
-                    named::<gtk4::Stack>(&root, "settings-pages")
+                    named::<gtk4::Stack>(&root, "providers-pages")
                         .visible_child_name()
                         .as_deref(),
                     Some("Text Cleanup")
@@ -477,7 +499,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 button(&root, "action.managelm").emit_clicked();
             }
             24 => {
-                let settings: gtk4::Stack = named(&root, "settings-pages");
+                let settings: gtk4::Stack = named(&root, "providers-pages");
                 assert_eq!(
                     settings.visible_child_name().as_deref(),
                     Some("Language Models")
@@ -569,8 +591,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                         .chain()
                         .is_empty()
                 );
-                named::<gtk4::Stack>(&root, "settings-pages")
-                    .set_visible_child_name("Privacy & Data");
+                mywhisper::app::navigate(&root, "settings", "Privacy & Data");
             }
             31 => button(&root, "action.clearalltranscripts").emit_clicked(),
             32 => {
@@ -620,8 +641,55 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                         .as_deref(),
                     Some("Preferences")
                 );
+                let root = fresh.upcast_ref::<gtk4::Widget>();
+                assert_eq!(
+                    named::<gtk4::SearchEntry>(root, "activity-search").text(),
+                    "no dictation matches this query"
+                );
+                assert!(named::<gtk4::CheckButton>(root, "activity-discarded").is_active());
+                assert_eq!(
+                    named::<gtk4::Stack>(root, "providers-pages")
+                        .visible_child_name()
+                        .as_deref(),
+                    Some("Text Cleanup")
+                );
+                mywhisper::app::navigate(root, "settings", "Speech to Text");
+                assert_eq!(
+                    named::<gtk4::Stack>(root, "main-pages")
+                        .visible_child_name()
+                        .as_deref(),
+                    Some("providers")
+                );
+                assert_eq!(
+                    named::<gtk4::Stack>(root, "providers-pages")
+                        .visible_child_name()
+                        .as_deref(),
+                    Some("Speech to Text")
+                );
+                let main = named::<gtk4::Stack>(root, "main-pages");
+                for (nav, page) in [
+                    ("nav-dictionary", "dictionary"),
+                    ("nav-settings", "settings"),
+                ] {
+                    named::<gtk4::Button>(root, nav).emit_clicked();
+                    let current = main.visible_child().unwrap();
+                    assert_eq!(main.visible_child_name().as_deref(), Some(page));
+                    let devices = descendants(&current)
+                        .into_iter()
+                        .find_map(|widget| {
+                            widget
+                                .downcast::<libadwaita::ActionRow>()
+                                .ok()
+                                .filter(|row| row.title() == tr("nav.devices"))
+                        })
+                        .expect("Devices destination");
+                    libadwaita::prelude::ActionRowExt::activate(&devices);
+                    assert_eq!(main.visible_child_name().as_deref(), Some("sync"));
+                    named::<gtk4::Button>(root, "nav-back").emit_clicked();
+                    assert_eq!(main.visible_child_name().as_deref(), Some(page));
+                }
                 println!(
-                    "Native UI smoke passed: validation, draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
+                    "Native UI smoke passed: validation, draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices routes and Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
                 );
                 app.quit();
                 return gtk4::glib::ControlFlow::Break;

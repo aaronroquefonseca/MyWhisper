@@ -1,4 +1,4 @@
-//! Insights page: usage stats + activity heatmap.
+//! Usage stats and speaking activity for the Activity page.
 //!
 //! Layout follows the reference: centered narrower column, stat cards
 //! with captions, heatmap with weekday/month labels and exact-date
@@ -37,8 +37,8 @@ fn weekday_names() -> [&'static str; 7] {
     }
 }
 const WEEKS: i32 = 24;
-const CELL: i32 = 15;
-const GAP: i32 = 5;
+const CELL: i32 = 8;
+const GAP: i32 = 3;
 const DAY_COL_W: i32 = 38;
 const MONTH_X0: i32 = DAY_COL_W + GAP;
 
@@ -47,8 +47,9 @@ fn heat_cell_size(width: i32) -> i32 {
 }
 
 fn stat_card(label: &str, value: &str, caption: &str) -> (GtkBox, Label, Label) {
-    let card = GtkBox::new(Orientation::Vertical, 4);
+    let card = GtkBox::new(Orientation::Vertical, 2);
     card.add_css_class("card");
+    card.add_css_class("stat-card");
     card.set_hexpand(true);
     let l = Label::new(Some(label));
     l.add_css_class("stat-label");
@@ -158,16 +159,22 @@ fn fill_heat(heat_col: &GtkBox, state: &Rc<AppState>, cell_size: i32) {
     let months = gtk4::Fixed::new();
     let pitch = cell_size + GAP;
     months.set_size_request(MONTH_X0 + WEEKS * cell_size + (WEEKS - 1) * GAP, 18);
-    let mut prev_month = cell_date(0, 0).1;
+    let mut prev_month = 0;
     for week in 0..WEEKS {
         let month = cell_date(week, 0).1;
-        let too_short_first_month = week == 0 && cell_date(1, 0).1 != month;
-        if !too_short_first_month && (week == 0 || month != prev_month) {
-            let m = Label::new(Some(month_names()[(month - 1) as usize]));
-            m.add_css_class("dim");
-            m.set_halign(gtk4::Align::Start);
-            months.put(&m, (MONTH_X0 + week * pitch) as f64, 0.0);
-            prev_month = month;
+        if month == prev_month {
+            continue;
+        }
+        prev_month = month;
+        let label = Label::new(Some(month_names()[(month - 1) as usize]));
+        label.add_css_class("dim");
+        label.set_halign(gtk4::Align::Start);
+        let next_month = (week + 1..WEEKS)
+            .find(|&other| cell_date(other, 0).1 != month)
+            .unwrap_or(WEEKS);
+        let (_, label_width, _, _) = label.measure(Orientation::Horizontal, -1);
+        if (next_month - week) * pitch >= label_width + 4 {
+            months.put(&label, f64::from(MONTH_X0 + week * pitch), 0.0);
         }
     }
     heat_col.append(&months);
@@ -242,14 +249,12 @@ fn fill_heat(heat_col: &GtkBox, state: &Rc<AppState>, cell_size: i32) {
     heat_col.append(&legend);
 }
 
-pub fn page(state: &Rc<AppState>) -> ScrolledWindow {
-    let outer = GtkBox::new(Orientation::Vertical, 16);
-    outer.add_css_class("page");
-
-    // Centered, width-capped column (title included).
-    let col = super::app::centered_column(&outer, 880);
-
-    super::app::page_heading(&col, tr("insights.title"), tr("insights.subtitle"));
+pub fn panel(state: &Rc<AppState>) -> GtkBox {
+    let col = GtkBox::new(Orientation::Vertical, 8);
+    let heading = Label::new(Some(tr("insights.usage")));
+    heading.add_css_class("section-title");
+    heading.set_xalign(0.0);
+    col.append(&heading);
     let stats = refresh_stats(state);
 
     fn streak_text(streak: u32) -> (String, String) {
@@ -260,31 +265,34 @@ pub fn page(state: &Rc<AppState>) -> ScrolledWindow {
             tr("insights.streak.caption").to_string(),
         )
     }
-    let row = GtkBox::new(Orientation::Horizontal, 12);
+    let grid = Grid::new();
+    grid.set_column_homogeneous(true);
+    grid.set_column_spacing(8);
+    grid.set_row_spacing(8);
     let (words_card, words_value, _) = stat_card(
         tr("insights.words"),
         &compact_words(stats.words_spoken),
         tr("insights.alltime"),
     );
-    row.append(&words_card);
+    grid.attach(&words_card, 0, 0, 1, 1);
     let (wpm_card, wpm_value, _) = stat_card(
         tr("insights.wpm"),
         &format!("{:.0}", stats.words_per_minute),
         tr("insights.wpm.caption"),
     );
-    row.append(&wpm_card);
+    grid.attach(&wpm_card, 1, 0, 1, 1);
     let (dict_card, dict_value, _) = stat_card(
         tr("insights.dictations"),
         &stats.dictations.to_string(),
         tr("insights.alltime"),
     );
-    row.append(&dict_card);
+    grid.attach(&dict_card, 0, 1, 1, 1);
     let streak = stats.streak_days;
     let (streak_value, streak_caption) = streak_text(streak);
     let (streak_card, streak_value_label, streak_caption_label) =
         stat_card(tr("insights.streak"), &streak_value, &streak_caption);
-    row.append(&streak_card);
-    col.append(&row);
+    grid.attach(&streak_card, 1, 1, 1, 1);
+    col.append(&grid);
 
     // Heatmap card.
     let card = GtkBox::new(Orientation::Vertical, 8);
@@ -336,7 +344,7 @@ pub fn page(state: &Rc<AppState>) -> ScrolledWindow {
         use std::time::Duration;
         let state = state.clone();
         let seen = Rc::new(Cell::new((crate::store::data_gen(), 0i64)));
-        let weak_root = outer.downgrade();
+        let weak_root = col.downgrade();
         gtk4::glib::timeout_add_local(Duration::from_millis(1500), move || {
             if weak_root.upgrade().is_none() {
                 return gtk4::glib::ControlFlow::Break;
@@ -360,11 +368,7 @@ pub fn page(state: &Rc<AppState>) -> ScrolledWindow {
         });
     }
 
-    let scrolled = ScrolledWindow::new();
-    scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scrolled.set_child(Some(&outer));
-    scrolled.set_vexpand(true);
-    scrolled
+    col
 }
 
 #[cfg(test)]
@@ -374,9 +378,9 @@ mod tests {
     #[test]
     fn calendar_cells_fit_wide_cards_and_keep_a_readable_minimum() {
         assert_eq!(heat_cell_size(0), CELL);
-        assert_eq!(heat_cell_size(400), CELL);
-        assert_eq!(heat_cell_size(842), 28);
-        for width in 518..=880 {
+        assert_eq!(heat_cell_size(280), CELL);
+        assert_eq!(heat_cell_size(842), 30);
+        for width in 320..=880 {
             let cell = heat_cell_size(width);
             let chart_width = MONTH_X0 + WEEKS * cell + (WEEKS - 1) * GAP;
             assert!(chart_width <= width);

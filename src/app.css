@@ -14,19 +14,26 @@
 @define-color app_danger #b32635;
 window.mywhisper-app { background: @app_bg; color: @app_fg; }
 label { color: @app_fg; }
-.sidebar { background: @app_sidebar; border-right: 1px solid @app_borders; padding: 20px 12px 12px; }
-.sidebar button { background: transparent; border-color: transparent; box-shadow: none; padding: 10px 12px; font-weight: 500; }
+.sidebar { background: @app_sidebar; border-right: 1px solid @app_borders; padding: 16px 8px; }
+.sidebar.horizontal { border-right: none; border-top: 1px solid @app_borders; padding: 4px 8px; }
+.sidebar button { background: transparent; border-color: transparent; padding: 8px 5px; font-weight: 500; font-size: 0.9em; }
 .sidebar button:hover { background: @app_borders; }
 .sidebar button.active { background: @app_selection; color: @app_accent; }
 .sidebar button.active label, .sidebar button.active image { color: @app_accent; }
-.settings-nav { padding: 24px 8px; background: @app_bg; }
-.settings-nav button { padding: 9px 10px; }
-.settings-note { color: @app_muted; font-size: 0.85em; padding: 4px 8px; }
-.sidebar-brand { padding: 0 6px 24px; }
-.app-title { font-weight: 700; font-size: 1.2em; }
-.sidebar-footer { color: @app_muted; font-size: 0.85em; padding: 12px 8px 4px; }
-.page { padding: 28px 28px 24px; }
-.page-title { color: @app_fg; font-size: 2em; font-weight: 700; }
+.sidebar button image { -gtk-icon-size: 18px; }
+.sidebar-brand { margin: 4px 0 16px; }
+.page { padding: 20px 20px 24px; }
+.page-title { color: @app_fg; font-size: 1.8em; font-weight: 700; }
+.providers-header { padding: 20px 20px 0; }
+.provider-page { padding-top: 12px; }
+.provider-page .settings-group { padding: 14px 16px; }
+.provider-page .settings-group > label { margin-bottom: 4px; }
+.speech-engine { padding: 12px; }
+.provider-tabs button:checked { background: @app_selection; border-color: @app_borders; }
+.provider-tabs button:checked label { color: @app_accent; }
+.destinations { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
+.destinations row.activatable:hover { background: @app_selection; }
+.destinations .subtitle { color: @app_muted; opacity: 1; }
 .page-subtitle { color: @app_muted; font-size: 1em; }
 .card { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; background-clip: padding-box; padding: 18px; }
 .settings-group { padding: 18px 20px; }
@@ -43,7 +50,10 @@ label { color: @app_fg; }
 .stat-value { color: @app_fg; font-size: 2.15em; font-weight: 700; margin: 4px 0; }
 .cap-ok { color: @app_success; font-weight: 500; }
 .cap-no, .warn { color: @app_danger; font-weight: 500; }
-.status-banner { padding: 14px 18px; }
+.status-banner { background: mix(@app_card, @app_accent, 0.07); padding: 14px; }
+.status-banner flowboxchild { padding: 0; }
+.stat-card { padding: 9px 12px; }
+.stat-card .stat-value { font-size: 1.7em; margin: 2px 0; }
 .shortcut { background: @app_sidebar; border: 1px solid @app_borders; border-radius: 6px; padding: 5px 9px; font-weight: 600; }
 .history-entry { padding: 16px 18px; }
 .history-text { margin-top: 8px; margin-bottom: 4px; }

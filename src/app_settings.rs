@@ -2734,13 +2734,18 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
         return;
     }
     for (pos, entry) in entries.iter().enumerate() {
-        let card = GtkBox::new(Orientation::Horizontal, 8);
+        let card = GtkBox::new(Orientation::Vertical, 8);
         card.add_css_class("card");
+        card.add_css_class("speech-engine");
+        let header = GtkBox::new(Orientation::Horizontal, 8);
+        card.append(&header);
         let info = GtkBox::new(Orientation::Vertical, 2);
         info.set_hexpand(true);
         let name = Label::new(Some(&entry.name));
         name.add_css_class("row-label");
         name.set_xalign(0.0);
+        name.set_wrap(true);
+        name.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         info.append(&name);
         let summary = if matches!(entry.kind, SttEntryKind::Local) {
             tr("stt.local.current").to_string()
@@ -2751,8 +2756,9 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
         sub.add_css_class("dim");
         sub.set_xalign(0.0);
         sub.set_wrap(true);
+        sub.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         info.append(&sub);
-        card.append(&info);
+        header.append(&info);
         let sw = Switch::new();
         sw.set_active(entry.enabled);
         sw.update_property(&[gtk4::accessible::Property::Label(&entry.name)]);
@@ -2775,7 +2781,9 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                 gtk4::glib::Propagation::Proceed
             });
         }
-        card.append(&sw);
+        header.append(&sw);
+        let actions = GtkBox::new(Orientation::Horizontal, 6);
+        card.append(&actions);
         for (label, delta) in [("↑", -1isize), ("↓", 1isize)] {
             let btn = Button::with_label(label);
             btn.set_tooltip_text(Some(tr(if delta < 0 {
@@ -2811,7 +2819,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     fill_stt_chain(&list, &state, &form, &alb);
                 });
             }
-            card.append(&btn);
+            actions.append(&btn);
         }
         // Edit only for remotes (local config lives below).
         if !matches!(entry.kind, SttEntryKind::Local) {
@@ -2868,7 +2876,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     *form.bound.borrow_mut() = Some(crate::provider_test::stt_destination(&e));
                 });
             }
-            card.append(&edit);
+            actions.append(&edit);
         }
         let del = Button::with_label(tr("action.remove"));
         del.set_sensitive(entries.len() > 1);
@@ -2895,11 +2903,9 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                 },
             );
         }
-        card.append(&del);
+        actions.append(&del);
         // Test row under every entry, routed like dictation. Local
         // entries read the live local configuration at click time.
-        let wrap = GtkBox::new(Orientation::Vertical, 2);
-        wrap.append(&card);
         let (test_box, test_btn, test_row) =
             TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
         test_row.reset(crate::provider_test::stt_blocker(entry));
@@ -2941,8 +2947,9 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     .start(move || crate::provider_test::probe_stt(&entry, &settings, &data_dir));
             });
         }
-        wrap.append(&test_box);
-        list.append(&wrap);
+        test_box.set_margin_start(0);
+        card.append(&test_box);
+        list.append(&card);
     }
 }
 
@@ -2997,7 +3004,9 @@ fn refresh_server_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, c
 }
 
 fn stt_page(state: &Rc<AppState>) -> GtkBox {
-    let root = section_box(tr("settings.stt"), tr("settings.stt.sub"));
+    let root = GtkBox::new(Orientation::Vertical, 12);
+    root.add_css_class("page");
+    root.add_css_class("provider-page");
 
     // ---- Engine: whisper / parakeet / cloud / self-hosted ----
     // Section visibility refreshes on engine change; the holder is
@@ -3008,6 +3017,11 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     // ordered remote options (self-hosted / cloud). First enabled
     // entry wins, failures fall through.
     let (card, rows) = group(tr("group.sttchain"));
+    let note = Label::new(Some(tr("settings.stt.sub")));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim");
+    rows.append(&note);
     let chain_list = GtkBox::new(Orientation::Vertical, 8);
     rows.append(&chain_list);
     // Add row: local button (iff absent) + remote form.
@@ -3407,7 +3421,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     dict_note.set_wrap(true);
     rows.append(&dict_note);
     rows.append(&list);
-    root.append(&card);
+    let local_models = append_collapsible(&root, &card, tr("stt.models.title"));
     fill_stt_models(&list, state);
     {
         let state = state.clone();
@@ -3613,8 +3627,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     }
     let qwen_list = GtkBox::new(Orientation::Vertical, 8);
     qwen_box.append(&qwen_list);
-    root.append(&card);
-    let gpu_card = card.clone();
+    let gpu_card = append_collapsible(&root, &card, tr("stt.gpu.title"));
     fill_gpu_packs(&gpu_list, state);
     {
         let state = state.clone();
@@ -3667,7 +3680,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         });
     }
     // ---- Voice activity (wired except live preview) ----
-    let (card, rows) = group(tr("group.vad"));
+    let (card, rows) = group(tr("providers.capture"));
     // Language options follow the selected model: whisper reads the
     // full upstream list, sherpa models their own list, Cohere has
     // no auto-detect so it offers its 14 codes only. Rebuilt on every
@@ -3775,7 +3788,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         note.set_wrap(true);
         rows.append(&note);
     }
-    root.append(&card);
+    root.insert_child_after(&card, Some(&local_models));
 
     // ---- Servers: autostart, keep-warm, status, stop/cold-start ----
     // Only one local server runs at a time (one local
@@ -4143,11 +4156,14 @@ fn lm_model_row(entry: &crate::settings::LlmEntry) -> GtkBox {
     let name = Label::new(Some(&entry.name));
     name.add_css_class("row-label");
     name.set_xalign(0.0);
+    name.set_wrap(true);
+    name.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     info.append(&name);
     let sub = Label::new(Some(&entry.summary()));
     sub.add_css_class("dim");
     sub.set_xalign(0.0);
     sub.set_wrap(true);
+    sub.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     info.append(&sub);
     card.append(&info);
     card
@@ -4664,7 +4680,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     cleanup_link.add_css_class("flat");
     cleanup_link.set_halign(gtk4::Align::Start);
     cleanup_link.connect_clicked(|button| {
-        super::app::navigate(button, "settings", "Text Cleanup");
+        super::app::navigate(button, "providers", "Text Cleanup");
     });
     model_rows.append(&cleanup_link);
     root.insert_child_after(&card, root.first_child().as_ref());
@@ -5083,9 +5099,15 @@ fn open_prompt_editor(from: &Button, state: &Rc<AppState>, status: &Label, previ
 }
 
 fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
-    let root = section_box(tr("settings.cleanup"), tr("settings.cleanup.sub"));
+    let root = GtkBox::new(Orientation::Vertical, 12);
+    root.add_css_class("page");
+    root.add_css_class("provider-page");
     let (card, rows) = group(tr("group.cleanup"));
     {
+        let description = Label::new(Some(tr("settings.cleanup.sub")));
+        description.set_xalign(0.0);
+        description.set_wrap(true);
+        description.add_css_class("dim");
         // Master switch for post-processing (wired): on = chain runs.
         let (b, _) = row(tr("row.cleanup"));
         let sw = Switch::new();
@@ -5103,6 +5125,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
         }
         b.append(&sw);
         rows.append(&b);
+        rows.append(&description);
         let instructions = GtkBox::new(Orientation::Horizontal, 16);
         let info = GtkBox::new(Orientation::Vertical, 4);
         info.set_hexpand(true);
@@ -5155,7 +5178,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
     manage.add_css_class("flat");
     manage.set_halign(gtk4::Align::Start);
     manage.connect_clicked(|button| {
-        super::app::navigate(button, "settings", "Language Models");
+        super::app::navigate(button, "providers", "Language Models");
     });
     rows.append(&manage);
     root.append(&card);
@@ -5646,30 +5669,136 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
 
 // ---------------------------------------------------------------- page
 
-pub fn page(state: &Rc<AppState>, initial_section: &str) -> GtkBox {
-    let root = GtkBox::new(Orientation::Horizontal, 0);
+fn scrolled_section(content: &GtkBox) -> gtk4::ScrolledWindow {
+    let clamp = libadwaita::Clamp::new();
+    clamp.set_maximum_size(800);
+    clamp.set_child(Some(content));
+    let scrolled = gtk4::ScrolledWindow::new();
+    scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scrolled.set_child(Some(&clamp));
+    scrolled.set_vexpand(true);
+    scrolled
+}
 
-    let nav = GtkBox::new(Orientation::Vertical, 4);
-    nav.add_css_class("sidebar");
-    nav.add_css_class("settings-nav");
-    nav.set_size_request(156, -1);
-    let title = Label::new(Some(tr("settings.title")));
-    title.add_css_class("section-title");
-    title.set_xalign(0.0);
-    title.set_margin_start(10);
-    title.set_margin_bottom(14);
-    nav.append(&title);
-    root.append(&nav);
+pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
+    let root = GtkBox::new(Orientation::Vertical, 0);
+    let header_slot = GtkBox::new(Orientation::Vertical, 0);
+    header_slot.add_css_class("providers-header");
+    header_slot.set_vexpand(false);
+    let heading = super::app::centered_column(&header_slot, 760);
+    super::app::page_heading(&heading, tr("nav.providers"), "");
 
+    let stack = Stack::new();
+    stack.set_widget_name("providers-pages");
+    stack.set_hhomogeneous(false);
+    stack.set_vhomogeneous(false);
+    stack.set_vexpand(true);
+    for (id, widget) in [
+        ("Speech to Text", stt_page(state)),
+        ("Text Cleanup", text_cleanup_page(state)),
+        ("Language Models", language_models_page(state)),
+    ] {
+        stack.add_named(&scrolled_section(&widget), Some(id));
+    }
+
+    let tabs = GtkBox::new(Orientation::Horizontal, 0);
+    tabs.add_css_class("linked");
+    tabs.add_css_class("provider-tabs");
+    tabs.set_homogeneous(true);
+    tabs.set_halign(gtk4::Align::Start);
+    let speech = gtk4::ToggleButton::with_label(tr("providers.speech"));
+    let cleanup = gtk4::ToggleButton::with_label(tr("settings.cleanup"));
+    speech.set_group(Some(&cleanup));
+    speech.set_active(true);
+    for (tab, section) in [(&speech, "Speech to Text"), (&cleanup, "Text Cleanup")] {
+        if let Some(label) = tab.child().and_downcast::<Label>() {
+            label.set_wrap(true);
+            label.set_justify(gtk4::Justification::Center);
+        }
+        tab.connect_clicked(move |tab| super::app::navigate(tab, "providers", section));
+        tabs.append(tab);
+    }
+    stack.connect_visible_child_name_notify(move |stack| {
+        if stack.visible_child_name().as_deref() == Some("Speech to Text") {
+            speech.set_active(true);
+        } else {
+            cleanup.set_active(true);
+        }
+    });
+    heading.append(&tabs);
+    root.append(&header_slot);
+    root.append(&stack);
+    root
+}
+
+pub fn page(state: &Rc<AppState>) -> GtkBox {
+    let root = GtkBox::new(Orientation::Vertical, 0);
     let stack = Stack::new();
     stack.set_widget_name("settings-pages");
     stack.set_hhomogeneous(false);
     stack.set_vhomogeneous(false);
-    stack.set_hexpand(true);
     stack.set_vexpand(true);
     root.append(&stack);
 
-    // Theme writes straight into the model and applies live.
+    let overview = section_box(tr("settings.title"), "");
+    for (title, links, devices) in [
+        (
+            tr("settings.group.dictation"),
+            &[
+                (
+                    tr("settings.hotkeys"),
+                    tr("settings.hotkeys.summary"),
+                    "Hotkeys",
+                ),
+                (
+                    tr("settings.clipboard"),
+                    tr("settings.clipboard.sub"),
+                    "Clipboard",
+                ),
+            ][..],
+            false,
+        ),
+        (
+            tr("settings.group.data"),
+            &[(
+                tr("settings.privacy"),
+                tr("settings.privacy.sub"),
+                "Privacy & Data",
+            )][..],
+            true,
+        ),
+        (
+            tr("settings.group.app"),
+            &[
+                (
+                    tr("settings.preferences"),
+                    tr("settings.preferences.sub"),
+                    "Preferences",
+                ),
+                (tr("settings.system"), tr("settings.system.sub"), "System"),
+            ][..],
+            false,
+        ),
+    ] {
+        let group = GtkBox::new(Orientation::Vertical, 8);
+        let label = Label::new(Some(title));
+        label.add_css_class("section-title");
+        label.set_xalign(0.0);
+        group.append(&label);
+        let list = super::app::destination_list();
+        for &(label, summary, section) in links {
+            list.append(&super::app::destination(
+                label, summary, "settings", section,
+            ));
+        }
+        if devices {
+            list.append(&super::app::devices_destination());
+        }
+        group.append(&list);
+        overview.append(&group);
+    }
+    stack.add_named(&scrolled_section(&overview), Some("overview"));
+
     let on_theme: Rc<dyn Fn(Theme)> = Rc::new({
         let state = state.clone();
         move |theme: Theme| {
@@ -5680,96 +5809,15 @@ pub fn page(state: &Rc<AppState>, initial_section: &str) -> GtkBox {
             eprintln!("[app] theme -> {theme:?}");
         }
     });
-    // Internal section IDs stay English (stack names, deep-link
-    // flags); only the nav button labels translate.
-    let sections = [
+    for (id, widget) in [
         ("Preferences", preferences_page(state, &on_theme)),
         ("Hotkeys", hotkeys_page(state)),
-        ("Speech to Text", stt_page(state)),
-        ("Text Cleanup", text_cleanup_page(state)),
-        ("Language Models", language_models_page(state)),
         ("Clipboard", clipboard_page(state)),
         ("Privacy & Data", privacy_page(state)),
         ("System", system_page(state)),
-    ];
-
-    fn section_label(id: &str) -> &'static str {
-        match id {
-            "Preferences" => tr("settings.preferences"),
-            "Hotkeys" => tr("settings.hotkeys"),
-            "Clipboard" => tr("settings.clipboard"),
-            "Speech to Text" => tr("settings.stt"),
-            "Text Cleanup" => tr("settings.cleanup"),
-            "Language Models" => tr("settings.lm"),
-            "Privacy & Data" => tr("settings.privacy"),
-            "System" => tr("settings.system"),
-            _ => Box::leak(id.to_string().into_boxed_str()),
-        }
+    ] {
+        stack.add_named(&scrolled_section(&widget), Some(id));
     }
-
-    let mut buttons: Vec<(Button, String)> = Vec::new();
-    let mut pending: Vec<(Button, String)> = Vec::new();
-    for (id, widget) in sections {
-        let scrolled = gtk4::ScrolledWindow::new();
-        scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        let clamp = libadwaita::Clamp::new();
-        clamp.set_maximum_size(840);
-        clamp.set_child(Some(&widget));
-        scrolled.set_child(Some(&clamp));
-        scrolled.set_vexpand(true);
-        stack.add_named(&scrolled, Some(id));
-        let b = Button::with_label(section_label(id));
-        if let Some(label) = b.child().and_then(|child| child.downcast::<Label>().ok()) {
-            label.set_wrap(true);
-            label.set_max_width_chars(18);
-            label.set_justify(gtk4::Justification::Center);
-        }
-        b.set_halign(gtk4::Align::Fill);
-        nav.append(&b);
-        buttons.push((b.clone(), id.to_string()));
-        pending.push((b, id.to_string()));
-    }
-
-    let note = Label::new(Some(tr("settings.saved")));
-    note.set_wrap(true);
-    note.set_max_width_chars(18);
-    note.set_xalign(0.5);
-    note.set_justify(gtk4::Justification::Center);
-    note.add_css_class("settings-note");
-    note.set_margin_top(8);
-    nav.append(&note);
-    let set_active = Rc::new(move |active: &str| {
-        for (b, id) in buttons.iter() {
-            if id == active {
-                b.add_css_class("active");
-            } else {
-                b.remove_css_class("active");
-            }
-        }
-    });
-
-    let highlight = set_active.clone();
-    stack.connect_visible_child_name_notify(move |stack| {
-        if let Some(name) = stack.visible_child_name() {
-            highlight(&name);
-        }
-    });
-    for (b, name) in pending {
-        let stack = stack.clone();
-        let set_active = set_active.clone();
-        b.connect_clicked(move |_| {
-            stack.set_visible_child_name(&name);
-            set_active(&name);
-        });
-    }
-    let initial = match initial_section {
-        "Hotkeys" | "Clipboard" | "Speech to Text" | "Text Cleanup" | "Language Models"
-        | "Privacy & Data" | "System" => initial_section,
-        _ => "Preferences",
-    };
-    set_active(initial);
-    stack.set_visible_child_name(initial);
-
     root
 }
 

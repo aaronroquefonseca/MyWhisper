@@ -175,7 +175,22 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "nav.home" => ("Dictation", "Dictado"),
         "nav.insights" => ("Activity", "Actividad"),
         "nav.dictionary" => ("Dictionary", "Diccionario"),
-        "nav.sync" => ("Devices", "Dispositivos"),
+        "nav.providers" => ("Providers", "Proveedores"),
+        "nav.devices" => ("Devices & sync", "Dispositivos y sincronización"),
+        "nav.back" => ("Back", "Atrás"),
+        "devices.subtitle" => (
+            "Share words, snippets, and saved dictations between devices.",
+            "Comparte palabras, fragmentos y dictados guardados entre dispositivos.",
+        ),
+        "providers.speech" => ("Speech recognition", "Reconocimiento de voz"),
+        "providers.capture" => ("Capture", "Captura"),
+        "settings.group.dictation" => ("Dictation", "Dictado"),
+        "settings.group.data" => ("Data", "Datos"),
+        "settings.group.app" => ("App", "Aplicación"),
+        "settings.hotkeys.summary" => (
+            "Change the keys and gestures that start and stop dictation.",
+            "Cambia las teclas y los gestos que inician y detienen el dictado.",
+        ),
         "nav.settings" => ("Settings", "Ajustes"),
 
         // Settings sections
@@ -500,6 +515,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Changes apply automatically while the background service is running. Turning sync off leaves your saved data intact.",
             "Los cambios se aplican automáticamente si el servicio está activo. Desactivar la sincronización conserva los datos guardados.",
         ),
+        "home.svc.provider" => (
+            "No speech provider enabled",
+            "No hay un proveedor de voz activo",
+        ),
+        "home.svc.resuming" => (
+            "Resuming dictation shortcuts",
+            "Reanudando los atajos de dictado",
+        ),
         "home.svc.on" => ("Dictation service running", "Servicio de dictado activo"),
         "home.svc.off" => ("Dictation service stopped", "Servicio de dictado detenido"),
         "home.svc.unhealthy" => (
@@ -628,6 +651,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.entry.meta" => ("{date} · {words} words", "{date} · {words} palabras"),
         "home.today" => ("Today", "Hoy"),
         "home.yesterday" => ("Yesterday", "Ayer"),
+        "home.copyraw" => ("Copy original", "Copiar original"),
         "home.copy" => ("Copy", "Copiar"),
         "home.delete" => ("Delete", "Eliminar"),
         "home.viewraw" => ("Show original", "Mostrar original"),
@@ -641,6 +665,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.hidediscarded" => ("Hide canceled recordings", "Ocultar grabaciones canceladas"),
         "home.discarded" => ("Recording canceled", "Grabación cancelada"),
         // Insights
+        "insights.usage" => ("Usage", "Uso"),
         "insights.title" => ("Activity", "Actividad"),
         "insights.subtitle" => (
             "Your saved dictations, calculated on this device. Deleting history also updates these totals.",
@@ -649,14 +674,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "insights.words" => ("Words spoken", "Palabras dictadas"),
         "insights.alltime" => ("Saved history", "Historial guardado"),
         "insights.wpm" => ("Words per minute", "Palabras por minuto"),
-        "insights.wpm.caption" => (
-            "Dictations with a recorded duration",
-            "Dictados con duración registrada",
-        ),
+        "insights.wpm.caption" => ("Timed dictations", "Dictados cronometrados"),
         "insights.dictations" => ("Dictations", "Dictados"),
         "insights.streak" => ("Current streak", "Racha actual"),
         "insights.streak.value" => ("{n} day{s}", "{n} día{s}"),
-        "insights.streak.caption" => ("Consecutive active days", "Días consecutivos con actividad"),
+        "insights.streak.caption" => ("Consecutive days", "Días consecutivos"),
         "insights.activity" => ("Speaking activity", "Actividad de habla"),
         "insights.less" => ("Less", "Menos"),
         "insights.more" => ("More", "Más"),
@@ -977,6 +999,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "feedback.cleared" => ("Saved data cleared", "Datos guardados borrados"),
         "home.history" => ("Recent dictations", "Dictados recientes"),
+        "home.history.jump" => ("Go to recent dictations", "Ir a los dictados recientes"),
         "home.search" => ("Search recent dictations", "Buscar dictados recientes"),
         "home.noresults" => ("No matching dictations", "No hay dictados que coincidan"),
         "home.noresults.hint" => (
@@ -986,7 +1009,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.more" => ("More actions", "Más acciones"),
         "home.hideraw" => ("Hide original", "Ocultar original"),
         "home.setup" => ("Set up dictation", "Configurar dictado"),
-        "home.shortcuts" => ("Edit shortcuts", "Editar atajos"),
+        "home.shortcuts" => ("Shortcuts", "Atajos"),
         "home.privacy" => ("History settings", "Ajustes del historial"),
         "home.historyoff" => ("History is turned off", "El historial está desactivado"),
         "home.historyoff.hint" => (

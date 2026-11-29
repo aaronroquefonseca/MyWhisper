@@ -228,12 +228,8 @@ fn words_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
     let add = action(tr("dict.words.create"), true);
     row.append(&add);
     root.append(&row);
-    let scrolled = gtk4::ScrolledWindow::new();
-    scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scrolled.set_vexpand(true);
-    root.append(&scrolled);
     let list = GtkBox::new(Orientation::Vertical, 8);
-    scrolled.set_child(Some(&list));
+    root.append(&list);
     fill_words(&list, state);
     let commit: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
@@ -450,12 +446,8 @@ fn snippets_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
     create.set_halign(gtk4::Align::End);
     form.append(&create);
     root.append(&form);
-    let scrolled = gtk4::ScrolledWindow::new();
-    scrolled.set_vexpand(true);
-    scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    root.append(&scrolled);
     let list = GtkBox::new(Orientation::Vertical, 8);
-    scrolled.set_child(Some(&list));
+    root.append(&list);
     fill_snippets(&list, state);
     {
         let state = state.clone();
@@ -501,17 +493,31 @@ fn editing(list: &GtkBox) -> bool {
     false
 }
 
+fn scrolled_tab(content: &GtkBox) -> gtk4::ScrolledWindow {
+    let scroll = gtk4::ScrolledWindow::new();
+    scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroll.set_child(Some(content));
+    scroll
+}
+
 pub fn page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 16);
     root.add_css_class("page");
     let col = super::app::centered_column(&root, 860);
     page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
+    let devices = super::app::destination_list();
+    devices.append(&super::app::devices_destination());
+    col.append(&devices);
     let tabs = Notebook::new();
+    tabs.set_widget_name("dictionary-tabs");
     let (words_root, words_list) = words_tab(state);
     let (snippets_root, snippets_list) = snippets_tab(state);
-    tabs.append_page(&words_root, Some(&Label::new(Some(tr("dict.tab.words")))));
     tabs.append_page(
-        &snippets_root,
+        &scrolled_tab(&words_root),
+        Some(&Label::new(Some(tr("dict.tab.words")))),
+    );
+    tabs.append_page(
+        &scrolled_tab(&snippets_root),
         Some(&Label::new(Some(tr("dict.tab.snippets")))),
     );
     tabs.set_vexpand(true);

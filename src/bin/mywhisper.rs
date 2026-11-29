@@ -8,7 +8,7 @@ const APP_ID: &str = "com.mywhisper.App";
 /// window) and the GUI would exit without opening anything.
 const SERVICE_APP_ID: &str = "com.mywhisper.Service";
 /// Desktop app host. Deep-link flags mirror the reference app:
-/// `--page home|insights|dictionary|settings`
+/// `--page activity|providers|dictionary|settings|devices`
 /// `--section Preferences|Hotkeys|Speech to Text|Text Cleanup|Language Models|Clipboard|Privacy & Data|System`
 /// `--theme system|light|dark` (overrides the stored preference)
 /// `--service` runs the headless background engine (hotkeys, sync,
@@ -124,7 +124,7 @@ fn main() -> gtk4::glib::ExitCode {
             }
             let args: Vec<String> = std::env::args().collect();
             let page = value_of(&args, "--page").unwrap_or_else(|| "home".to_string());
-            let section = value_of(&args, "--section").unwrap_or_else(|| "Preferences".to_string());
+            let section = value_of(&args, "--section").unwrap_or_default();
             let state = AppState::load(
                 &store,
                 &identity.node_id,

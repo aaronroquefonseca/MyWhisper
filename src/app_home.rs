@@ -1,4 +1,4 @@
-//! Home page: greeting + dictation history grouped by day.
+//! Activity combines dictation status, usage, and history grouped by day.
 //!
 //! Each entry shows the FINAL transcript (what was pasted). Copy
 //! duplicates it to the clipboard; the ⋮ row exposes the raw STT
@@ -8,6 +8,7 @@
 
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, Orientation, Switch};
+use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -156,6 +157,17 @@ fn fill_history(
     }
 }
 
+fn copy_transcript(button: &Button, state: &AppState, text: &str) {
+    let backend = state.settings.borrow().preferences.copy_backend;
+    match crate::clipboard::copy_text(text, false, backend) {
+        Ok(()) => super::app::toast(button, tr("feedback.copied")),
+        Err(e) => {
+            eprintln!("[home] copy: {e}");
+            super::app::toast(button, tr("feedback.copyfailed"));
+        }
+    }
+}
+
 fn entry_card(
     state: &Rc<AppState>,
     entry: &HistoryEntry,
@@ -181,16 +193,7 @@ fn entry_card(
     {
         let text = entry.text.clone();
         let state = state.clone();
-        copy.connect_clicked(move |button| {
-            let backend = state.settings.borrow().preferences.copy_backend;
-            match crate::clipboard::copy_text(&text, false, backend) {
-                Ok(()) => super::app::toast(button, tr("feedback.copied")),
-                Err(e) => {
-                    eprintln!("[home] copy: {e}");
-                    super::app::toast(button, tr("feedback.copyfailed"));
-                }
-            }
-        });
+        copy.connect_clicked(move |button| copy_transcript(button, &state, &text));
     }
     head.append(&copy);
     let more = Button::from_icon_name("view-more-symbolic");
@@ -203,6 +206,7 @@ fn entry_card(
     let text = Label::new(Some(entry.text.as_str()));
     text.set_xalign(0.0);
     text.set_wrap(true);
+    text.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     text.set_selectable(true);
     text.add_css_class("history-text");
     card.append(&text);
@@ -259,16 +263,28 @@ fn entry_card(
     let raw_title = Label::new(Some(tr("home.raw.title")));
     raw_title.set_xalign(0.0);
     raw_title.add_css_class("dim");
-    raw_box.append(&raw_title);
+    raw_title.set_hexpand(true);
+    let raw_head = GtkBox::new(Orientation::Horizontal, 8);
+    raw_head.append(&raw_title);
+    let copy_raw = Button::with_label(tr("home.copyraw"));
+    {
+        let text = entry.raw_text.clone();
+        let state = state.clone();
+        copy_raw.connect_clicked(move |button| copy_transcript(button, &state, &text));
+    }
+    raw_head.append(&copy_raw);
+    raw_box.append(&raw_head);
     let raw = Label::new(Some(entry.raw_text.as_str()));
     raw.set_xalign(0.0);
     raw.set_wrap(true);
+    raw.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     raw.set_selectable(true);
     raw.add_css_class("dim");
     raw_box.append(&raw);
     if entry.raw_text == entry.text {
         let note = Label::new(Some(tr("home.raw.passthrough")));
         note.set_xalign(0.0);
+        note.set_wrap(true);
         note.add_css_class("dim");
         raw_box.append(&note);
     }
@@ -359,34 +375,41 @@ fn discarded_card(state: &Rc<AppState>, entry: &HistoryEntry) -> GtkBox {
     card
 }
 
-pub fn page(state: &Rc<AppState>) -> GtkBox {
-    let root = GtkBox::new(Orientation::Vertical, 16);
-    root.add_css_class("page");
-    let col = centered_column(&root, 860);
-    super::app::page_heading(&col, tr("home.greeting"), tr("home.subtitle"));
+#[derive(Clone, Default)]
+pub(crate) struct HistoryViewState {
+    query: Rc<RefCell<String>>,
+    show_discarded: Rc<Cell<bool>>,
+    expanded: Rc<RefCell<HashSet<String>>>,
+}
 
+fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
     let state_dir = crate::paths::AppPaths::create()
         .map(|p| p.state_dir)
         .unwrap_or_default();
-    let banner = GtkBox::new(Orientation::Horizontal, 12);
+    let banner = GtkBox::new(Orientation::Vertical, 10);
     banner.add_css_class("card");
     banner.add_css_class("status-banner");
+    let status = GtkBox::new(Orientation::Horizontal, 8);
     let dot = Label::new(Some("●"));
-    banner.append(&dot);
+    dot.set_valign(gtk4::Align::Start);
+    status.append(&dot);
     let service_info = GtkBox::new(Orientation::Vertical, 4);
     service_info.set_hexpand(true);
     let banner_label = Label::new(None);
     banner_label.add_css_class("row-label");
     banner_label.set_xalign(0.0);
+    banner_label.set_wrap(true);
     service_info.append(&banner_label);
     let shortcut_hint = Label::new(None);
     shortcut_hint.add_css_class("dim");
     shortcut_hint.set_xalign(0.0);
     shortcut_hint.set_wrap(true);
     service_info.append(&shortcut_hint);
-    banner.append(&service_info);
+    status.append(&service_info);
+    banner.append(&status);
     let start = Button::with_label(tr("home.start"));
-    start.set_valign(gtk4::Align::Center);
+    start.add_css_class("suggested-action");
+    start.set_halign(gtk4::Align::Start);
     {
         start.connect_clicked(move |button| {
             button.set_sensitive(false);
@@ -422,10 +445,12 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
             });
         });
     }
-    banner.append(&start);
+    let shortcut_row = GtkBox::new(Orientation::Horizontal, 8);
     let hk_label = Label::new(Some(tr("home.hotkeys")));
-    hk_label.add_css_class("dim");
-    banner.append(&hk_label);
+    hk_label.set_xalign(0.0);
+    hk_label.set_wrap(true);
+    hk_label.set_hexpand(true);
+    shortcut_row.append(&hk_label);
     let hk_switch = Switch::new();
     hk_switch.set_active(state.settings.borrow().hotkeys.hotkeys_enabled);
     hk_switch.set_valign(gtk4::Align::Center);
@@ -438,34 +463,31 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
             gtk4::glib::Propagation::Proceed
         });
     }
-    banner.append(&hk_switch);
-    col.append(&banner);
-
-    let setup_row = GtkBox::new(Orientation::Horizontal, 8);
-    for (label, section) in [
-        (tr("home.setup"), "Speech to Text"),
-        (tr("home.shortcuts"), "Hotkeys"),
-    ] {
-        let button = Button::with_label(label);
-        button.add_css_class("flat");
-        button.connect_clicked(move |button| super::app::navigate(button, "settings", section));
-        setup_row.append(&button);
-    }
-    let spacer = GtkBox::new(Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    setup_row.append(&spacer);
-    let privacy = Button::with_label(tr("home.privacy"));
-    privacy.add_css_class("flat");
-    privacy.connect_clicked(|b| super::app::navigate(b, "settings", "Privacy & Data"));
-    setup_row.append(&privacy);
-    col.append(&setup_row);
+    shortcut_row.append(&hk_switch);
+    banner.append(&shortcut_row);
+    let actions = gtk4::FlowBox::new();
+    actions.set_selection_mode(gtk4::SelectionMode::None);
+    actions.set_halign(gtk4::Align::Start);
+    actions.set_column_spacing(6);
+    actions.set_row_spacing(6);
+    let start_slot = gtk4::FlowBoxChild::new();
+    start_slot.set_child(Some(&start));
+    actions.append(&start_slot);
+    let setup = Button::with_label(tr("home.setup"));
+    setup.connect_clicked(|button| super::app::navigate(button, "providers", "Speech to Text"));
+    actions.append(&setup);
+    let shortcuts = Button::with_label(tr("home.shortcuts"));
+    shortcuts.connect_clicked(|button| super::app::navigate(button, "settings", "Hotkeys"));
+    actions.append(&shortcuts);
+    banner.append(&actions);
+    overview.append(&banner);
 
     let update_label = Label::new(None);
     update_label.add_css_class("dim");
     update_label.set_xalign(0.0);
     update_label.set_wrap(true);
     update_label.set_visible(false);
-    col.append(&update_label);
+    overview.append(&update_label);
     let refresh_banner: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let hk_switch = hk_switch.clone();
@@ -477,6 +499,8 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
             let settings = state.settings.borrow();
             let enabled = settings.hotkeys.hotkeys_enabled;
             let binding = settings.hotkeys.effective_hotkeys().into_iter().next();
+            let provider_missing =
+                !settings.stt.entries.is_empty() && settings.stt.chain().is_empty();
             if let Some(binding) = binding {
                 let key = match binding.mode {
                     crate::settings::ActivationMode::Push => "home.shortcut.hold",
@@ -491,7 +515,7 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
             }
             let heartbeat = crate::service::read_heartbeat(&state_dir);
             state.service_alive.set(heartbeat.is_some());
-            start.set_visible(heartbeat.is_none());
+            start_slot.set_visible(heartbeat.is_none());
             let key = match heartbeat {
                 None => "home.svc.off",
                 Some(hb)
@@ -503,16 +527,30 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
                 {
                     "home.svc.unhealthy"
                 }
+                Some(_) if provider_missing => "home.svc.provider",
                 Some(_) if !enabled => "home.paused",
+                Some(hb)
+                    if hb
+                        .get("hotkeys_listening")
+                        .and_then(|value| value.as_bool())
+                        == Some(false) =>
+                {
+                    "home.svc.resuming"
+                }
                 Some(_) => "home.svc.on",
             };
             banner_label.set_text(tr(key));
+            if matches!(key, "home.svc.unhealthy" | "home.svc.provider") {
+                setup.add_css_class("suggested-action");
+            } else {
+                setup.remove_css_class("suggested-action");
+            }
             dot.remove_css_class("cap-ok");
             dot.remove_css_class("cap-no");
             dot.remove_css_class("dim");
             dot.add_css_class(if key == "home.svc.on" {
                 "cap-ok"
-            } else if key == "home.paused" {
+            } else if matches!(key, "home.paused" | "home.svc.resuming") {
                 "dim"
             } else {
                 "cap-no"
@@ -520,70 +558,158 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
         }
     });
     refresh_banner();
+    refresh_banner
+}
 
-    let history_header = GtkBox::new(Orientation::Horizontal, 12);
+fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState) -> Rc<dyn Fn()> {
+    let history_header = GtkBox::new(Orientation::Horizontal, 8);
     let title = Label::new(Some(tr("home.history")));
     title.add_css_class("section-title");
     title.set_xalign(0.0);
+    title.set_wrap(true);
     title.set_hexpand(true);
     history_header.append(&title);
-    let toggle = gtk4::CheckButton::with_label(tr("home.showdiscarded"));
-    history_header.append(&toggle);
-    col.append(&history_header);
+    let privacy = Button::with_label(tr("home.privacy"));
+    privacy.add_css_class("flat");
+    privacy.connect_clicked(|button| super::app::navigate(button, "settings", "Privacy & Data"));
+    history_header.append(&privacy);
+    history.append(&history_header);
+
     let search = gtk4::SearchEntry::new();
+    search.set_widget_name("activity-search");
     search.set_placeholder_text(Some(tr("home.search")));
     search.update_property(&[gtk4::accessible::Property::Label(tr("home.search"))]);
-    col.append(&search);
-    let scrolled = gtk4::ScrolledWindow::new();
-    scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scrolled.set_vexpand(true);
-    col.append(&scrolled);
-    let list = GtkBox::new(Orientation::Vertical, 10);
-    list.set_vexpand(true);
-    scrolled.set_child(Some(&list));
-    let expanded: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+    search.set_text(&view.query.borrow());
+    history.append(&search);
+    let toggle = gtk4::CheckButton::with_label(tr("home.showdiscarded"));
+    toggle.set_widget_name("activity-discarded");
+    toggle.set_active(view.show_discarded.get());
+    history.append(&toggle);
+    let list = GtkBox::new(Orientation::Vertical, 8);
+    history.append(&list);
+
     let refresh: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
-        let search = search.clone();
-        let toggle = toggle.clone();
-        move || match state.store.load_history(200, toggle.is_active()) {
-            Ok(history) => fill_history(&list, &state, &history, &expanded, &search.text()),
-            Err(e) => {
-                eprintln!("[home] history: {e}");
-                super::app::toast(&list, tr("feedback.savefailed"));
+        let view = view.clone();
+        let list = list.downgrade();
+        move || {
+            let Some(list) = list.upgrade() else { return };
+            match state.store.load_history(200, view.show_discarded.get()) {
+                Ok(history) => fill_history(
+                    &list,
+                    &state,
+                    &history,
+                    &view.expanded,
+                    &view.query.borrow(),
+                ),
+                Err(e) => {
+                    eprintln!("[home] history: {e}");
+                    super::app::toast(&list, tr("feedback.savefailed"));
+                }
             }
         }
     });
     refresh();
     {
+        let query = view.query.clone();
+        search.connect_changed(move |search| *query.borrow_mut() = search.text().to_string());
         let refresh = refresh.clone();
         search.connect_search_changed(move |_| refresh());
     }
     {
+        let show_discarded = view.show_discarded.clone();
         let refresh = refresh.clone();
-        toggle.connect_toggled(move |_| refresh());
-    }
-    {
-        let state = state.clone();
-        let seen = Rc::new(Cell::new((
-            crate::store::data_gen(),
-            crate::store::read_gen(&state.store),
-        )));
-        let weak_root = root.downgrade();
-        gtk4::glib::timeout_add_local(Duration::from_millis(1500), move || {
-            if weak_root.upgrade().is_none() {
-                return gtk4::glib::ControlFlow::Break;
-            }
-            let token = (
-                crate::store::data_gen(),
-                crate::store::read_gen(&state.store),
-            );
-            refresh_banner();
-            if seen.replace(token) != token {
-                refresh();
-            }
-            gtk4::glib::ControlFlow::Continue
+        toggle.connect_toggled(move |toggle| {
+            show_discarded.set(toggle.is_active());
+            refresh();
         });
     }
+    refresh
+}
+
+pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita::BreakpointBin {
+    let root = libadwaita::BreakpointBin::new();
+    root.set_size_request(340, 160);
+    let scrolled = gtk4::ScrolledWindow::new();
+    scrolled.set_widget_name("activity-scroll");
+    scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    root.set_child(Some(&scrolled));
+    let outer = GtkBox::new(Orientation::Vertical, 0);
+    outer.add_css_class("page");
+    scrolled.set_child(Some(&outer));
+    let col = centered_column(&outer, 1050);
+    super::app::page_heading(&col, tr("nav.insights"), "");
+
+    let panes = GtkBox::new(Orientation::Horizontal, 24);
+    col.append(&panes);
+    let overview_slot = libadwaita::Clamp::new();
+    overview_slot.set_size_request(390, -1);
+    overview_slot.set_maximum_size(390);
+    overview_slot.set_valign(gtk4::Align::Start);
+    let overview = GtkBox::new(Orientation::Vertical, 16);
+    overview_slot.set_child(Some(&overview));
+    panes.append(&overview_slot);
+    let history = GtkBox::new(Orientation::Vertical, 8);
+    history.set_hexpand(true);
+    history.set_valign(gtk4::Align::Start);
+    panes.append(&history);
+
+    let refresh_banner = status_card(&overview, state);
+    let jump = Button::with_label(tr("home.history.jump"));
+    jump.add_css_class("flat");
+    jump.set_halign(gtk4::Align::Start);
+    jump.set_visible(false);
+    overview.append(&jump);
+    let usage = super::app_insights::panel(state);
+    overview.append(&usage);
+    let refresh = history_panel(&history, state, view);
+    {
+        let history = history.downgrade();
+        let col = col.downgrade();
+        let scroll = scrolled.downgrade();
+        jump.connect_clicked(move |_| {
+            let (Some(history), Some(col), Some(scroll)) =
+                (history.upgrade(), col.upgrade(), scroll.upgrade())
+            else {
+                return;
+            };
+            if let Some(bounds) = history.compute_bounds(&col) {
+                scroll.vadjustment().set_value(f64::from(bounds.y()));
+            }
+        });
+    }
+    let narrow = libadwaita::Breakpoint::new(
+        libadwaita::BreakpointCondition::parse("max-width: 810sp").unwrap(),
+    );
+    narrow.add_setter(
+        &panes,
+        "orientation",
+        Some(&Orientation::Vertical.to_value()),
+    );
+    narrow.add_setter(&overview_slot, "width-request", Some(&(-1i32).to_value()));
+    narrow.add_setter(&overview_slot, "maximum-size", Some(&760i32.to_value()));
+    narrow.add_setter(&jump, "visible", Some(&true.to_value()));
+    root.add_breakpoint(narrow);
+
+    let state = state.clone();
+    let seen = Cell::new((
+        crate::store::data_gen(),
+        crate::store::read_gen(&state.store),
+    ));
+    let weak_root = root.downgrade();
+    gtk4::glib::timeout_add_local(Duration::from_millis(1500), move || {
+        if weak_root.upgrade().is_none() {
+            return gtk4::glib::ControlFlow::Break;
+        }
+        let token = (
+            crate::store::data_gen(),
+            crate::store::read_gen(&state.store),
+        );
+        refresh_banner();
+        if seen.replace(token) != token {
+            refresh();
+        }
+        gtk4::glib::ControlFlow::Continue
+    });
     root
 }
