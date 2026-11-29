@@ -43,7 +43,7 @@ env:
 
 jobs:
   release:
-    if: vars.MYWHISPER_MOBILE_RELEASES_ENABLED == 'true'
+    if: vars.MYWHISPER_ANDROID_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -140,7 +140,7 @@ jobs:
             bash scripts/build-localai.sh
             (cd build/localai/lib && zip -q -9 -X "$GITHUB_WORKSPACE/dist-pack/$ASSET" ./*.so)
             # A concurrent run may have published the same inputs first: use theirs.
-            gh release create "$PACK_ID" "dist-pack/$ASSET" --prerelease --latest=false --target "$GITHUB_SHA" \
+            gh release create "$PACK_ID" "dist-pack/$ASSET" --prerelease --latest=false --target "$(git rev-parse HEAD)" \
               --title "On-device AI runtime ${PACK_ID#localai-}" \
               --notes "llama.cpp + whisper.cpp runtime for MyWhisper's on-device models (arm64-v8a). Downloaded by the app; not meant for manual install." \
               || { rm -f "dist-pack/$ASSET"; gh release download "$PACK_ID" -p "$ASSET" -D dist-pack; }
@@ -195,6 +195,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
           ARGS=(--verify-tag --title "$TAG" --notes-file notes.md --latest=false)
           # Prerelease only for a version suffix (1.5.0-beta.1); the android- prefix has a dash too.
           VERSION="${TAG#android-}"

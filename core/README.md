@@ -1,6 +1,6 @@
 # mywhisper-core
 
-Portable MyWhisper engine for Android, exposed over JNI (`lib.rs`).
+Rust engine for Android over JNI (`lib.rs`) and iOS over the C ABI (`capple.rs`).
 
 ## Port map (desktop → mobile)
 
@@ -8,7 +8,7 @@ Portable MyWhisper engine for Android, exposed over JNI (`lib.rs`).
 |---|---|---|
 | `settings.rs` | verbatim port | + `ANDROID PORT` patches: pill enums from `viz_types`, not GTK `viz`; `preferences.mic_mode` (mobile-only mic-button behavior) |
 | `audio.rs` | verbatim port | Recorder/resample/VAD/WAV all portable |
-| `textnorm.rs` | verbatim port | snippet matching (accent/case-folded) + expansion, whisper prompt budgets |
+| `textnorm.rs` | shared + mobile search | snippet matching and prompt budgets in `shared/textnorm.rs`, caseless history search in the mobile module |
 | `store.rs` | verbatim port | + `ANDROID PORT` patch: `db_key()` reads `MYWHISPER_DB_KEY` (set by JNI from the Keystore key); keyring branch kept for host builds/tests |
 | `device.rs` | verbatim port | node identity (`device.key`), same keys as desktop |
 | `net.rs` | verbatim port | Noise_XX sync transport; same protocol version as desktop |
@@ -19,23 +19,12 @@ Portable MyWhisper engine for Android, exposed over JNI (`lib.rs`).
 | `local_llm.rs` | mobile-only | on-device LLM cleanup (MediaPipe `.task` chosen provider): prompt packing, SHA-256 manifest verify, sidecar/Fn backends; cleanup path only, never STT |
 | `lib.rs` | mobile-only | JNI bridge |
 
-Desktop source: `github:aaronroquefonseca/MyWhisper`, `src/`.
-
-## Updating from desktop
-
-1. `cp <desktop>/src/{settings,audio,textnorm,store}.rs core/src/`
-2. Re-apply the `ANDROID PORT` patches (search the marker):
-   - `settings.rs`: serde/viz_types import + `Viz*` type paths.
-   - `store.rs`: `db_key` cfg split (`db_key_desktop` for hosts).
-3. `cargo test` (desktop store/audio tests run here too).
-
-Desktop-only modules with no mobile equivalent: `app*`, `overlay`
-(pill), `viz` (GTK), `hotkey` (evdev), `mic` (parec/cpal →
-`AudioCapture.kt`), `clipboard` (wl-copy → `InputConnection`),
-`service` (systemd → processes own the core), `net` (sync — port
-later via `NsdManager`), `stt`/`transcribe` server supervision
-(replaced by `server_stt`), `media`/`sound`, `paths`, `update`,
-`speculative`, `device`, `i18n`.
+The Linux engine lives in `src/`. The audio, settings, identity, storage and
+sync modules have platform-specific behavior. Check both implementations
+when changing a persistence format or wire protocol. Linux session and
+audio capture, GTK, Android JNI and the iOS C bridge stay in their platform
+code. Run `cargo test --locked --manifest-path core/Cargo.toml` from the
+repository root for the mobile host suite.
 
 ## Crypto key
 

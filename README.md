@@ -1,17 +1,20 @@
 <div align="center">
   <img src="assets/icons/app-icon.svg" alt="MyWhisper icon" width="112" />
   <h1>MyWhisper</h1>
-  <p>Voice dictation for Linux: press a key, talk, and clean text lands in any app.</p>
+  <p>Voice dictation for Linux, Android, and iOS.</p>
 </div>
 
-Hold a shortcut and speak. A small pill shows your voice level while you
+On Linux, hold a shortcut and speak. A small pill shows your voice level while you
 talk, and the text is typed into whatever app has focus. Transcribe on your
 own machine, on a self-hosted server, or with a cloud provider. An optional
 language model can clean up the result. History stays in an encrypted local
 database and syncs over your LAN with your other MyWhisper devices, desktop
-or [phone](https://github.com/aaronroquefonseca/MyWhisperMobile).
+or phone.
 
-GTK4 + Rust, Linux/Wayland-first.
+The Linux app uses GTK4 and Rust. The [mobile guide](README.mobile.md) covers
+Android's floating microphone button and the MyWhisper keyboard for iOS.
+See [repository layout and release channels](docs/MONOREPO.md) for development
+and release details.
 
 ## Screenshots
 
@@ -207,9 +210,9 @@ upstream engines. Remote-only setups can disable `enableDownloadedRuntimes`.
 CUDA inference additionally requires a compatible NVIDIA driver and CUDA/cuDNN
 libraries; supplying the Vulkan loader establishes startup, not GPU inference.
 
-Run `nix build ./packaging/nixos#checks.x86_64-linux.desktop`,
-`nix build ./packaging/nixos#checks.x86_64-linux.symbolic-logo` and
-`nix build ./packaging/nixos#checks.x86_64-linux.whisper-vulkan-loader` for the
+From the repository root, run `nix build "git+file://$PWD?dir=packaging/nixos#checks.x86_64-linux.desktop"`,
+`nix build "git+file://$PWD?dir=packaging/nixos#checks.x86_64-linux.symbolic-logo"` and
+`nix build "git+file://$PWD?dir=packaging/nixos#checks.x86_64-linux.whisper-vulkan-loader"` for the
 scoped clean NixOS package/service, GTK 4.22 SVG and exact downloaded loader
 checks. The full release-audit shutdown/privacy/provider requirements remain on
 the integration branch.

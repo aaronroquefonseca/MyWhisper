@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="assets/icons/readme-icon.png" alt="MyWhisperMobile icon" width="112" />
-  <h1>MyWhisperMobile</h1>
+  <img src="assets/icons/readme-icon.png" alt="MyWhisper icon" width="112" />
+  <h1>MyWhisper for Android and iOS</h1>
   <p>Voice typing for Android and iOS, powered by the MyWhisper engine.</p>
 </div>
 
@@ -8,7 +8,7 @@ Dictate into other apps using a floating microphone button on Android, or
 the MyWhisper keyboard on iPhone. Configure
 speech recognition, text cleanup, and other settings from the app. Your
 dictionary and history sync over your LAN with
-[MyWhisper for desktop](https://github.com/aaronroquefonseca/MyWhisper)
+[MyWhisper for Linux](README.md)
 and your other MyWhisper devices.
 
 ## Install
@@ -157,9 +157,9 @@ otherwise on the CPU; the app measures this per device.
 
 ## Layout
 
-- `core/` — Rust engine (`mywhisper-core`), JNI `cdylib`.
-  Verbatim desktop ports (`settings`, `audio`, `textnorm`, `store`)
-  plus mobile-only `server_stt`, `engine`, JNI in `lib.rs`.
+- `core/` — Rust engine for Android and iOS, with JNI and C bindings.
+- `shared/textnorm.rs` — dictionary prompt budgets and snippet matching used
+  by the Linux and mobile Rust builds.
 - `android/` — Kotlin app (Compose config, floating button, accessibility service).
 - `ios/` — SwiftUI app (`MyWhisper`) and its custom keyboard extension
   (`Keyboard`), calling the engine through the C API in `core/src/capple.rs`.
@@ -207,13 +207,15 @@ The F-Droid store text, icon and screenshots live in
 [`fastlane/metadata/android/en-US`](fastlane/metadata/android/en-US):
 edit `title.txt`, `short_description.txt` and `full_description.txt`, and
 pick screenshots by adding or removing symlinks in `images/phoneScreenshots`
-(shown in file-name order). Merging to `main` publishes the listing; each
-release adds its `android/CHANGELOG.md` section as the "What's new" text.
+(shown in file-name order). Once publishing is enabled, Android changes to
+`main` publish the listing, and stable releases add their
+`android/CHANGELOG.md` section as the "What's new" text.
 
 ## Releasing
 
 Android and iOS have their own version numbers, changelogs and tags, so each
-app is released on its own.
+app is released on its own. See the [cutover checklist](docs/MONOREPO.md)
+before enabling mobile publishing from this repository.
 
 ### Android
 
@@ -226,9 +228,9 @@ app is released on its own.
    on-device AI runtime pack is rebuilt only when its inputs change and is
    published as its own `localai-<hash>` prerelease.
 
-The real versionCode is `mywhisper.versionCode × 1000`. Every push to `main`
-builds a nightly numbered from the last bump (e.g. 51003), so nightlies sit
-between one release and the next.
+The stable versionCode is `mywhisper.versionCode × 1000`. Android changes
+on `main` build a nightly with an offset in 1–999 from the current stable
+versionCode, so nightlies sit between successive stable releases.
 
 ### iOS
 
@@ -237,13 +239,10 @@ between one release and the next.
    a matching `## [x.y.z]` section to `ios/CHANGELOG.md`.
 2. Merge to `main`, then push the tag `ios-vx.y.z`. The iOS workflow checks
    the tag against the project version, builds the unsigned IPA and attaches
-   it to a GitHub release. The release is never marked Latest, so Latest
-   stays the Android one.
+   it to a GitHub release. GitHub Latest is reserved for stable Linux releases.
 
-## Bringing desktop updates over
+## Keeping the Rust code in sync
 
-The shared engine comes from
-[MyWhisper desktop](https://github.com/aaronroquefonseca/MyWhisper). See
-`core/README.md`. Rule of thumb: `settings.rs`, `audio.rs`,
-`textnorm.rs`, `store.rs` are byte-ports — re-copy the desktop file,
-re-apply the marked `ANDROID PORT` patches, run `cargo test`.
+See the [mobile engine port map](core/README.md). Edit shared normalization
+in `shared/textnorm.rs` and run both Rust suites. Review corresponding
+platform implementations before changing a protocol or schema.

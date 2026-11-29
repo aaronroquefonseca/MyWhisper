@@ -36,6 +36,7 @@ target/
 *.aab
 local.properties
 .gradle/
+/android/.kotlin/
 build/
 **/build/
 **/jniLibs/

@@ -51,6 +51,10 @@ if name=="gh":
     if sys.argv[2]=="list":
         print(json.dumps([
             {"tagName":"v8.0.0-rc.1","isDraft":False,"isPrerelease":True},
+            {"tagName":"android-v8.0.0","isDraft":False,"isPrerelease":False},
+            {"tagName":"ios-v8.0.0","isDraft":False,"isPrerelease":False},
+            {"tagName":"localai-c75988115f95","isDraft":False,"isPrerelease":True},
+            {"tagName":"nightly","isDraft":False,"isPrerelease":True},
             {"tagName":"v1.2.0","isDraft":False,"isPrerelease":False},
             {"tagName":"v1.10.0","isDraft":False,"isPrerelease":False}]))
     elif sys.argv[2]=="view":
