@@ -15,7 +15,7 @@
       src = pkgs.lib.fileset.toSource {
         root = ../../.;
         fileset = pkgs.lib.fileset.unions ([
-          ../../Cargo.toml ../../Cargo.lock ../../src ../../assets
+          ../../Cargo.toml ../../Cargo.lock ../../src ../../shared ../../assets
           ../../examples ../systemd ../release.py ../notices
         ] ++ pkgs.lib.optional (builtins.pathExists ../../vendor) ../../vendor
           ++ pkgs.lib.optional (builtins.pathExists ../../LICENSE) ../../LICENSE);

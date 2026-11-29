@@ -5,7 +5,7 @@
 //!
 //! Pipeline position: triggers are recognized on the ORIGINAL
 //! transcription, BEFORE the LLM cleanup (`finalize_transcript` in
-//! [`crate::transcribe`]). Each matched span is swapped for a
+//! the transcription pipeline). Each matched span is swapped for a
 //! per-utterance placeholder whose saved replacement is kept outside
 //! the LLM request; after cleanup the placeholders are validated and
 //! restored verbatim, never re-matched. Consequences:

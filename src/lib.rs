@@ -33,6 +33,7 @@ pub mod sound;
 pub mod speculative;
 pub mod store;
 pub mod stt;
+#[path = "../shared/textnorm.rs"]
 pub mod textnorm;
 pub mod transcribe;
 pub mod update;
