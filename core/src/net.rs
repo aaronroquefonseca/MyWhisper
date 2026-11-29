@@ -41,7 +41,9 @@ mod sync_addresses;
 mod sync_pairing;
 use sync_addresses::{contact_addresses, route_addresses};
 use sync_pairing::{DialAuthorization, DialControl, REQUEST_RECORDED, stopped};
-pub(crate) use sync_pairing::{PairingOutcome, deliver_pairing, ordered_targets, watch_outgoing};
+pub(crate) use sync_pairing::{
+    PairingOutcome, SyncListener, deliver_pairing, ordered_targets, watch_outgoing,
+};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -724,9 +726,11 @@ pub fn sync_now(
         addresses,
         db_path,
         creds,
-        name,
+        SyncListener {
+            name,
+            port: listen_port,
+        },
         expect_node,
-        listen_port,
         own_addresses,
         DialControl {
             authorization: DialAuthorization::Legacy,
@@ -749,9 +753,11 @@ pub(crate) fn sync_trusted_peer(
         addresses,
         db_path,
         creds,
-        name,
+        SyncListener {
+            name,
+            port: listen_port,
+        },
         expect_node,
-        listen_port,
         &own_listen_addrs(listen_port),
         DialControl {
             authorization: DialAuthorization::Trusted,
@@ -765,9 +771,8 @@ fn dial(
     addresses: &[String],
     db_path: &Path,
     creds: &SyncCreds,
-    name: &str,
+    listener: SyncListener<'_>,
     expect_node: &str,
-    listen_port: u16,
     fallback: &[String],
     control: DialControl<'_>,
 ) -> Result<Option<SyncReport>, String> {
@@ -786,6 +791,10 @@ fn dial(
         return Err("a round with this peer is already running".to_string());
     }
     let _dialing = Dialing(expect_node.to_string());
+    let SyncListener {
+        name,
+        port: listen_port,
+    } = listener;
     let mut last_err = String::new();
     for address in addresses {
         // ANDROID PORT: a single unresolvable entry must not abort the

@@ -519,9 +519,11 @@ pub fn sync_add(
         &targets,
         &db_path,
         &creds,
-        &own_name,
+        net::SyncListener {
+            name: &own_name,
+            port,
+        },
         &node_id,
-        port,
         Some(&stop),
         &request.ticket,
     ) {

@@ -475,9 +475,8 @@ fn send_request(state: &Rc<AppState>, node_id: &str, status: &Label) {
             &targets,
             &db_path,
             &creds,
-            &name,
+            crate::net::SyncListener { name: &name, port },
             &expect,
-            port,
             None,
             &request.ticket,
         ) {
@@ -569,7 +568,6 @@ fn spawn_sync(state: &Rc<AppState>, peer: crate::store::Peer, status: &Label) {
 
 /// Live listener port from the service heartbeat (0 = off /
 /// service not running). The page never trusts a stale snapshot.
-
 fn listen_text(port: u16) -> String {
     if port == 0 {
         tr("sync.listener.off").to_string()

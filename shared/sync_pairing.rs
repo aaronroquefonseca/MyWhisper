@@ -62,13 +62,17 @@ pub(crate) fn ordered_targets(explicit: &str, live: &[String], stored: &[String]
     out
 }
 
+pub(crate) struct SyncListener<'a> {
+    pub name: &'a str,
+    pub port: u16,
+}
+
 pub(crate) fn deliver_pairing(
     addresses: &[String],
     db_path: &Path,
     creds: &SyncCreds,
-    name: &str,
+    listener: SyncListener<'_>,
     node_id: &str,
-    listen_port: u16,
     stop: Option<&AtomicBool>,
     ticket: &str,
 ) -> Result<PairingOutcome, String> {
@@ -80,14 +84,14 @@ pub(crate) fn deliver_pairing(
     {
         return Ok(PairingOutcome::Recorded);
     }
+    let fallback = own_listen_addrs(listener.port);
     let result = dial(
         addresses,
         db_path,
         creds,
-        name,
+        listener,
         node_id,
-        listen_port,
-        &own_listen_addrs(listen_port),
+        &fallback,
         DialControl {
             authorization: DialAuthorization::Outgoing(ticket),
             stop,
@@ -211,9 +215,11 @@ fn retry_outgoing(
             &targets,
             db_path,
             creds,
-            name,
+            SyncListener {
+                name,
+                port: listen_port,
+            },
             id,
-            listen_port,
             Some(stop),
             &ticket,
         )
@@ -328,9 +334,11 @@ mod tests {
                 &targets,
                 &local_db,
                 &local.creds(),
-                "local",
+                SyncListener {
+                    name: "local",
+                    port
+                },
                 node,
-                port,
                 None,
                 &ticket
             )
