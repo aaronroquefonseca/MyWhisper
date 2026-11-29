@@ -96,6 +96,22 @@ pub fn set_sync_port(port: u16) {
     SYNC_PORT.store(port, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Actual listener in the service, or its latest heartbeat in frontends.
+pub fn live_sync_port() -> u16 {
+    let local = SYNC_PORT.load(std::sync::atomic::Ordering::SeqCst);
+    if local != 0 {
+        return local;
+    }
+    AppPaths::create()
+        .ok()
+        .and_then(|paths| read_heartbeat(&paths.state_dir))
+        .filter(|status| {
+            status.get("pid").and_then(|pid| pid.as_u64()) != Some(u64::from(std::process::id()))
+        })
+        .and_then(|status| status.get("sync_port")?.as_u64()?.try_into().ok())
+        .unwrap_or(0)
+}
+
 /// Running sync stack. Drop stops everything: it waits for the
 /// listener loop (so a restart can rebind the port at once), the
 /// periodic threads exit within a second, the mDNS daemon unregisters.
@@ -183,12 +199,24 @@ pub fn start_sync_engine(
             }
             {
                 let db_path = paths.db_file();
-                crate::net::sync_on_startup(db_path, identity.creds());
+                crate::net::sync_on_startup_until(db_path, identity.creds(), stop.clone());
             }
             {
                 let db_path = paths.db_file();
-                let stop = stop.clone();
-                crate::net::watch_discovered(db_path, identity.creds(), discovered.clone(), stop);
+                crate::net::watch_discovered(
+                    db_path.clone(),
+                    identity.creds(),
+                    discovered.clone(),
+                    stop.clone(),
+                );
+                crate::net::watch_outgoing(
+                    db_path,
+                    identity.creds(),
+                    crate::device::display_name(&saved.sync.device_name, &identity.node_id),
+                    port,
+                    discovered.clone(),
+                    stop.clone(),
+                );
             }
             *SYNC_ENGINE.lock().unwrap() = Some(SyncEngine {
                 stop,

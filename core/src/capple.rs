@@ -650,6 +650,27 @@ pub extern "C" fn mywhisper_sync_peers() -> *mut c_char {
     string_to_c(&out)
 }
 
+/// Feed a complete Bonjour snapshot. Envelope (`data: null` on success).
+/// # Safety
+/// `json` must be a valid NUL-terminated C string or NULL (fails closed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mywhisper_sync_update_discovery(json: *const c_char) -> *mut c_char {
+    let result = (|| {
+        let json = unsafe { cstr_to_string(json) }?;
+        crate::sync_ctl::sync_update_discovery(&engine_dir()?, &json)
+    })();
+    string_to_c(&match result {
+        Ok(()) => ok_json(serde_json::Value::Null),
+        Err(err) => err_json(err),
+    })
+}
+
+/// Process-local generation for refreshing views after store mutations.
+#[unsafe(no_mangle)]
+pub extern "C" fn mywhisper_store_generation() -> u64 {
+    crate::store::data_gen()
+}
+
 /// Manual pairing by ID. Envelope (`data`: status text).
 /// # Safety
 /// Each pointer must be a valid NUL-terminated C string or NULL (fails closed).
@@ -666,6 +687,17 @@ pub unsafe extern "C" fn mywhisper_sync_add(
         crate::sync_ctl::sync_add(&engine_dir()?, &id, &addr, &nm)
     })();
     string_to_c(&string_result(out))
+}
+
+/// Withdraw an outstanding outgoing request. Envelope (`data`: status text).
+/// # Safety
+/// `node_id` must be a valid NUL-terminated C string or NULL (fails closed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mywhisper_sync_cancel_outgoing(node_id: *const c_char) -> *mut c_char {
+    string_to_c(&string_result((|| {
+        let id = unsafe { cstr_to_string(node_id) }?;
+        crate::sync_ctl::sync_cancel_outgoing(&engine_dir()?, &id)
+    })()))
 }
 
 /// Accept or reject a peer. Envelope (`data`: status text).

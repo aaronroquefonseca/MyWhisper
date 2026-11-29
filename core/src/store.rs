@@ -12,6 +12,9 @@
 //! `(updated_at_ms, updated_by)`. Deletes are tombstones so they win
 //! over concurrent edits only when newer (same LWW rule).
 
+#[path = "../../shared/sync_pairing_store.rs"]
+mod sync_pairing_store;
+
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use std::path::Path;
@@ -74,6 +77,9 @@ CREATE TABLE IF NOT EXISTS devices (
     trusted INTEGER NOT NULL DEFAULT 0,
     pending INTEGER NOT NULL DEFAULT 0,
     outgoing INTEGER NOT NULL DEFAULT 0,
+    pairing_ticket TEXT NOT NULL DEFAULT '',
+    pairing_address TEXT NOT NULL DEFAULT '',
+    pairing_delivered INTEGER NOT NULL DEFAULT 0,
     introducer INTEGER NOT NULL DEFAULT 0,
     last_seen INTEGER NOT NULL DEFAULT 0,
     last_sync INTEGER NOT NULL DEFAULT 0
@@ -412,6 +418,9 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         ("devices", "trusted", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "pending", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "outgoing", "INTEGER NOT NULL DEFAULT 0"),
+        ("devices", "pairing_ticket", "TEXT NOT NULL DEFAULT ''"),
+        ("devices", "pairing_address", "TEXT NOT NULL DEFAULT ''"),
+        ("devices", "pairing_delivered", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "introducer", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "last_sync", "INTEGER NOT NULL DEFAULT 0"),
     ] {
@@ -1911,7 +1920,9 @@ impl Store {
             [node_id],
         )?;
         tx.execute("DELETE FROM devices WHERE node_id = ?1", [node_id])?;
-        tx.commit()
+        tx.commit()?;
+        bump_data_gen();
+        Ok(())
     }
 
     pub fn is_revoked(&self, node_id: &str) -> rusqlite::Result<bool> {
@@ -2012,6 +2023,7 @@ impl Store {
                      VALUES (?1, ?2, ?3, 0, 1, 0, ?4)",
                     (node_id, name, dump_addresses(addresses), now),
                 )?;
+                bump_data_gen();
                 Ok(true)
             }
             Some(peer) => {
@@ -2049,9 +2061,12 @@ impl Store {
             ));
         }
         let n = self.conn.execute(
-            "UPDATE devices SET pending = 1 WHERE node_id = ?1 AND trusted = 0",
+            "UPDATE devices SET pending = 1 WHERE node_id = ?1 AND trusted = 0 AND pending = 0",
             [node_id],
         )?;
+        if n > 0 {
+            bump_data_gen();
+        }
         Ok(n > 0)
     }
 
@@ -2080,48 +2095,7 @@ impl Store {
                 "invalid or revoked peer".into(),
             ));
         }
-        let now = now_ms() / 1000;
-        let existing = self.get_peer(node_id)?;
-        match existing {
-            None => {
-                self.conn.execute(
-                    "INSERT INTO devices
-                       (node_id, name, addresses, trusted, pending, outgoing, last_seen)
-                     VALUES (?1, ?2, ?3, 0, 0, 1, ?4)",
-                    (node_id, name, dump_addresses(addresses), now),
-                )?;
-                Ok(true)
-            }
-            Some(peer) => {
-                if peer.trusted {
-                    let merged = merge_addresses(&peer.addresses, addresses);
-                    let peer_name = if name.is_empty() {
-                        peer.name
-                    } else {
-                        name.to_string()
-                    };
-                    self.conn.execute(
-                        "UPDATE devices SET name = ?2, addresses = ?3, last_seen = ?4
-                         WHERE node_id = ?1",
-                        (node_id, peer_name, dump_addresses(&merged), now),
-                    )?;
-                    return Ok(false);
-                }
-                let merged = merge_addresses(&peer.addresses, addresses);
-                let peer_name = if name.is_empty() {
-                    peer.name
-                } else {
-                    name.to_string()
-                };
-                self.conn.execute(
-                    "UPDATE devices
-                     SET name = ?2, addresses = ?3, outgoing = 1, last_seen = ?4
-                     WHERE node_id = ?1",
-                    (node_id, peer_name, dump_addresses(&merged), now),
-                )?;
-                Ok(false)
-            }
-        }
+        self.queue_outgoing(node_id, name, addresses, false)
     }
 
     /// Withdraw OUR outgoing request without revoking: the row is
@@ -2129,19 +2103,47 @@ impl Store {
     /// reject, which durably denies the id). Refused unless the row is
     /// an untrusted outgoing marker.
     pub fn withdraw_outgoing(&self, node_id: &str) -> rusqlite::Result<()> {
-        let peer = self.get_peer(node_id)?;
-        let Some(peer) = peer else {
-            return Err(rusqlite::Error::ToSqlConversionFailure(
-                "unknown peer".into(),
-            ));
-        };
-        if peer.trusted || !peer.outgoing {
+        let n = self.conn.execute(
+            "DELETE FROM devices WHERE node_id = ?1 AND outgoing = 1 AND trusted = 0",
+            [node_id],
+        )?;
+        if n == 0 {
             return Err(rusqlite::Error::ToSqlConversionFailure(
                 "no outgoing request to withdraw".into(),
             ));
         }
-        self.conn
-            .execute("DELETE FROM devices WHERE node_id = ?1", [node_id])?;
+        bump_data_gen();
+        Ok(())
+    }
+
+    /// Promote a still-outgoing request after authenticated mutual consent.
+    pub(crate) fn complete_outgoing(
+        &self,
+        node_id: &str,
+        ticket: Option<&str>,
+    ) -> rusqlite::Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if self.is_revoked(node_id)? {
+            return Ok(false);
+        }
+        if !Self::promote_outgoing(&tx, node_id, ticket)? {
+            return Ok(false);
+        }
+        Self::finish_outgoing_promotion(&tx, node_id)?;
+        tx.commit()?;
+        bump_data_gen();
+        Ok(true)
+    }
+
+    fn finish_outgoing_promotion(
+        tx: &rusqlite::Transaction<'_>,
+        _node_id: &str,
+    ) -> rusqlite::Result<()> {
+        Self::invalidate_sync(tx)?;
+        bump_gen(tx);
         Ok(())
     }
 
@@ -2161,6 +2163,7 @@ impl Store {
             )?;
             Self::invalidate_sync(&tx)?;
             tx.commit()?;
+            bump_data_gen();
         } else {
             self.remove_peer(node_id)?;
         }

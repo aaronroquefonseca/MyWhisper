@@ -1,0 +1,382 @@
+use super::{Discovered, Store, SyncCreds, SyncReport, dial, own_listen_addrs, sync_enabled};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub(super) const REQUEST_RECORDED: &str = "not trusted: request recorded, ask them to accept";
+
+#[derive(Clone, Copy)]
+pub(super) enum DialAuthorization<'a> {
+    Legacy,
+    Trusted,
+    Outgoing(&'a str),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DialControl<'a> {
+    pub authorization: DialAuthorization<'a>,
+    pub stop: Option<&'a AtomicBool>,
+}
+
+impl DialControl<'_> {
+    pub fn check(&self, store: &Store, node_id: &str) -> Result<(), String> {
+        if stopped(self.stop) || !sync_enabled(store) {
+            return Err("sync is off".to_string());
+        }
+        let allowed = match self.authorization {
+            DialAuthorization::Legacy => true,
+            DialAuthorization::Trusted => store
+                .get_peer(node_id)
+                .map_err(|e| format!("peer lookup: {e}"))?
+                .is_some_and(|peer| peer.trusted),
+            DialAuthorization::Outgoing(ticket) => store
+                .outgoing_delivery(node_id)
+                .map_err(|e| format!("request lookup: {e}"))?
+                .is_some_and(|entry| entry.ticket == ticket && !entry.delivered),
+        };
+        if !allowed {
+            return Err("sync authorization changed".to_string());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn stopped(stop: Option<&AtomicBool>) -> bool {
+    stop.is_some_and(|stop| stop.load(Ordering::Acquire))
+}
+
+pub(crate) enum PairingOutcome {
+    Recorded,
+    Synced(SyncReport),
+}
+
+pub(crate) fn ordered_targets(explicit: &str, live: &[String], stored: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for address in std::iter::once(explicit).chain(live.iter().chain(stored).map(String::as_str)) {
+        if !address.is_empty() && !out.iter().any(|current| current == address) {
+            out.push(address.to_string());
+        }
+    }
+    out
+}
+
+pub(crate) fn deliver_pairing(
+    addresses: &[String],
+    db_path: &Path,
+    creds: &SyncCreds,
+    name: &str,
+    node_id: &str,
+    listen_port: u16,
+    stop: Option<&AtomicBool>,
+    ticket: &str,
+) -> Result<PairingOutcome, String> {
+    let store = Store::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    if store
+        .outgoing_delivery(node_id)
+        .map_err(|e| format!("request lookup: {e}"))?
+        .is_some_and(|entry| entry.ticket == ticket && entry.delivered)
+    {
+        return Ok(PairingOutcome::Recorded);
+    }
+    let result = dial(
+        addresses,
+        db_path,
+        creds,
+        name,
+        node_id,
+        listen_port,
+        &own_listen_addrs(listen_port),
+        DialControl {
+            authorization: DialAuthorization::Outgoing(ticket),
+            stop,
+        },
+    )?;
+    if let Some(report) = result {
+        return Ok(PairingOutcome::Synced(report));
+    }
+    Ok(PairingOutcome::Recorded)
+}
+
+struct Retry {
+    ticket: String,
+    addresses: Vec<String>,
+    delay: Duration,
+    next: Instant,
+}
+
+impl Retry {
+    fn after_failure(
+        previous: Option<&Self>,
+        ticket: String,
+        addresses: Vec<String>,
+        now: Instant,
+    ) -> Self {
+        let delay = previous
+            .filter(|retry| retry.matches(&ticket, &addresses))
+            .map_or(Duration::from_secs(2), |retry| {
+                (retry.delay * 2).min(Duration::from_secs(60))
+            });
+        Self {
+            ticket,
+            addresses,
+            delay,
+            next: now + delay,
+        }
+    }
+
+    fn matches(&self, ticket: &str, addresses: &[String]) -> bool {
+        self.ticket == ticket && self.addresses == addresses
+    }
+}
+
+/// Retry undelivered requests independently of periodic trusted sync.
+/// A new address or explicitly requeued request can run immediately.
+pub(crate) fn watch_outgoing(
+    db_path: PathBuf,
+    creds: SyncCreds,
+    name: String,
+    listen_port: u16,
+    discovered: Arc<Mutex<HashMap<String, Discovered>>>,
+    stop: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        let mut retries = HashMap::new();
+        while !stopped(Some(&stop)) {
+            retry_outgoing(
+                &db_path,
+                &creds,
+                &name,
+                listen_port,
+                &discovered,
+                &stop,
+                &mut retries,
+            );
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+fn retry_outgoing(
+    db_path: &Path,
+    creds: &SyncCreds,
+    name: &str,
+    listen_port: u16,
+    discovered: &Mutex<HashMap<String, Discovered>>,
+    stop: &AtomicBool,
+    retries: &mut HashMap<String, Retry>,
+) {
+    let Ok(store) = Store::open(db_path) else {
+        return;
+    };
+    if !sync_enabled(&store) {
+        return;
+    }
+    let Ok(peers) = store.list_outgoing() else {
+        return;
+    };
+    retries.retain(|id, _| peers.iter().any(|p| &p.node_id == id));
+    for peer in peers {
+        if stopped(Some(stop)) {
+            return;
+        }
+        let id = &peer.node_id;
+        let Some(request) = store
+            .outgoing_delivery(id)
+            .ok()
+            .flatten()
+            .filter(|request| !request.delivered)
+        else {
+            retries.remove(id);
+            continue;
+        };
+        let ticket = request.ticket;
+        let live = discovered
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|d| d.addresses.clone())
+            .unwrap_or_default();
+        let targets = ordered_targets(&request.explicit_address, &live, &peer.dial_targets());
+        let previous = retries.get(id);
+        if targets.is_empty()
+            || previous.is_some_and(|retry| {
+                retry.matches(&ticket, &targets) && Instant::now() < retry.next
+            })
+        {
+            continue;
+        }
+        if deliver_pairing(
+            &targets,
+            db_path,
+            creds,
+            name,
+            id,
+            listen_port,
+            Some(stop),
+            &ticket,
+        )
+        .is_err()
+        {
+            let retry = Retry::after_failure(previous, ticket, targets, Instant::now());
+            retries.insert(id.clone(), retry);
+        } else {
+            retries.remove(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::device::DeviceIdentity;
+    use std::net::TcpListener;
+
+    #[test]
+    fn failed_pairing_retries_on_discovery_and_cancel_blocks_stale_tickets() {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mywhisper-pairing-retry-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Linux uses dev/inode-independent test keys. Core's helper primes
+        // the same fixed process-wide key as its other SQLCipher tests.
+        let local_db = dir.join("local.db");
+        let remote_db = dir.join("remote.db");
+        let local_store = super::super::open_sync_test_db(&local_db);
+        let remote_store = super::super::open_sync_test_db(&remote_db);
+        let local = DeviceIdentity::ephemeral();
+        let remote = DeviceIdentity::ephemeral();
+        let node = &remote.node_id;
+        let local_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = local_listener.local_addr().unwrap().port();
+        let address = listener.local_addr().unwrap().to_string();
+        local_store
+            .record_outgoing(node, "remote", &["missing-port".into()], &local.node_id)
+            .unwrap();
+        let ticket = local_store.outgoing_delivery(node).unwrap().unwrap().ticket;
+
+        let mut retries = HashMap::new();
+        let discovered = Mutex::new(HashMap::new());
+        let stop = Arc::new(AtomicBool::new(false));
+        let pass = |retries: &mut HashMap<String, Retry>| {
+            retry_outgoing(
+                &local_db,
+                &local.creds(),
+                "local",
+                port,
+                &discovered,
+                &stop,
+                retries,
+            )
+        };
+        pass(&mut retries);
+        assert!(retries.contains_key(node));
+        assert!(
+            !local_store
+                .outgoing_delivery(node)
+                .unwrap()
+                .unwrap()
+                .delivered
+        );
+        assert!(remote_store.get_peer(&local.node_id).unwrap().is_none());
+        let server = {
+            let db = remote_db.clone();
+            let creds = remote.creds();
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                super::super::serve(listener, db, creds, "remote".into(), &stop)
+            })
+        };
+        discovered.lock().unwrap().insert(
+            node.clone(),
+            Discovered {
+                node_id: node.clone(),
+                name: "remote".into(),
+                addresses: vec![address.clone()],
+            },
+        );
+        pass(&mut retries);
+        assert!(!retries.contains_key(node));
+        assert!(
+            local_store
+                .outgoing_delivery(node)
+                .unwrap()
+                .unwrap()
+                .delivered
+        );
+        let peer = remote_store.get_peer(&local.node_id).unwrap().unwrap();
+        assert!(peer.pending && !peer.trusted);
+        assert_eq!(peer.dial_targets(), [format!("127.0.0.1:{port}")]);
+        stop.store(true, Ordering::Release);
+        server.join().unwrap();
+
+        local_store.withdraw_outgoing(node).unwrap();
+        stop.store(false, Ordering::Release);
+        pass(&mut retries);
+        assert!(local_store.get_peer(node).unwrap().is_none());
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let targets = [target.local_addr().unwrap().to_string()];
+        assert!(
+            deliver_pairing(
+                &targets,
+                &local_db,
+                &local.creds(),
+                "local",
+                node,
+                port,
+                None,
+                &ticket
+            )
+            .is_err()
+        );
+        assert_eq!(
+            target.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert!(local_store.get_peer(node).unwrap().is_none());
+
+        local_store
+            .record_outgoing(node, "remote", &targets, &local.node_id)
+            .unwrap();
+        let new_ticket = local_store.outgoing_delivery(node).unwrap().unwrap().ticket;
+        assert_ne!(ticket, new_ticket);
+        assert!(!local_store.mark_pairing_delivered(node, &ticket).unwrap());
+        assert!(!local_store.complete_outgoing(node, Some(&ticket)).unwrap());
+        assert!(!local_store.get_peer(node).unwrap().unwrap().trusted);
+        drop((local_store, remote_store));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn retry_backoff_is_bounded_and_resets_on_new_targets_or_consent() {
+        let now = Instant::now();
+        let targets = vec!["live".into()];
+        let mut retry = Retry::after_failure(None, "1".into(), targets.clone(), now);
+        assert_eq!(retry.next - now, Duration::from_secs(2));
+        for _ in 0..10 {
+            retry = Retry::after_failure(Some(&retry), "1".into(), targets.clone(), now);
+        }
+        assert_eq!(retry.next - now, Duration::from_secs(60));
+        let next = Retry::after_failure(Some(&retry), "2".into(), targets, now);
+        assert_eq!(next.next - now, Duration::from_secs(2));
+        let next = Retry::after_failure(Some(&retry), "1".into(), vec!["new".into()], now);
+        assert_eq!(next.next - now, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn pairing_targets_prioritize_explicit_then_live_then_stored() {
+        let live = ["live".into(), "explicit".into()];
+        let stored = ["old".into(), "live".into()];
+        assert_eq!(
+            ordered_targets("explicit", &live, &stored),
+            ["explicit", "live", "old"]
+        );
+    }
+}

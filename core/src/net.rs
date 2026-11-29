@@ -37,7 +37,11 @@
 
 #[path = "../../shared/sync_addresses.rs"]
 mod sync_addresses;
+#[path = "../../shared/sync_pairing.rs"]
+mod sync_pairing;
 use sync_addresses::{contact_addresses, route_addresses};
+use sync_pairing::{DialAuthorization, DialControl, REQUEST_RECORDED, stopped};
+pub(crate) use sync_pairing::{PairingOutcome, deliver_pairing, ordered_targets, watch_outgoing};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -55,6 +59,19 @@ use crate::device::{DeviceIdentity, SyncCreds};
 use crate::store::{
     HistoryRecord, PeerGossip, SnippetRecord, Store, SyncMark, WordRecord, valid_node_id,
 };
+
+fn sync_enabled(store: &Store) -> bool {
+    store.sync_enabled_explicit()
+}
+
+#[cfg(test)]
+fn open_sync_test_db(path: &Path) -> Store {
+    let store = crate::store::open_test_db(path).unwrap();
+    let mut settings = store.load_settings();
+    settings.sync.enabled = true;
+    store.save_settings(&settings).unwrap();
+    store
+}
 
 const PROTOCOL_V: u32 = 1;
 const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
@@ -406,12 +423,40 @@ pub fn exchange(
     expect_node: Option<&str>,
     remote: Option<String>,
 ) -> Result<SyncReport, String> {
+    exchange_inner(
+        session,
+        session_hash,
+        db_path,
+        creds,
+        name,
+        addresses,
+        initiator,
+        expect_node,
+        remote,
+        DialControl {
+            authorization: DialAuthorization::Legacy,
+            stop: None,
+        },
+    )?
+    .ok_or_else(|| REQUEST_RECORDED.to_string())
+}
+
+fn exchange_inner(
+    session: &mut NoiseStream,
+    session_hash: &[u8],
+    db_path: &Path,
+    creds: &SyncCreds,
+    name: &str,
+    addresses: &[String],
+    initiator: bool,
+    expect_node: Option<&str>,
+    remote: Option<String>,
+    control: DialControl<'_>,
+) -> Result<Option<SyncReport>, String> {
     let open = || Store::open(db_path).map_err(|e| format!("open db: {e}"));
     let dialer_store = if initiator {
         let store = open()?;
-        if !store.sync_enabled_explicit() {
-            return Err("sync is off".to_string());
-        }
+        control.check(&store, expect_node.unwrap_or_default())?;
         Some(store)
     } else {
         None
@@ -446,7 +491,7 @@ pub fn exchange(
         sig.copy_from_slice(&peer.sig);
         DeviceIdentity::verify_session(&peer.node_id, session_hash, &sig)
     };
-    let reject = |session: &mut NoiseStream, error: &str| -> Result<SyncReport, String> {
+    let reject = |session: &mut NoiseStream, error: &str| -> Result<Option<SyncReport>, String> {
         session.send_json(&Verdict {
             ok: false,
             error: error.to_string(),
@@ -480,21 +525,54 @@ pub fn exchange(
     // Contact bookkeeping: unknown nodes become pending requests,
     // known ones refresh addresses.
     let contact_addrs = contact_addresses(&peer.addresses, remote.as_deref());
-    let is_new = store
-        .record_seen(&peer.node_id, &peer.name, &contact_addrs)
-        .map_err(|e| format!("record contact: {e}"))?;
-    let peer_row = |store: &Store| {
+    let (is_new, mut trusted) = if !initiator {
         store
+            .record_incoming_contact(&peer.node_id, &peer.name, &contact_addrs)
+            .map_err(|e| format!("record contact: {e}"))?
+    } else {
+        match control.authorization {
+            DialAuthorization::Legacy => {
+                store
+                    .record_seen(&peer.node_id, &peer.name, &contact_addrs)
+                    .map_err(|e| format!("record contact: {e}"))?;
+            }
+            authorization => {
+                let ticket = match authorization {
+                    DialAuthorization::Outgoing(ticket) => Some(ticket),
+                    _ => None,
+                };
+                if stopped(control.stop)
+                    || !store
+                        .observe_dial_peer(&peer.node_id, &peer.name, &contact_addrs, ticket)
+                        .map_err(|e| format!("record contact: {e}"))?
+                {
+                    return Err("sync authorization changed".to_string());
+                }
+            }
+        }
+        let trusted = store
             .get_peer(&peer.node_id)
-            .map_err(|e| format!("peer lookup: {e}"))
+            .map_err(|e| format!("peer lookup: {e}"))?
+            .is_some_and(|p| p.trusted);
+        (false, trusted)
     };
-    // Re-read below: mutual-consent completion can flip it.
-    let mut trusted = peer_row(&store)?.is_some_and(|p| p.trusted);
 
     let mut their_since = None;
     if initiator {
         let verdict: Verdict = session.recv_json()?;
         if !verdict.ok {
+            if verdict.error == REQUEST_RECORDED {
+                if let DialAuthorization::Outgoing(ticket) = control.authorization {
+                    control.check(&store, &peer.node_id)?;
+                    if !store
+                        .mark_pairing_delivered(&peer.node_id, ticket)
+                        .map_err(|e| format!("save delivery: {e}"))?
+                    {
+                        return Err("pairing request changed".to_string());
+                    }
+                }
+                return Ok(None);
+            }
             return Err(if verdict.error.is_empty() {
                 "rejected".to_string()
             } else {
@@ -502,42 +580,32 @@ pub fn exchange(
             });
         }
         their_since = verdict.since;
-        // Mutual consent, dialer side: we requested them (outgoing) and
-        // their verdict accepts us, so complete trust locally (same as
-        // the responder-side dial-back completion below).
-        if !trusted && peer_row(&store)?.is_some_and(|p| p.outgoing) {
-            store
-                .decide_request(&peer.node_id, true)
-                .map_err(|e| format!("trust peer: {e}"))?;
-            trusted = true;
+        if !trusted {
+            let ticket = match control.authorization {
+                DialAuthorization::Outgoing(ticket) => {
+                    control.check(&store, &peer.node_id)?;
+                    Some(ticket.to_string())
+                }
+                DialAuthorization::Legacy => store
+                    .outgoing_delivery(&peer.node_id)
+                    .map_err(|e| format!("request lookup: {e}"))?
+                    .map(|entry| entry.ticket),
+                DialAuthorization::Trusted => None,
+            };
+            if let Some(ticket) = ticket {
+                trusted = store
+                    .complete_outgoing(&peer.node_id, Some(&ticket))
+                    .map_err(|e| format!("trust peer: {e}"))?;
+            }
         }
         if !trusted {
             return Err("peer not trusted".to_string());
         }
     } else {
         if !trusted {
-            // Responder-side ONLY latch (never on initiator paths): the
-            // dialer's identity proof verified above, so this contact is
-            // their genuine consent — it latches an incoming request
-            // even on known rows (record_seen only parks unknowns).
-            store
-                .mark_incoming_request(&peer.node_id)
-                .map_err(|e| format!("record request: {e}"))?;
-            // Mutual consent: we requested them (outgoing) and they
-            // dialed back — complete trust now (desktop accept flow:
-            // trusted + introducer, markers cleared), no local Accept
-            // needed. Strangers stay pending and are rejected below.
-            if peer_row(&store)?.is_some_and(|p| p.outgoing && !p.trusted) {
-                store
-                    .decide_request(&peer.node_id, true)
-                    .map_err(|e| format!("trust peer: {e}"))?;
-                trusted = true;
-            }
-        }
-        if !trusted {
             session.send_json(&Verdict {
                 ok: false,
-                error: "not trusted: request recorded, ask them to accept".to_string(),
+                error: REQUEST_RECORDED.to_string(),
                 since: None,
             })?;
             return Err(if is_new {
@@ -557,6 +625,9 @@ pub fn exchange(
             error: String::new(),
             since: our_since.clone(),
         })?;
+    }
+    if stopped(control.stop) {
+        return Err("sync is off".to_string());
     }
     session.authenticated();
     // Captured once: any switch-off, distrust, revocation or reset
@@ -606,14 +677,14 @@ pub fn exchange(
             theirs.mark.as_ref(),
         )
         .map_err(|e| format!("merge: {e}"))?;
-    Ok(SyncReport {
+    Ok(Some(SyncReport {
         peer_node: peer.node_id,
         peer_name: peer.name,
         words_in: theirs.words.len(),
         snippets_in: theirs.snippets.len(),
         history_in: theirs.history.len(),
         introduced,
-    })
+    }))
 }
 
 /// Display form of a canonical node id (ASCII hex, so byte slicing is
@@ -657,7 +728,37 @@ pub fn sync_now(
         expect_node,
         listen_port,
         own_addresses,
-    )
+        DialControl {
+            authorization: DialAuthorization::Legacy,
+            stop: None,
+        },
+    )?
+    .ok_or_else(|| REQUEST_RECORDED.to_string())
+}
+
+pub(crate) fn sync_trusted_peer(
+    addresses: &[String],
+    db_path: &Path,
+    creds: &SyncCreds,
+    name: &str,
+    expect_node: &str,
+    listen_port: u16,
+    stop: Option<&AtomicBool>,
+) -> Result<SyncReport, String> {
+    dial(
+        addresses,
+        db_path,
+        creds,
+        name,
+        expect_node,
+        listen_port,
+        &own_listen_addrs(listen_port),
+        DialControl {
+            authorization: DialAuthorization::Trusted,
+            stop,
+        },
+    )?
+    .ok_or_else(|| REQUEST_RECORDED.to_string())
 }
 
 fn dial(
@@ -668,17 +769,13 @@ fn dial(
     expect_node: &str,
     listen_port: u16,
     fallback: &[String],
-) -> Result<SyncReport, String> {
+    control: DialControl<'_>,
+) -> Result<Option<SyncReport>, String> {
     if addresses.is_empty() {
         return Err("no known address for peer".to_string());
     }
-    // No contact at all while sync is off (exchange re-checks).
-    if !Store::open(db_path)
-        .map_err(|e| format!("open db: {e}"))?
-        .sync_enabled_explicit()
-    {
-        return Err("sync is off".to_string());
-    }
+    let store = Store::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    control.check(&store, expect_node)?;
     struct Dialing(String);
     impl Drop for Dialing {
         fn drop(&mut self) {
@@ -701,6 +798,7 @@ fn dial(
             }
         };
         for addr in resolved {
+            control.check(&store, expect_node)?;
             let stream = match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
                 Ok(stream) => stream,
                 Err(e) => {
@@ -717,7 +815,7 @@ fn dial(
                     continue;
                 }
             };
-            match exchange(
+            match exchange_inner(
                 &mut session,
                 &hash,
                 db_path,
@@ -727,22 +825,19 @@ fn dial(
                 true,
                 Some(expect_node),
                 None,
+                control,
             ) {
-                // A reassigned address can reach another device: keep dialing.
                 Err(e) if e == NODE_MISMATCH => last_err = format!("{address}: {e}"),
-                Ok(report) => {
-                    // ANDROID PORT: persist the working address so the next
-                    // round tries the live one first.
-                    if let Ok(store) = Store::open(db_path) {
-                        let _ = store.record_seen(
-                            expect_node,
-                            &report.peer_name,
-                            std::slice::from_ref(address),
-                        );
-                    }
-                    return Ok(report);
+                Ok(Some(report)) => {
+                    let _ = store.observe_dial_peer(
+                        expect_node,
+                        &report.peer_name,
+                        std::slice::from_ref(address),
+                        None,
+                    );
+                    return Ok(Some(report));
                 }
-                Err(e) => return Err(e),
+                result => return result,
             }
         }
     }
@@ -1024,6 +1119,15 @@ fn dial_address(ip: &mdns_sd::ScopedIp, port: u16) -> String {
 /// peers are simply skipped; the next round (or the next local
 /// change) retries them.
 pub fn sync_all_trusted(db_path: &Path, creds: &SyncCreds) -> Vec<String> {
+    sync_all_active(db_path, creds, None)
+}
+
+pub(crate) fn sync_all_active(
+    db_path: &Path,
+    creds: &SyncCreds,
+    stop: Option<&AtomicBool>,
+) -> Vec<String> {
+    let (listen_port, live) = crate::sync_ctl::active_routes(db_path);
     let store = match Store::open(db_path) {
         Ok(s) => s,
         Err(e) => return vec![format!("open db: {e}")],
@@ -1037,22 +1141,31 @@ pub fn sync_all_trusted(db_path: &Path, creds: &SyncCreds) -> Vec<String> {
     } else {
         settings.sync.device_name.clone()
     };
-    let peers: Vec<_> = store
+    let mut out = Vec::new();
+    for peer in store
         .list_peers()
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| p.trusted && !p.dial_targets().is_empty())
-        .collect();
-    let own_addresses = own_listen_addrs(settings.sync.listen_port);
-    let mut out = Vec::new();
-    for peer in peers {
-        match sync_now(
-            &peer.dial_targets(),
+        .filter(|p| p.trusted)
+    {
+        if stopped(stop) {
+            break;
+        }
+        let fresh = live
+            .get(&peer.node_id)
+            .map_or(&[][..], |d: &Discovered| d.addresses.as_slice());
+        let targets = ordered_targets("", fresh, &peer.dial_targets());
+        if targets.is_empty() {
+            continue;
+        }
+        match sync_trusted_peer(
+            &targets,
             db_path,
             creds,
             &name,
             &peer.node_id,
-            &own_addresses,
+            listen_port,
+            stop,
         ) {
             Ok(r) => out.push(format!(
                 "synced {} ({} words in)",
@@ -1078,7 +1191,7 @@ pub fn auto_sync_loop(db_path: PathBuf, creds: SyncCreds, stop: Arc<AtomicBool>)
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        for line in sync_all_trusted(&db_path, &creds) {
+        for line in sync_all_active(&db_path, &creds, Some(&stop)) {
             eprintln!("[sync] auto: {line}");
         }
         for _ in 0..AUTO_SYNC_SECS {
@@ -1100,15 +1213,38 @@ pub fn sync_after_change(db_path: PathBuf, creds: SyncCreds) {
     });
 }
 
+pub(crate) fn sync_after_change_until(db_path: PathBuf, creds: SyncCreds, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        for line in sync_all_active(&db_path, &creds, Some(&stop)) {
+            eprintln!("[sync] on-change: {line}");
+        }
+    });
+}
+
 /// One catch-up round shortly after launch, so a fresh start converges
 /// without waiting for the periodic loop.
 pub fn sync_on_startup(db_path: PathBuf, creds: SyncCreds) {
+    sync_on_startup_until(db_path, creds, Arc::new(AtomicBool::new(false)));
+}
+
+pub(crate) fn sync_on_startup_until(
+    db_path: PathBuf,
+    creds: SyncCreds,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(3));
-        for line in sync_all_trusted(&db_path, &creds) {
-            eprintln!("[sync] startup: {line}");
+        for _ in 0..30 {
+            if stopped(Some(&stop)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-    });
+        if !stopped(Some(&stop)) {
+            for line in sync_all_active(&db_path, &creds, Some(&stop)) {
+                eprintln!("[sync] startup: {line}");
+            }
+        }
+    })
 }
 
 /// Watch mDNS discovery: whenever a *trusted* peer newly appears on
@@ -1128,13 +1264,16 @@ pub fn watch_discovered(
                 }
                 std::thread::sleep(Duration::from_secs(1));
             }
+            if stopped(Some(&stop)) {
+                return;
+            }
             let Ok(store) = Store::open(&db_path) else {
                 continue;
             };
             let snapshot = discovered.lock().unwrap().clone();
             if note_discovered(&store, &snapshot, &mut present) {
                 eprintln!("[sync] peer appeared, syncing now");
-                for line in sync_all_trusted(&db_path, &creds) {
+                for line in sync_all_active(&db_path, &creds, Some(&stop)) {
                     eprintln!("[sync] on-appear: {line}");
                 }
             }
@@ -1144,26 +1283,27 @@ pub fn watch_discovered(
 
 /// One appear-watcher pass: store the addresses discovery found for
 /// trusted peers (a DHCP move needs no open UI), and report whether
-/// one appeared since the last pass (`present`).
+/// one appeared or changed addresses since the last pass.
 fn note_discovered(
     store: &Store,
     discovered: &HashMap<String, Discovered>,
     present: &mut HashSet<String>,
 ) -> bool {
     let mut now_present = HashSet::new();
+    let mut addresses_changed = false;
     for peer in store.list_peers().unwrap_or_default() {
         let Some(found) = discovered.get(&peer.node_id).filter(|_| peer.trusted) else {
             continue;
         };
         let merged = crate::store::merge_addresses(&peer.addresses, &found.addresses);
         if merged != peer.addresses {
-            let _ = store.set_peer_addresses(&peer.node_id, &merged);
+            addresses_changed |= store.set_peer_addresses(&peer.node_id, &merged).is_ok();
         }
         now_present.insert(peer.node_id);
     }
     let appeared = now_present.iter().any(|id| !present.contains(id));
     *present = now_present;
-    appeared
+    appeared || addresses_changed
 }
 
 #[cfg(test)]

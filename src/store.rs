@@ -16,6 +16,9 @@
 //! far ahead are refused. Every synced row also carries a local change
 //! counter (`seq`) so rounds can send only what changed.
 
+#[path = "../shared/sync_pairing_store.rs"]
+mod sync_pairing_store;
+
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -92,6 +95,9 @@ CREATE TABLE IF NOT EXISTS devices (
     trusted INTEGER NOT NULL DEFAULT 0,
     pending INTEGER NOT NULL DEFAULT 0,
     outgoing INTEGER NOT NULL DEFAULT 0,
+    pairing_ticket TEXT NOT NULL DEFAULT '',
+    pairing_address TEXT NOT NULL DEFAULT '',
+    pairing_delivered INTEGER NOT NULL DEFAULT 0,
     introducer INTEGER NOT NULL DEFAULT 0,
     last_seen INTEGER NOT NULL DEFAULT 0,
     last_sync INTEGER NOT NULL DEFAULT 0
@@ -454,6 +460,9 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         ("devices", "trusted", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "pending", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "outgoing", "INTEGER NOT NULL DEFAULT 0"),
+        ("devices", "pairing_ticket", "TEXT NOT NULL DEFAULT ''"),
+        ("devices", "pairing_address", "TEXT NOT NULL DEFAULT ''"),
+        ("devices", "pairing_delivered", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "introducer", "INTEGER NOT NULL DEFAULT 0"),
         ("devices", "last_sync", "INTEGER NOT NULL DEFAULT 0"),
     ] {
@@ -1669,7 +1678,7 @@ impl Store {
             ));
         }
         let n = self.conn.execute(
-            "UPDATE devices SET pending = 1 WHERE node_id = ?1 AND trusted = 0",
+            "UPDATE devices SET pending = 1 WHERE node_id = ?1 AND trusted = 0 AND pending = 0",
             [node_id],
         )?;
         Ok(n > 0)
@@ -1699,36 +1708,20 @@ impl Store {
                 "cannot pair with this device itself".into(),
             ));
         }
-        let now = now_ms() / 1000;
-        let Some(peer) = self.get_peer(node_id)? else {
-            self.conn.execute(
-                "INSERT INTO devices
-                   (node_id, name, addresses, trusted, pending, outgoing, last_seen)
-                 VALUES (?1, ?2, ?3, 0, 0, 1, ?4)",
-                (node_id, name, dump_addresses(addresses), now),
-            )?;
-            return Ok(true);
-        };
-        let merged = merge_addresses(&peer.addresses, addresses);
-        let peer_name = if name.is_empty() {
-            peer.name
-        } else {
-            name.to_string()
-        };
-        self.conn.execute(
-            "UPDATE devices
-             SET name = ?2, addresses = ?3, last_seen = ?4,
-                 outgoing = CASE WHEN ?5 THEN outgoing ELSE 1 END
-             WHERE node_id = ?1",
-            (
-                node_id,
-                peer_name,
-                dump_addresses(&merged),
-                now,
-                peer.trusted,
-            ),
+        self.queue_outgoing(node_id, name, addresses, true)
+    }
+
+    /// Requeue an existing outgoing request without creating a new peer.
+    pub(crate) fn retry_outgoing(&self, node_id: &str) -> rusqlite::Result<()> {
+        let n = self.conn.execute(
+            "UPDATE devices SET pairing_ticket = hex(randomblob(16)), pairing_delivered = 0
+             WHERE node_id = ?1 AND outgoing = 1 AND trusted = 0",
+            [node_id],
         )?;
-        Ok(false)
+        if n == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(())
     }
 
     /// Withdraw OUR request without revoking: the row goes and the id
@@ -1744,6 +1737,34 @@ impl Store {
                 "no outgoing request to withdraw".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// Promote a still-outgoing request after authenticated mutual consent.
+    pub(crate) fn complete_outgoing(
+        &self,
+        node_id: &str,
+        ticket: Option<&str>,
+    ) -> rusqlite::Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if !Self::promote_outgoing(&tx, node_id, ticket)? {
+            return Ok(false);
+        }
+        Self::finish_outgoing_promotion(&tx, node_id)?;
+        tx.commit()?;
+        bump_data_gen();
+        Ok(true)
+    }
+
+    fn finish_outgoing_promotion(
+        tx: &rusqlite::Transaction<'_>,
+        node_id: &str,
+    ) -> rusqlite::Result<()> {
+        tx.execute("DELETE FROM revoked WHERE node_id = ?1", [node_id])?;
+        bump_gen(tx);
         Ok(())
     }
 

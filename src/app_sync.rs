@@ -145,7 +145,7 @@ fn fill_peers(list: &ListBox, state: &Rc<AppState>, status: &Label) {
         } else {
             tr("action.syncnow")
         });
-        sync_now.set_sensitive(!syncing && p.trusted && !p.dial_targets().is_empty());
+        sync_now.set_sensitive(!syncing && p.trusted && !peer_targets(state, &p, "").is_empty());
         {
             let state = state.clone();
             let status = status.clone();
@@ -235,7 +235,10 @@ fn fill_nearby(list: &ListBox, state: &Rc<AppState>, status: &Label) {
                 if !d.name.is_empty() && d.name != peer.name {
                     let _ = state.store.rename_peer(&d.node_id, &d.name);
                 }
-                let _ = state.store.set_peer_addresses(&d.node_id, &d.addresses);
+                let merged = crate::store::merge_addresses(&peer.addresses, &d.addresses);
+                if merged != peer.addresses {
+                    let _ = state.store.set_peer_addresses(&d.node_id, &merged);
+                }
             }
         }
     }
@@ -376,7 +379,7 @@ fn fill_requests(list: &ListBox, state: &Rc<AppState>, status: &Label) {
         row.append(&decline);
         list.append(&row);
     }
-    // Our own requests: cancel only, never Accept.
+    // Outgoing requests can be retried or withdrawn.
     for p in waiting {
         let row = GtkBox::new(Orientation::Horizontal, 8);
         let l = Label::new(Some(
@@ -401,6 +404,20 @@ fn fill_requests(list: &ListBox, state: &Rc<AppState>, status: &Label) {
         l.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         l.set_hexpand(true);
         row.append(&l);
+        let retry = Button::with_label(tr("action.retry"));
+        {
+            let state = state.clone();
+            let status = status.clone();
+            let node_id = p.node_id.clone();
+            retry.connect_clicked(move |_| {
+                if state.store.retry_outgoing(&node_id).is_err() {
+                    status.set_text(tr("sync.err.save"));
+                    return;
+                }
+                send_request(&state, &node_id, &status);
+            });
+        }
+        row.append(&retry);
         let cancel = Button::with_label(tr("action.cancel"));
         {
             let state = state.clone();
@@ -421,17 +438,26 @@ fn fill_requests(list: &ListBox, state: &Rc<AppState>, status: &Label) {
     }
 }
 
-/// Deliver our pairing request: one dial to the peer's known
-/// addresses. Their "not trusted" verdict is the delivered request;
-/// their dial-back after they accept completes the pairing here.
+fn peer_targets(state: &AppState, peer: &crate::store::Peer, explicit: &str) -> Vec<String> {
+    let discovered = state.discovered.lock().unwrap();
+    let live = discovered
+        .get(&peer.node_id)
+        .map_or(&[][..], |d| d.addresses.as_slice());
+    crate::net::ordered_targets(explicit, live, &peer.dial_targets())
+}
+
 fn send_request(state: &Rc<AppState>, node_id: &str, status: &Label) {
-    let targets = state
-        .store
-        .get_peer(node_id)
-        .ok()
-        .flatten()
-        .map(|p| p.dial_targets())
-        .unwrap_or_default();
+    let Ok(Some(peer)) = state.store.get_peer(node_id) else {
+        return;
+    };
+    if peer.trusted {
+        spawn_sync(state, peer, status);
+        return;
+    }
+    let Ok(Some(request)) = state.store.outgoing_delivery(node_id) else {
+        return;
+    };
+    let targets = peer_targets(state, &peer, &request.explicit_address);
     if targets.is_empty() {
         status.set_text(trf("sync.request.noaddr", &[("id", &short_id(node_id))]).as_str());
         return;
@@ -440,25 +466,41 @@ fn send_request(state: &Rc<AppState>, node_id: &str, status: &Label) {
     let db_path = state.db_path.clone();
     let creds = state.creds.clone();
     let name = device_name(state);
-    let own = crate::net::own_listen_addrs(live_sync_port());
+    let port = crate::service::live_sync_port();
     let expect = node_id.to_string();
     let result: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let result_tx = result.clone();
     std::thread::spawn(move || {
-        let msg = match crate::net::sync_now(&targets, &db_path, &creds, &name, &expect, &own) {
-            Ok(_) => tr("sync.request.delivered").to_string(),
-            Err(e) if e.contains("not trusted") => {
+        let msg = match crate::net::deliver_pairing(
+            &targets,
+            &db_path,
+            &creds,
+            &name,
+            &expect,
+            port,
+            None,
+            &request.ticket,
+        ) {
+            Ok(crate::net::PairingOutcome::Synced(report)) => trf(
+                "sync.request.delivered",
+                &[("id", &short_id(&report.peer_node))],
+            ),
+            Ok(crate::net::PairingOutcome::Recorded) => {
                 trf("sync.request.sent", &[("id", &short_id(&expect))])
             }
-            Err(e) => trf("sync.request.unreachable", &[("err", &e.to_string())]),
+            Err(e) => trf("sync.request.unreachable", &[("err", &e)]),
         };
         *result_tx.lock().unwrap() = Some(msg);
     });
     let status = status.clone();
+    let state = state.clone();
+    let node_id = node_id.to_string();
     gtk4::glib::timeout_add_local(Duration::from_millis(300), move || {
         match result.lock().unwrap().take() {
             Some(msg) => {
-                status.set_text(&msg);
+                if state.store.get_peer(&node_id).ok().flatten().is_some() {
+                    status.set_text(&msg);
+                }
                 gtk4::glib::ControlFlow::Break
             }
             None => gtk4::glib::ControlFlow::Continue,
@@ -474,7 +516,7 @@ fn spawn_sync(state: &Rc<AppState>, peer: crate::store::Peer, status: &Label) {
         status.set_text(tr("sync.err.untrusted"));
         return;
     }
-    let targets = peer.dial_targets();
+    let targets = peer_targets(state, &peer, "");
     if targets.is_empty() {
         status.set_text(tr("sync.err.noaddr"));
         return;
@@ -489,11 +531,13 @@ fn spawn_sync(state: &Rc<AppState>, peer: crate::store::Peer, status: &Label) {
     let creds = state.creds.clone();
     let name = device_name(state);
     let expect = peer.node_id.clone();
-    let own = crate::net::own_listen_addrs(live_sync_port());
+    let port = crate::service::live_sync_port();
     let result_tx: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let result_poll = result_tx.clone();
     std::thread::spawn(move || {
-        let msg = match crate::net::sync_now(&targets, &db_path, &creds, &name, &expect, &own) {
+        let msg = match crate::net::sync_trusted_peer(
+            &targets, &db_path, &creds, &name, &expect, port, None,
+        ) {
             Ok(r) => trf(
                 "sync.synced",
                 &[
@@ -525,14 +569,6 @@ fn spawn_sync(state: &Rc<AppState>, peer: crate::store::Peer, status: &Label) {
 
 /// Live listener port from the service heartbeat (0 = off /
 /// service not running). The page never trusts a stale snapshot.
-fn live_sync_port() -> u16 {
-    let state_dir = crate::paths::AppPaths::create()
-        .map(|p| p.state_dir)
-        .unwrap_or_default();
-    crate::service::read_heartbeat(&state_dir)
-        .and_then(|hb| hb.get("sync_port")?.as_u64())
-        .unwrap_or(0) as u16
-}
 
 fn listen_text(port: u16) -> String {
     if port == 0 {
@@ -546,7 +582,7 @@ fn listen_text(port: u16) -> String {
 /// through the LAN address (never 127.0.0.1) + the allow-command
 /// hint for the installed firewall, if any.
 fn probe_msg() -> String {
-    let port = live_sync_port();
+    let port = crate::service::live_sync_port();
     if port == 0 {
         return tr("sync.reach.off").to_string();
     }
@@ -758,7 +794,7 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     port_row.append(&port_save);
     card.append(&port_row);
 
-    let listen = Label::new(Some(listen_text(live_sync_port()).as_str()));
+    let listen = Label::new(Some(listen_text(crate::service::live_sync_port()).as_str()));
     listen.add_css_class("dim");
     listen.set_xalign(0.0);
     card.append(&listen);
@@ -767,7 +803,7 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     {
         let listen = listen.clone();
         gtk4::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
-            listen.set_text(listen_text(live_sync_port()).as_str());
+            listen.set_text(listen_text(crate::service::live_sync_port()).as_str());
             gtk4::glib::ControlFlow::Continue
         });
     }
