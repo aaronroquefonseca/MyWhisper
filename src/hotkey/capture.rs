@@ -59,7 +59,7 @@ pub fn acknowledge_capture_suspend(nonce: Nonce) -> io::Result<()> {
 pub(crate) struct CaptureRequest {
     path: PathBuf,
     nonce: Nonce,
-    _guard: File,
+    guard: File,
 }
 
 impl CaptureRequest {
@@ -69,11 +69,7 @@ impl CaptureRequest {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(io::Error::other)?;
         crate::private_fs::replace(&path.with_extension("request"), &nonce)?;
-        Ok(Self {
-            path,
-            nonce,
-            _guard: guard,
-        })
+        Ok(Self { path, nonce, guard })
     }
 
     pub(crate) fn service_running(&self) -> io::Result<bool> {
@@ -96,6 +92,8 @@ impl CaptureRequest {
 impl Drop for CaptureRequest {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.path.with_extension("request"));
+        // A forked child can briefly retain the open file description.
+        let _ = fs2::FileExt::unlock(&self.guard);
     }
 }
 
@@ -132,7 +130,7 @@ mod tests {
         let next = CaptureRequest::begin(root.path()).unwrap();
         service.acknowledge(stale).unwrap();
         assert!(!next.acknowledged());
-        drop(engine);
+        fs2::FileExt::unlock(&engine).unwrap();
         assert!(!next.service_running().unwrap());
     }
 }
