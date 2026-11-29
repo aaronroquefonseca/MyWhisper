@@ -21,12 +21,12 @@ and release details.
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home.png" alt="Dictation page with service status, shortcuts, and recent dictations" /><br />
-      <sub><b>Dictation</b><br />status and recent dictations</sub>
+      <img src="docs/screenshots/home.png" alt="Activity page with service status, shortcuts, usage, and recent dictations" /><br />
+      <sub><b>Activity</b><br />service status, usage, and searchable history</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/insights.png" alt="Activity page with words spoken, speed, and a speaking-activity heatmap" /><br />
-      <sub><b>Activity</b><br />words, speed, and streaks</sub>
+      <img src="docs/screenshots/providers.png" alt="Providers page with speech recognition and text cleanup tabs" /><br />
+      <sub><b>Providers</b><br />speech recognition and text cleanup</sub>
     </td>
   </tr>
   <tr>
@@ -41,13 +41,13 @@ and release details.
   </tr>
   <tr>
     <td align="center" colspan="2">
-      <img src="docs/screenshots/settings.png" alt="Settings page with appearance, sound, language, and microphone options" width="50%" /><br />
-      <sub><b>Settings</b><br />speech-to-text chain, text cleanup, shortcuts, and more</sub>
+      <img src="docs/screenshots/settings.png" alt="Settings page with groups for dictation, data, and app preferences" width="50%" /><br />
+      <sub><b>Settings</b><br />shortcuts, privacy, device sync, and app preferences</sub>
     </td>
   </tr>
 </table>
 
-Screenshots come from the isolated preview (no real data):
+Screenshots use the isolated preview with sample data.
 `cargo run --example ui_preview -- <page> dark en --png <file>`.
 
 For fast local PR testing and PR-based release notes, see
@@ -64,9 +64,8 @@ Release notes use dated, release-linked headings and the categories in [the rele
   the compositor has it; otherwise an X11 overlay window (X11 sessions,
   and GNOME through XWayland: always on top, never focused); a plain
   window as the last resort.
-- **App** (`mywhisper`): desktop window — Dictation (health + recent
-  history), Activity (stats + heatmap), Dictionary (words + spoken
-  snippets), Devices, and Settings (including transcription and text cleanup).
+- **App** (`mywhisper`): desktop window with Activity, Providers, Dictionary,
+  and Settings. Open Devices from Dictionary or Settings.
 - **Speech to Text**: chained options, top-down fallback. Local
   whisper (HTTP :8080), sherpa online/offline (websocket :6006/:6007,
   incl. the English Bark 3.0 family), Whistle CLI, self-hosted
@@ -178,8 +177,8 @@ cargo test
 Preview the UI with disposable sample data:
 
 ```bash
-cargo run --example ui_preview -- home light en
-cargo run --example ui_preview -- settings dark es 'Speech to Text'
+cargo run --example ui_preview -- activity light en
+cargo run --example ui_preview -- providers dark es
 cargo run --example ui_preview -- home light en Preferences --smoke
 ```
 
