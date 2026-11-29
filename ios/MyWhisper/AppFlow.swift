@@ -86,6 +86,8 @@ struct TabStrings: Equatable {
 /// the keyboard (`KeyboardCoreDictation`).
 final class AppFlow: ObservableObject {
     // Core + settings state.
+    let foregroundSync = ForegroundSync()
+    @Published private(set) var storeGeneration: UInt64 = 0
     @Published private(set) var coreVersion = "…"
     @Published private(set) var coreError: String?
     @Published private(set) var settings: [String: Any]? {
@@ -93,6 +95,7 @@ final class AppFlow: ObservableObject {
             let prefs = settings?["preferences"] as? [String: Any]
             UserDefaults.standard.set(prefs?["black_background"] as? Bool ?? false, forKey: WhisperColors.pureBlackKey)
             MicRoute.share(from: settings)
+            if let settings { foregroundSync.configure(settings) }
         }
     }
     @Published private(set) var theme: AppTheme = .system
@@ -112,17 +115,14 @@ final class AppFlow: ObservableObject {
             coreVersion = try CoreBridge.open(filesDir: dir, dbKeyHex: key)
             coreError = nil
             reloadSettings()
-            resumeSync()
         } catch {
             coreError = CoreError.displayMessage(for: error)
         }
     }
 
-    /// Android starts sync with the app when it's on. iOS suspends the listener in the background,
-    /// so this also runs whenever the app comes back.
-    func resumeSync() {
-        guard (settings?["sync"] as? [String: Any])?["enabled"] as? Bool == true else { return }
-        DispatchQueue.global(qos: .utility).async { _ = try? CoreBridge.syncStart() }
+    func pollStoreGeneration() {
+        let generation = CoreBridge.storeGeneration()
+        if generation != storeGeneration { storeGeneration = generation }
     }
 
     func reloadSettings() {

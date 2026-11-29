@@ -91,11 +91,18 @@ struct DictionaryView: View {
     @State private var pendingWordDelete: String?
     @State private var pendingSnippetDelete: String?
 
+    var storeGeneration: UInt64
+
     /// Devices lives in Settings; this row switches there instead of pushing a copy here.
     var onOpenSettings: (SettingsRoute) -> Void
 
-    init(model: DictionaryViewModel = DictionaryViewModel(), onOpenSettings: @escaping (SettingsRoute) -> Void = { _ in }) {
+    init(
+        model: DictionaryViewModel = DictionaryViewModel(),
+        storeGeneration: UInt64 = 0,
+        onOpenSettings: @escaping (SettingsRoute) -> Void = { _ in }
+    ) {
         _model = StateObject(wrappedValue: model)
+        self.storeGeneration = storeGeneration
         self.onOpenSettings = onOpenSettings
     }
 
@@ -119,6 +126,7 @@ struct DictionaryView: View {
             }
         }
         .onAppear { model.load() }
+        .onChange(of: storeGeneration) { _, _ in model.load() }
         .sheet(isPresented: $showingSnippetForm) {
             SnippetForm(existing: editingSnippet, onSave: { trigger, replacement, old in
                 model.saveSnippet(trigger: trigger, replacement: replacement, replacing: old)

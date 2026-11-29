@@ -14,7 +14,6 @@ struct ContentView: View {
     @State private var selectedTab = AppTab.activity
     @State private var voiceCleanup = false
     @State private var settingsPath: [SettingsRoute] = []
-    @State private var backgrounded = false
     @State private var activityReselects = 0
     @State private var showOnboarding = {
         #if DEBUG
@@ -35,13 +34,22 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(flow.theme.colorScheme)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { backgrounded = true }
-            guard phase == .active else { return }
-            flow.refreshMicPermission()
-            if backgrounded {
-                backgrounded = false
-                flow.resumeSync()
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .background { flow.foregroundSync.setForeground(false) }
+            if phase == .active {
+                flow.foregroundSync.setForeground(true)
+                flow.refreshMicPermission()
+            }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                flow.pollStoreGeneration()
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                } catch {
+                    return
+                }
             }
         }
         // The keyboard's settings button opens this link.
@@ -106,7 +114,7 @@ struct ContentView: View {
                 }
             }
         case .dictionary:
-            DictionaryView(onOpenSettings: openSettings)
+            DictionaryView(storeGeneration: flow.storeGeneration, onOpenSettings: openSettings)
                 .navigationTitle(tab.title(using: tabStrings))
         case .settings:
             EmptyView()
@@ -127,7 +135,7 @@ struct ContentView: View {
         case .microphone:
             MicrophoneSettingsView(flow: flow)
         case .devices:
-            DevicesView()
+            DevicesView(sync: flow.foregroundSync)
         case .appearance:
             AppearanceSettingsView(flow: flow)
         case .diagnostics:

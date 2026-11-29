@@ -88,6 +88,14 @@ enum CoreBridge {
     @_silgen_name("mywhisper_sync_all_now") private static func ffiSyncAllNow()
         -> UnsafeMutablePointer<CChar>?
 
+    @_silgen_name("mywhisper_sync_cancel_outgoing") private static func ffiSyncCancelOutgoing(
+        _ nodeId: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
+    @_silgen_name("mywhisper_sync_update_discovery") private static func ffiSyncUpdateDiscovery(
+        _ json: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
+    @_silgen_name("mywhisper_store_generation") static func storeGeneration() -> UInt64
+
     /// Take ownership of a core-returned C string (frees via the core).
     private static func take(_ ptr: UnsafeMutablePointer<CChar>?) throws -> String {
         guard let ptr = ptr else { throw CoreError.nullReply }
@@ -351,6 +359,14 @@ enum CoreBridge {
 
     static func syncAllNow() throws -> [String] {
         try dataOf(call(ffiSyncAllNow())) as? [String] ?? []
+    }
+
+    static func syncCancelOutgoing(nodeId: String) throws {
+        _ = try dataOf(withCString(nodeId) { try call(ffiSyncCancelOutgoing($0)) })
+    }
+
+    static func syncUpdateDiscovery(json: String) throws {
+        _ = try dataOf(withCString(json) { try call(ffiSyncUpdateDiscovery($0)) })
     }
 
     // MARK: - Key (Keychain-backed, shared via App Group Keychain sharing)

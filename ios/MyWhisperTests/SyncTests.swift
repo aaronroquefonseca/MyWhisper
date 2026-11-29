@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import MyWhisper
 
@@ -22,9 +23,13 @@ final class SyncTests: XCTestCase {
     final class FakeSyncCore: SyncCore {
         var syncEnabled = true
         var running = true
+        var listenOnStart = true
+        var starts = 0
+        var stops = 0
         var revoked: Set<String> = []
         var trusted: Set<String> = []
         var pending: Set<String> = []
+        var outgoing: Set<String> = []
 
         func syncStatus() throws -> SyncStatus {
             SyncStatus(dict: [
@@ -41,8 +46,11 @@ final class SyncTests: XCTestCase {
             for id in trusted {
                 rows.append(["nodeId": id, "name": "peer", "trusted": true, "pending": false, "discovered": true])
             }
-            for id in pending {
+            for id in pending.subtracting(outgoing) {
                 rows.append(["nodeId": id, "name": "", "trusted": false, "pending": true, "discovered": true])
+            }
+            for id in outgoing {
+                rows.append(["nodeId": id, "name": "", "outgoing": true, "pending": pending.contains(id)])
             }
             return rows.map(SyncPeer.init(dict:))
         }
@@ -50,12 +58,20 @@ final class SyncTests: XCTestCase {
         func setTrust(nodeId: String, accept: Bool) throws -> String {
             if accept {
                 pending.remove(nodeId)
+                outgoing.remove(nodeId)
                 trusted.insert(nodeId)
                 return "trusted; syncing now"
             }
             trusted.remove(nodeId)
+            outgoing.remove(nodeId)
             pending.remove(nodeId)
             return "rejected"
+        }
+
+        func cancelOutgoing(nodeId: String) throws {
+            guard !trusted.contains(nodeId), !pending.contains(nodeId), outgoing.remove(nodeId) != nil else {
+                throw SyncError.coreError("no outgoing request to withdraw")
+            }
         }
 
         func addPeer(nodeId: String, address: String, name: String) throws -> String {
@@ -65,7 +81,7 @@ final class SyncTests: XCTestCase {
             if trusted.contains(nid) {
                 return "synced \(name): 1 words in"
             }
-            pending.insert(nid)
+            outgoing.insert(nid)
             if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return "saved — syncs automatically once the device is discovered on the LAN"
             }
@@ -86,13 +102,17 @@ final class SyncTests: XCTestCase {
         }
 
         func startSync() throws -> String {
-            running = true
+            starts += 1
+            running = listenOnStart
             return "sync on (port 17499)"
         }
 
         func stopSync() {
+            stops += 1
             running = false
         }
+
+        func updateDiscovery(_ peers: [DiscoveredPeer]) throws {}
 
         func displayName() -> String {
             return "test-phone"
@@ -127,13 +147,15 @@ final class SyncTests: XCTestCase {
     func testSectionsSplit() {
         let peers = [
             SyncPeer(dict: ["nodeId": "t", "trusted": true, "pending": false, "discovered": true]),
-            SyncPeer(dict: ["nodeId": "r", "trusted": false, "pending": true, "discovered": true]),
+            SyncPeer(dict: ["nodeId": "r", "trusted": false, "pending": true, "outgoing": true, "discovered": true]),
+            SyncPeer(dict: ["nodeId": "w", "trusted": false, "pending": false, "outgoing": true, "discovered": true]),
             SyncPeer(dict: ["nodeId": "n", "trusted": false, "pending": false, "discovered": true]),
             SyncPeer(dict: ["nodeId": "s", "trusted": false, "pending": false, "discovered": false])
         ]
         let sections = SyncSections.split(peers)
         XCTAssertEqual(sections.trusted.map { $0.nodeId }, ["t"])
         XCTAssertEqual(sections.requests.map { $0.nodeId }, ["r"])
+        XCTAssertEqual(sections.waiting.map { $0.nodeId }, ["w"])
         XCTAssertEqual(sections.nearby.map { $0.nodeId }, ["n"])
     }
 
@@ -187,7 +209,8 @@ final class SyncTests: XCTestCase {
         // remote's verdict (mirrors sync_add — never a throw).
         let sent = try core.addPeer(nodeId: nid, address: "192.168.1.9:17499", name: "phone")
         XCTAssertEqual(sent, "pairing request sent — accept it on the other device, then sync")
-        XCTAssertTrue(core.pending.contains(nid))
+        XCTAssertTrue(core.outgoing.contains(nid))
+        XCTAssertFalse(core.pending.contains(nid))
 
         // They accept on the other side; our trust promotes the row.
         XCTAssertEqual(try core.setTrust(nodeId: nid, accept: true), "trusted; syncing now")
@@ -207,9 +230,11 @@ final class SyncTests: XCTestCase {
         let nid = String(repeating: "b", count: 64)
         let saved = try core.addPeer(nodeId: nid, address: "  ", name: "phone")
         XCTAssertEqual(saved, "saved — syncs automatically once the device is discovered on the LAN")
-        XCTAssertTrue(core.pending.contains(nid))
+        XCTAssertTrue(core.outgoing.contains(nid))
+        XCTAssertFalse(core.pending.contains(nid))
         let sections = SyncSections.split(try core.syncPeers())
-        XCTAssertEqual(sections.requests.map { $0.nodeId }, [nid])
+        XCTAssertTrue(sections.requests.isEmpty)
+        XCTAssertEqual(sections.waiting.map { $0.nodeId }, [nid])
     }
 
     func testRevokedPeerRefused() throws {
@@ -265,6 +290,85 @@ final class SyncTests: XCTestCase {
         assertUnavailable({ _ = try core.syncNow(nodeId: "x") }, symbol: "mywhisper_sync_now")
         assertUnavailable({ _ = try core.syncAllNow() }, symbol: "mywhisper_sync_all_now")
         assertUnavailable({ _ = try core.setTrust(nodeId: "x", accept: true) }, symbol: "mywhisper_sync_trust")
+    }
+
+    func testForegroundSyncRestartsForPortAndRespectsStop() {
+        let core = FakeSyncCore()
+        core.listenOnStart = false
+        let sync = ForegroundSync(core: core)
+        sync.configure(["sync": ["enabled": true, "listen_port": 42973, "advertise": true]])
+        sync.flushDiscovery()
+        XCTAssertEqual(core.starts, 0)
+
+        sync.setForeground(true)
+        sync.configure(["sync": ["enabled": true, "listen_port": 42973, "advertise": false]])
+        sync.flushDiscovery()
+        XCTAssertEqual(core.starts, 1)
+
+        sync.configure(["sync": ["enabled": true, "listen_port": 42974, "advertise": false]])
+        sync.flushDiscovery()
+        XCTAssertEqual(core.starts, 2)
+
+        sync.stop()
+        sync.setForeground(false)
+        sync.setForeground(true)
+        sync.flushDiscovery()
+        XCTAssertEqual(core.starts, 2)
+        XCTAssertEqual(core.stops, 1)
+
+        sync.start()
+        sync.setForeground(false)
+        sync.flushDiscovery()
+        XCTAssertEqual(core.starts, 3)
+        XCTAssertEqual(core.stops, 2)
+    }
+
+    func testOnlyAConfirmedPositivePortCanAdvertise() {
+        XCTAssertFalse(SyncStatus(dict: ["running": false, "port": 42973]).listening)
+        XCTAssertFalse(SyncStatus(dict: ["running": true, "port": 0]).listening)
+        XCTAssertTrue(SyncStatus(dict: ["running": true, "port": 42973]).listening)
+    }
+
+    func testBonjourUsesFullIPv4Endpoint() {
+        var ipv4 = sockaddr_in()
+        ipv4.sin_family = sa_family_t(AF_INET)
+        XCTAssertEqual(inet_pton(AF_INET, "192.168.2.23", &ipv4.sin_addr), 1)
+        let bytes = withUnsafeBytes(of: &ipv4) { Data($0) }
+        XCTAssertEqual(SyncDiscovery.sockAddrDescription(bytes, port: 42973), "192.168.2.23:42973")
+        XCTAssertNil(SyncDiscovery.sockAddrDescription(bytes, port: 0))
+
+        var ipv6 = sockaddr_in6()
+        ipv6.sin6_family = sa_family_t(AF_INET6)
+        XCTAssertNil(withUnsafeBytes(of: &ipv6) {
+            SyncDiscovery.sockAddrDescription(Data($0), port: 42973)
+        })
+    }
+
+    func testDiscoverySnapshotKeepsEveryAddress() throws {
+        let peers = [DiscoveredPeer(
+            nodeId: String(repeating: "a", count: 64),
+            name: "peer",
+            addresses: ["192.168.2.23:42973", "10.8.0.10:42973"]
+        )]
+        let data = try JSONEncoder().encode(peers)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        XCTAssertEqual(rows.first?["nodeId"] as? String, peers[0].nodeId)
+        XCTAssertEqual(rows.first?["name"] as? String, peers[0].name)
+        XCTAssertEqual(rows.first?["addresses"] as? [String], peers[0].addresses)
+    }
+
+    func testCancelWithdrawsOutgoingAndAllowsRetry() throws {
+        let core = FakeSyncCore()
+        let nodeId = String(repeating: "c", count: 64)
+        _ = try core.addPeer(nodeId: nodeId, address: "", name: "peer")
+        try core.cancelOutgoing(nodeId: nodeId)
+        XCTAssertTrue(SyncSections.split(try core.syncPeers()).waiting.isEmpty)
+
+        _ = try core.addPeer(nodeId: nodeId, address: "", name: "peer")
+        XCTAssertEqual(SyncSections.split(try core.syncPeers()).waiting.map(\.nodeId), [nodeId])
+        _ = try core.setTrust(nodeId: nodeId, accept: true)
+        XCTAssertThrowsError(try core.cancelOutgoing(nodeId: nodeId))
+        XCTAssertTrue(core.trusted.contains(nodeId))
     }
 
     // MARK: - Merge (mirrors sync_peers_json unknown candidates)

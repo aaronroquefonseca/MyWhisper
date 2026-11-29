@@ -40,6 +40,7 @@ struct ActivityView: View {
             Button("Delete everything", role: .destructive, action: model.clearAll)
         }
         .onAppear(perform: reload)
+        .onChange(of: flow.storeGeneration) { _, _ in model.refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload() }
         }

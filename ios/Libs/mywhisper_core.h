@@ -78,6 +78,19 @@ char *mywhisper_put_snippet(const char *trigger, const char *replacement);
 // Envelope (data: null).
 char *mywhisper_delete_snippet(const char *trigger);
 
+// Withdraw a still-outgoing request. Never revokes or rejects a peer.
+// Envelope (data: "request withdrawn" on success). Caller frees the result.
+char *mywhisper_sync_cancel_outgoing(const char *node_id);
+
+// Replace the current iOS Bonjour observations for the running sync manager.
+// UTF-8 JSON array of {"nodeId":"<64 lowercase hex digits>","name":"peer",
+// "addresses":["192.168.1.24:42973"]}. [] clears all observations.
+// Envelope (data: null on success). Caller frees the result.
+char *mywhisper_sync_update_discovery(const char *json);
+
+// Process-local store generation, including inbound merges. Returns a scalar.
+uint64_t mywhisper_store_generation(void);
+
 #ifdef __cplusplus
 }
 #endif
