@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MyWhisper: voice dictation for Linux and Android</title>
+  <meta name="description" content="Hold a key or tap the floating button, talk, and the text is typed where your cursor is. Speech-to-text on your device, your own server, or a cloud provider. Open source.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#121418">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="MyWhisper">
+  <meta property="og:title" content="MyWhisper: voice dictation for Linux and Android">
+  <meta property="og:description" content="Talk, and the text is typed where your cursor is. On your device, your own server, or a cloud provider. Open source.">
+  <meta property="og:url" content="https://aaronroquefonseca.github.io/MyWhisper/">
+  <meta property="og:image" content="https://aaronroquefonseca.github.io/MyWhisper/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700&display=swap">
+  <!-- Google Sans, subset to the chat backdrop strings (edit text= when the strings change). -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&display=swap&text=%20%26%27%28%29%2C./1268%3A%3FAIMPSTYabcdeghilmnorstuwxy%E2%80%A2">
+  <link rel="stylesheet" href="ui-kits/android/mw-float.css">
+  <link rel="stylesheet" href="ui-kits/android/mw-chat.css">
+  <link rel="stylesheet" href="ui-kits/android/mw-providers.css">
+  <link rel="stylesheet" href="ui-kits/linux/mw-pill.css">
+  <!-- Roboto, subset to the provider card strings (edit text= when they change). -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap&text=%20%28%29-./0123689%3A%3B%3DACEHLabcdefghiklmnoprstuvwxy%C2%B7%E2%80%94">
+  <link rel="stylesheet" href="style.css">
+  <script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="band hero-band">
+  <header class="top wrap">
+    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>MyWhisper</a>
+    <nav aria-label="Sections">
+      <a class="nav-link" href="#how">How it works</a>
+      <a class="nav-link" href="#privacy">Privacy</a>
+      <a class="nav-link" href="https://github.com/aaronroquefonseca/MyWhisper">GitHub</a>
+      <a class="button ghost small" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <section class="hero wrap" id="main">
+    <h1>Talk, and <span class="accent">it&nbsp;types.</span></h1>
+    <p class="lead">Hold a key on Linux or tap the button on Android. Your words are typed into whatever app has the cursor.</p>
+    <div class="actions">
+      <a class="button suggested" href="#download">Download for free</a>
+      <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper">View source</a>
+    </div>
+    <!-- Background: Google Messages screenshot with the button painted out. Button: live web rebuild (ui-kits/android). -->
+    <figure class="hero-demo">
+      <div class="chat" id="heroChat" role="img" aria-label="MyWhisper's floating button next to a chat: tap, talk, and the reply is typed into the message field">
+        <div class="mw-float"></div>
+      </div>
+      <figcaption>Android · Google Messages</figcaption>
+    </figure>
+  </section>
+</div>
+
+<main>
+  <section id="how" class="section wrap seq">
+    <div class="seq-steps">
+      <p class="kicker">On Android</p>
+      <h2 class="seq-title">How it works</h2>
+      <div class="step on" data-step="0">
+        <p class="num">01</p>
+        <h3>Ready.</h3>
+        <p class="step-text">A small button waits next to the field you are typing in, in any app.</p>
+      </div>
+      <div class="step" data-step="1">
+        <p class="num">02</p>
+        <h3>Tap. Talk.</h3>
+        <p class="step-text">The bars follow your voice. The check types the text, the cross throws it away.</p>
+      </div>
+      <div class="step" data-step="2">
+        <p class="num">03</p>
+        <h3>It types.</h3>
+        <p class="step-text">Your words land in the field, ready to send. Nothing to copy or paste.</p>
+      </div>
+      <div class="step" data-step="3">
+        <p class="num">04</p>
+        <h3>Or hold.</h3>
+        <p class="step-text">Release to send. Slide up to lock it on, slide down to cancel.</p>
+      </div>
+      <div class="step" data-step="4">
+        <p class="num">05</p>
+        <h3>Or keep it tiny.</h3>
+        <p class="step-text">Five sizes, down to extra small, so it never covers what you are reading.</p>
+      </div>
+    </div>
+    <div class="seq-stage" aria-hidden="true">
+      <div class="seq-sticky">
+        <div class="chat seq-chat" id="seqChat">
+          <div class="mw-float"></div>
+          <span class="ring"></span><span class="ring-tag">XS</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap tune">
+    <div class="split-copy tune-head">
+      <div><p class="kicker">Settings</p>
+      <h2>Tune every detail.</h2></div>
+      <p class="body-lg">Five button sizes, tap or hold, lock gestures, snooze. And an Activity tab with your words, speed and streak.</p>
+    </div>
+    <div class="phones snap">
+      <figure>
+        <img class="crop" src="assets/android/button-appearance.webp" alt="Floating button size setting with a slider from XS to XL and a live preview" width="1000" height="736" loading="lazy">
+        <figcaption><span class="cap-num">01</span> Five sizes, XS to XL, with a live preview.</figcaption>
+      </figure>
+      <figure>
+        <img class="crop" src="assets/android/activity.webp" alt="Activity tab: 105 words spoken, 126 words per minute, 9 dictations, 1 day streak" width="1032" height="770" loading="lazy">
+        <figcaption><span class="cap-num">02</span> Words spoken, words per minute, streak.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- Desktop screenshot changes with the desktop redesign: swap only this section. -->
+  <section id="linux" class="section wrap linux">
+    <div class="linux-copy">
+      <p class="kicker">On Linux</p>
+      <h2>One key, any&nbsp;window.</h2>
+      <p class="body-lg">On Linux, hold the shortcut, talk, and let go. Works on Wayland and X11. Every dictation lands in a searchable history, and the dictionary teaches it the names you use.</p>
+    </div>
+    <div class="keycap" id="keycap" role="img" aria-label="Default shortcut: hold Ctrl and Super, talk while the recording pill shows your voice, release to type">
+      <div class="desk" aria-hidden="true"><div class="desk-pill"></div></div>
+      <div class="keyrow" aria-hidden="true"><kbd><span>Ctrl</span></kbd><span class="keyplus">+</span><kbd><span>Super</span></kbd></div>
+      <p class="keycap-cap" aria-hidden="true"><span class="c1">Hold</span> · <span class="c2">talk</span> · <span class="c3">release</span></p>
+      <p class="keycap-note">Default shortcut. Any key or combo works, each set to hold, toggle or smart.</p>
+    </div>
+  </section>
+
+  <section id="privacy" class="section wrap privacy">
+    <figure class="privacy-shot">
+      <div class="mw-chain" role="img" aria-label="Provider chain on Android: a home Whisper server at 192.168.1.20 running whisper-large-v3-turbo">
+        <p class="mch-title">Chain (top = first tried)</p>
+        <p class="mch-body">Entries are tried top-down; the first success wins. Local<br>on-device speech is experimental and off by default —<br>without its verified model pack the entry is skipped and the<br>server chain is used.</p>
+        <svg class="mch-handle" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+        <p class="mch-name">Home server</p>
+        <p class="mch-detail">http://192.168.1.20:8080/v1 ·<br>whisper-large-v3-turbo</p>
+        <span class="mch-switch"></span>
+        <svg class="mch-more" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
+        <span class="mch-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Add service</span>
+      </div>
+      <figcaption>Providers are tried top to bottom. The first answer wins.</figcaption>
+    </figure>
+    <div class="privacy-copy">
+      <p class="kicker">Privacy</p>
+      <h2>Your audio, your&nbsp;call.</h2>
+      <p class="body-lg">Pick where speech becomes text, per device. List several in order and the next one takes over if one fails.</p>
+      <div class="where">
+          <div>
+            <p class="where-tag">On device</p>
+            <p class="where-word">This machine</p>
+            <p class="where-text">Nothing leaves it.</p>
+            <p class="mono names"><span>whisper</span> <span>sherpa-onnx</span> <span>Parakeet</span></p>
+          </div>
+          <div>
+            <p class="where-tag">LAN</p>
+            <p class="where-word">Your server</p>
+            <p class="where-text">One box serves every device.</p>
+            <p class="mono names"><span>OpenAI-compatible</span> <span>sherpa ws</span></p>
+          </div>
+          <div>
+            <p class="where-tag">Internet</p>
+            <p class="where-word">Cloud</p>
+            <p class="where-text">With your own API key.</p>
+            <p class="mono names"><span>OpenAI</span> <span>Groq</span> <span>Mistral</span> <span>Gemini</span> <span>Deepgram</span></p>
+          </div>
+        </div>
+      <p class="also-label">Also</p>
+      <ul class="everywhere"><li>History encrypted with SQLCipher</li><li>LAN sync, no server</li><li>Optional LLM cleanup</li></ul>
+    </div>
+  </section>
+
+</main>
+
+<div class="band download-band">
+  <section id="download" class="wrap download">
+    <div class="tune-head">
+      <div><p class="kicker">Get it</p>
+      <h2>Download</h2></div>
+      <p class="body-lg">Free and open source under the MIT license. Linux and Android today.</p>
+    </div>
+    <div class="downloads">
+      <div class="dl">
+        <p class="mono dl-meta">v0.9.4 · Oct 2026 · Wayland + X11</p>
+        <h3>Linux</h3>
+        <p class="dl-text">Release tarball, Arch PKGBUILD or NixOS flake.</p>
+        <div class="snippet"><code>github:aaronroquefonseca/MyWhisper?dir=packaging/nixos</code><button class="copy" type="button" data-text='mywhisper.url = "github:aaronroquefonseca/MyWhisper?dir=packaging/nixos";' aria-label="Copy NixOS flake input">Copy</button></div>
+        <div class="dl-actions">
+          <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisper/releases">Get it from Releases</a>
+          <a class="button ghost" href="https://github.com/aaronroquefonseca/MyWhisper#install-private-releases">Install guide</a>
+        </div>
+      </div>
+      <div class="dl">
+        <p class="mono dl-meta">v1.4.0 · Nov 2026 · Android 10+</p>
+        <h3>Android</h3>
+        <p class="dl-text">APK, or the F-Droid repository for automatic updates.</p>
+        <div class="snippet"><code>f-droid.aaronroque.biz</code><button class="copy" type="button" data-text="https://f-droid.aaronroque.biz" aria-label="Copy F-Droid repository URL">Copy</button></div>
+        <div class="dl-actions">
+          <a class="button suggested" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a>
+          <a class="button ghost" href="https://f-droid.aaronroque.biz">F-Droid repo</a>
+        </div>
+      </div>
+    </div>
+    <div class="coming">
+      <p class="roadmap">Roadmap</p>
+      <ul class="chips"><li class="now">iOS · in progress</li><li>macOS</li><li>Windows</li><li>Self-hosted server</li></ul>
+    </div>
+
+    <div class="maker">
+      <p class="maker-line">Designed, built and maintained by <a class="maker-name" href="https://github.com/aaronroquefonseca"><span class="nowrap">Aarón Roque Fonseca</span></a></p>
+      <p class="maker-links">
+        <a href="https://github.com/aaronroquefonseca/MyWhisper">Desktop source</a>
+        <a href="https://github.com/aaronroquefonseca/MyWhisperMobile">Mobile source</a>
+        <a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/LICENSE">License</a>
+      </p>
+    </div>
+  </section>
+</div>
+
+<template id="mwChat">
+  <div class="mw-chat">
+    <div class="mc-scroll">
+      <p class="mc-date">Yesterday • 11:26 PM</p>
+      <p class="mc-band">Texting with Sam (SMS/MMS)</p>
+      <p class="mc-bubble">Are you still coming tonight?</p>
+      <p class="mc-react">Touch &amp; hold to react</p>
+    </div>
+    <svg class="mc-icon mc-plus" viewBox="0 -960 960 960" aria-hidden="true"><path d="M453-280h60v-166h167v-60H513v-174h-60v174H280v60h173v166Zm27.27 200q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Zm.23-60Q622-140 721-239.5t99-241Q820-622 721.19-721T480-820q-141 0-240.5 98.81T140-480q0 141 99.5 240.5t241 99.5Zm-.5-340Z"/></svg>
+    <svg class="mc-icon mc-gallery" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.6 19H4.3A1.3 1.3 0 0 1 3 17.7V4.6a1.3 1.3 0 0 1 1.3-1.3h14.1a1.3 1.3 0 0 1 1.3 1.3v5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5.9 12.9v-2.3l2.7-3 2.4 1.7 3.1-3.9 3.2 4.2h-5.7q-1.6 0-2.3 1.6l-.7 1.7z"/><path d="M11.7 13.4h1.8l1.2-1.6h3.4l1.2 1.6h1.5a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1h-9.1a1 1 0 0 1-1-1v-5.8a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16.2" cy="17.2" r="2"/></svg>
+    <svg class="mc-icon mc-chev" viewBox="0 -960 960 960" aria-hidden="true"><path d="M530-481 332-679l43-43 241 241-241 241-43-43 198-198Z"/></svg>
+    <div class="mc-field"><span class="mc-placeholder">Text message</span><span class="mc-text">Yes, I'll be there at 8. Should I bring anything?</span></div>
+    <svg class="mc-icon mc-emoji" viewBox="0 -960 960 960" aria-hidden="true"><path d="M626-533q22.5 0 38.25-15.75T680-587q0-22.5-15.75-38.25T626-641q-22.5 0-38.25 15.75T572-587q0 22.5 15.75 38.25T626-533Zm-292 0q22.5 0 38.25-15.75T388-587q0-22.5-15.75-38.25T334-641q-22.5 0-38.25 15.75T280-587q0 22.5 15.75 38.25T334-533Zm146 272q66 0 121.5-35.5T682-393H278q26 61 81 96.5T480-261Zm0 181q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-400Zm0 340q142.38 0 241.19-98.81Q820-337.63 820-480q0-142.38-98.81-241.19T480-820q-142.37 0-241.19 98.81Q140-622.38 140-480q0 142.37 98.81 241.19Q337.63-140 480-140Z"/></svg>
+    <svg class="mc-icon mc-mic" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-423q-43 0-72-30.92-29-30.91-29-75.08v-251q0-41.67 29.44-70.83Q437.88-880 479.94-880t71.56 29.17Q581-821.67 581-780v251q0 44.17-29 75.08Q523-423 480-423Zm0-228Zm-30 531v-136q-106-11-178-89t-72-184h60q0 91 64.29 153t155.5 62q91.21 0 155.71-62Q700-438 700-529h60q0 106-72 184t-178 89v136h-60Zm30-363q18 0 29.5-13.5T521-529v-251q0-17-11.79-28.5T480-820q-17.42 0-29.21 11.5T439-780v251q0 19 11.5 32.5T480-483Z"/></svg>
+    <span class="mc-send"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M120-160v-640l760 320-760 320Zm60-93 544-227-544-230v168l242 62-242 60v167Zm0 0v-457 457Z"/></svg>SMS</span>
+  </div>
+</template>
+<script src="ui-kits/android/mw-float.js"></script>
+<script src="ui-kits/linux/mw-pill.js"></script>
+<script>
+  // Live floating button (ui-kits/android/mw-float.js) over the chat backdrop (mw-chat.css).
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function chatDemo(chat) {
+    var screen = document.getElementById('mwChat').content.firstElementChild.cloneNode(true);
+    chat.insertBefore(screen, chat.firstChild);
+    var f = MwFloat.mount(chat.querySelector('.mw-float'), { dock: 'right' });
+    function typed(on) { if (on) screen.dataset.typed = ''; else delete screen.dataset.typed; }
+    var run = 0;
+    return {
+      f: f,
+      typed: typed,
+      // Start a new script; older scripts stop at their next step.
+      play: function (script) {
+        var id = ++run;
+        f.stop();
+        f.setState('idle');
+        typed(false);
+        script(f, function () { return id === run; }, typed);
+      }
+    };
+  }
+  var talkMs = MwFloat.SPEECH.length * 1000 / 30;
+  (function () {
+    var hero = chatDemo(document.getElementById('heroChat'));
+    function loop(f, live, typed) {
+      wait(1200)
+        .then(function () { if (live()) return f.tap(); })
+        .then(function () { if (live()) { f.playLevels(MwFloat.SPEECH, 30); return wait(talkMs); } })
+        .then(function () { if (live()) return f.finish(); })
+        .then(function () { if (live()) return wait(1100); })
+        .then(function () { if (live()) { f.done(); typed(true); return wait(3200); } })
+        .then(function () { if (live()) hero.play(loop); });
+    }
+    hero.play(loop);
+  })();
+  // How it works: the sticky stage follows the step nearest the reading line and
+  // moves between states with the app's own transitions. Transitions never cut
+  // each other off: a fast scroll queues, and only the latest step is played next.
+  (function () {
+    var chat = document.getElementById('seqChat');
+    var stage = document.querySelector('.seq-stage');
+    var steps = [].slice.call(document.querySelectorAll('.step'));
+    var demo = chatDemo(chat), f = demo.f, typed = demo.typed;
+    var READY = 0, TALK = 1, TYPED = 2, HOLD = 3, TINY = 4;
+    var shown = READY, wanted = READY, busy = false;
+
+    function talk() { f.playLevels(MwFloat.SPEECH, 30, true); }
+    // Leave a step. Talking into the typed step (either way) finishes the dictation:
+    // bar collapses, dots run, the text lands. Any other exit from a recording cancels.
+    function leave(from, to) {
+      if ((from === TALK || from === HOLD) && to === TYPED) {
+        return f.finish().then(function () { return wait(700); }).then(function () { f.done(); });
+      }
+      if (from === TALK || from === HOLD) return f.cancel();
+      if (from === TYPED) { typed(false); return wait(220); }
+      if (from === TINY) return f.shrink('full');
+      return Promise.resolve();
+    }
+    function enter(to) {
+      if (to === TALK) return f.tap().then(talk);
+      if (to === TYPED) { typed(true); return wait(220); }
+      if (to === HOLD) { var held = f.holdStart(); talk(); return held; }
+      if (to === TINY) return f.shrink('xs');
+      return Promise.resolve();
+    }
+    function step() {
+      if (busy || wanted === shown) return;
+      busy = true;
+      var from = shown, to = wanted;
+      chat.dataset.step = to;
+      leave(from, to).then(function () { return enter(to); }).then(function () {
+        shown = to; busy = false; step();
+      });
+    }
+    // Reading line: viewport middle, or 40% down what the pinned stage leaves free on phones.
+    function pick() {
+      var top = 0;
+      if (getComputedStyle(stage).position === 'sticky') top = Math.max(0, stage.getBoundingClientRect().bottom);
+      var line = top + (innerHeight - top) * (top ? 0.4 : 0.5), best = 0, dist = Infinity;
+      steps.forEach(function (s, i) {
+        var r = s.getBoundingClientRect();
+        var d = line < r.top ? r.top - line : line > r.bottom ? line - r.bottom : 0;
+        if (d < dist) { dist = d; best = i; }
+      });
+      steps.forEach(function (s, i) { s.classList.toggle('on', i === best); });
+      if (best !== wanted) { wanted = best; step(); }
+    }
+    var ticking = false;
+    function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(function () { ticking = false; pick(); }); } }
+    addEventListener('scroll', onScroll, { passive: true });
+    addEventListener('resize', onScroll);
+    demo.play(function () {});
+    chat.dataset.step = READY;
+    pick();
+  })();
+  // Linux: hold Ctrl+Super, the pill pops up and follows the voice, release types.
+  (function () {
+    var box = document.getElementById('keycap');
+    var pill = MwPill.mount(box.querySelector('.desk-pill'));
+    var keys = box.querySelector('.keyrow');
+    function say(i) { box.dataset.say = i; }
+    function loop() {
+      say(0);
+      wait(1100)
+        .then(function () { keys.classList.add('down'); say(1); return pill.show(); })
+        .then(function () { say(2); pill.playLevels(MwFloat.SPEECH, 30); return wait(talkMs); })
+        .then(function () { keys.classList.remove('down'); say(3); return pill.processing(); })
+        .then(function () { return wait(900); })
+        .then(function () { return pill.hide(); })
+        .then(loop);
+    }
+    loop();
+  })();
+  // Copy buttons for install snippets.
+  document.querySelectorAll('.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var text = b.dataset.text;
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(text).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); });
+    });
+  });
+</script>
+</body>
+</html>
