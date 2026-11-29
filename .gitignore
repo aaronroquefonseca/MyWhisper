@@ -30,3 +30,24 @@ __pycache__/
 node_modules/
 dist/
 target/
+
+# Mobile builds and IDE state
+*.apk
+*.aab
+local.properties
+.gradle/
+build/
+**/build/
+**/jniLibs/
+*.hprof
+# On-device STT binaries: AAR runtime + model packs, fetched never committed.
+android/app/libs/*.aar
+android/app/libs/*.jar
+**/models/*.onnx
+**/models/*.ort
+**/models/*.txt
+!**/models/*.manifest.json
+# iOS build artifact (produced by scripts/build-core-ios.sh, never committed).
+ios/Libs/*.xcframework
+# Xcode per-user state (shared schemes live in xcshareddata and ARE committed).
+xcuserdata/

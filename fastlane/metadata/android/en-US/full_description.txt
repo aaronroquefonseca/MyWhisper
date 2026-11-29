@@ -1,0 +1,19 @@
+Dictate into any app using a floating microphone button.
+
+<b>Floating button</b>
+<ul>
+<li>Appears over any focused text field and follows the keyboard.</li>
+<li>Tap to dictate, then tap ✓ to insert or ✕ to discard.</li>
+<li>Or press and hold to talk: release to send, slide up to lock, slide down to cancel.</li>
+<li>A live level meter blooms out from the center as you speak.</li>
+<li>Five sizes, XS to XL. When idle it can keep its size, shrink, shrink to a dot, or start as a dot.</li>
+<li>Drag it, snap it to the edge, fade it, lock it, or snooze it.</li>
+<li>Rank wired, built-in, and Bluetooth microphones; dictation uses the first one connected.</li>
+</ul>
+
+<b>Speech recognition</b>
+<ul>
+<li>Self-hosted OpenAI-compatible HTTP and sherpa-protocol WebSocket servers, or cloud providers.</li>
+<li>Experimental on-device speech recognition and text cleanup, off by default.</li>
+<li>Text cleanup, custom dictionary, transcript history, and sync, all managed from the app.</li>
+</ul>
