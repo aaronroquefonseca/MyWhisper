@@ -123,6 +123,21 @@ class BootPolicyTest {
         assertFalse(BootPolicy.shouldPromoteOnForeground(true, false, pending = true, running = false))
     }
 
+    @Test fun foregroundRecoversTimedOutSyncEvenWhenBootStartIsOff() {
+        assertTrue(BootPolicy.shouldPromoteOnForeground(true, false, pending = false, running = false, timedOut = true))
+        assertFalse(BootPolicy.shouldPromoteOnForeground(false, false, pending = false, running = false, timedOut = true))
+        assertFalse(BootPolicy.shouldPromoteOnForeground(true, false, pending = false, running = true, timedOut = true))
+    }
+
+    @Test fun explicitStopBlocksBootAndTimeoutRecovery() {
+        assertFalse(BootPolicy.shouldPromoteOnForeground(true, true, pending = true, running = false, manuallyStopped = true))
+        assertFalse(
+            BootPolicy.shouldPromoteOnForeground(
+                true, false, pending = false, running = false, timedOut = true, manuallyStopped = true,
+            ),
+        )
+    }
+
     @Test fun pendingCopyNullWhenNothingParked() {
         assertNull(BootPolicy.bootPendingCopy(true, true, pending = false, attempt = 0, maxRetries = 4))
         assertNull(BootPolicy.bootPendingCopy(false, true, pending = true, attempt = 0, maxRetries = 4))

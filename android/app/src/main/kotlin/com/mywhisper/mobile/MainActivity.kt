@@ -172,6 +172,8 @@ class MainActivity : ComponentActivity() {
     private val histBusy = mutableStateOf(false)
     private val histError = mutableStateOf("")
     private val settingsGen = AtomicLong(0)
+    private var syncStartPending = false
+    private var syncForeground = false
     private val histGen = AtomicLong(0)
     private val activityGen = AtomicLong(0)
     private val syncGen = AtomicLong(0)
@@ -1012,11 +1014,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncForeground = true
         // Back from Settings (by hand or auto-return): stop the poll and close the guide.
         SettingsGuide.stop()
         refreshPermStates()
         reload()
         resumeTick.intValue++
+    }
+
+    override fun onPause() {
+        syncForeground = false
+        super.onPause()
     }
 
     /** Multi-window / overlays: regaining focus also refreshes Activity. */
@@ -1112,6 +1120,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     if (!jobApplies(settingsGen.get(), gen)) return@runOnUiThread
                     settingsState.value = committed
+                    reconcileSyncService(committed)
                     if (committed.optJSONObject("preferences")?.optBoolean("float_enabled", true) == true) {
                         try { OverlayService.start(this@MainActivity) } catch (_: Exception) { }
                     }
@@ -1142,6 +1151,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun reconcileSyncService(committed: JSONObject) {
+        val sync = committed.optJSONObject("sync")
+        SyncService.reconcileSettings(this, sync)
+        if (!syncForeground) return
+        try {
+            if (syncStartPending && sync?.optBoolean("enabled", false) == true) {
+                syncStartPending = false
+                SyncService.startExplicitly(this)
+            } else {
+                SyncService.promotePendingOnForeground(this, sync)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MwSync", "foreground sync start failed", e)
+        }
+    }
+
     private fun save(onCommitted: () -> Unit = {}) {
         // Async save with committed-state reflection: persist the
         // snapshot, then re-read the committed settings and apply
@@ -1162,6 +1187,7 @@ class MainActivity : ComponentActivity() {
                     // Every winning save reconciles the persisted state, even if a
                     // later settings edit superseded the original enable callback.
                     reconcileFloatingService(committed)
+                    reconcileSyncService(committed)
                     onCommitted()
                     // Prefs toggle: rebuild live foreground notifications,
                     // no process restart needed.
@@ -1177,6 +1203,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     if (!jobApplies(settingsGen.get(), gen)) return@runOnUiThread
+                    syncStartPending = false
                     settingsError.value = e.message ?: "failed"
                     settingsBusy.value = false
                     toast(getString(R.string.save_failed, e.message))
@@ -6341,27 +6368,6 @@ class MainActivity : ComponentActivity() {
         ) {
             Section(stringResource(R.string.sync_this)) {
                 val running = status?.optBoolean("running", false) == true
-                // First-foreground promote: a boot-parked sync starts
-                // here (activity visible = FGS exemption holds), then the
-                // status refresh below picks it up. Fires once per tab
-                // entry; promotePendingOnForeground is a no-op (false)
-                // unless a boot/retry actually parked the flag.
-                LaunchedEffect(Unit) {
-                    val promoted = try {
-                        SyncService.promotePendingOnForeground(this@MainActivity)
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (promoted) {
-                        workers.execute {
-                            try {
-                                Thread.sleep(1_000)
-                            } catch (_: InterruptedException) {
-                            }
-                            runOnUiThread { refresh() }
-                        }
-                    }
-                }
                 // Honest interim copy from power-on: a parked
                 // boot/retry reads "waiting…", never silent nothing, so
                 // the minutes-late start never looks broken.
@@ -6422,22 +6428,19 @@ getString(R.string.sync_running, shown)
                         )
                     }
                     FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.sync_advertise) }, checked = adv, onCheckedChange = {
-                        sync.put("advertise", it); save(); version++
-                        restartSyncIfRunning(running)
+                        sync.put("advertise", it)
+                        save { toast(getString(R.string.sync_saved)) }
+                        version++
                     })
                 }
                 val enabled = sync.optBoolean("enabled", true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.sync_enabled), modifier = Modifier.weight(1f))
                     FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.sync_enabled) }, checked = enabled, onCheckedChange = {
-                        sync.put("enabled", it); save(); version++
-                        if (!it && running) {
-                            SyncService.stop(this@MainActivity)
-                            CoreBridge.syncStop()
-                            refresh()
-                        } else {
-                            restartSyncIfRunning(running && it)
-                        }
+                        if (!it) syncStartPending = false
+                        sync.put("enabled", it)
+                        save()
+                        version++
                     })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -6460,9 +6463,8 @@ getString(R.string.sync_running, shown)
                 Row {
                     Button(onClick = {
                         sync.put("device_name", name.trim())
-                        sync.put("listen_port", portStr.toIntOrNull() ?: 42973)
-                        save()
-                        restartSyncIfRunning(running)
+                        sync.put("listen_port", (portStr.toIntOrNull() ?: 42973).coerceAtMost(65_535))
+                        save { toast(getString(R.string.sync_saved)) }
                     }) { Text(stringResource(R.string.action_save)) }
                     Spacer(Modifier.width(8.dp))
                     if (!running) {
@@ -6472,26 +6474,13 @@ getString(R.string.sync_running, shown)
                             // which a fresh install does not have yet.
                             sync.put("enabled", true)
                             version++
-                            // Single-owner start: the service owns
-                            // syncStart (sync_start() begins with
-                            // sync_stop(), so a concurrent activity-side
-                            // syncStart() kills the service's manager and
-                            // the first tap nets dead sync). Never call
-                            // CoreBridge.syncStart() here; just refresh
-                            // status once the service promotes.
-                            save { SyncService.start(this@MainActivity) }
-                            workers.execute {
-                                try {
-                                    Thread.sleep(1_000)
-                                } catch (_: InterruptedException) {
-                                }
-                                runOnUiThread { refresh() }
-                            }
+                            syncStartPending = true
+                            save()
                         }) { Text(stringResource(R.string.action_start)) }
                     } else {
                         OutlinedButton(onClick = {
+                            syncStartPending = false
                             SyncService.stop(this@MainActivity)
-                            CoreBridge.syncStop()
                             refresh()
                         }) { Text(stringResource(R.string.action_stop)) }
                     }
@@ -6737,24 +6726,6 @@ getString(R.string.sync_running, shown)
             }
             runOnUiThread { refresh() }
         }
-    }
-
-    /** Apply Name/Port/Advertise/Enabled edits without a manual restart. */
-    private fun restartSyncIfRunning(running: Boolean) {
-        if (!running) {
-            toast(getString(R.string.sync_saved))
-            return
-        }
-        try {
-            SyncService.stop(this)
-        } catch (_: Exception) {
-        }
-        try {
-            CoreBridge.syncStop()
-        } catch (_: Exception) {
-        }
-        SyncService.start(this)
-        toast(getString(R.string.sync_restarted))
     }
 
     private fun loadPeers(): List<JSONObject> {

@@ -14,6 +14,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 /**
  * Keeps the sync engine alive with a running notification: the
@@ -30,7 +31,6 @@ class SyncService : Service() {
         /** Notification STOP: stops BOTH services (single STOP stops one). */
         const val ACTION_STOP_ALL = "com.mywhisper.mobile.sync.STOP_ALL"
         const val ACTION_SYNC_NOW = "com.mywhisper.mobile.sync.NOW"
-        const val ACTION_REFRESH = "com.mywhisper.mobile.sync.REFRESH_NOTIF"
         // Shared row: same channel + ID as OverlayService (see
         // NotifPolicy.UNIFIED_*); one visible row, two FGS owners.
         private const val CHANNEL = "mw-status"
@@ -45,58 +45,57 @@ class SyncService : Service() {
             androidx.core.content.ContextCompat.startForegroundService(ctx, i)
         }
 
+        // Share the queue across instances so destruction/timeout of the old
+        // service releases the listener before a new service can bind it.
+        private val lifecycleWorker = Executors.newSingleThreadExecutor()
+        private var activeService: SyncService? = null
+
+        fun startExplicitly(ctx: Context) {
+            BootReceiver.allowSyncAutoStart(ctx)
+            start(ctx)
+        }
+
         fun stop(ctx: Context) {
-            ctx.startService(Intent(ctx, SyncService::class.java).setAction(ACTION_STOP))
+            BootReceiver.suppressSyncAutoStart(ctx)
+            activeService?.stopRunning()
         }
 
-        fun syncNow(ctx: Context) {
-            ctx.startService(Intent(ctx, SyncService::class.java).setAction(ACTION_SYNC_NOW))
-        }
-
-        /** Rebuild the foreground notification from current prefs (no restart). */
         fun refreshNotif(ctx: Context) {
-            try {
-                ctx.startService(Intent(ctx, SyncService::class.java).setAction(ACTION_REFRESH))
-            } catch (_: Exception) {
-            }
+            ctx.mainExecutor.execute { activeService?.refreshSyncNotif() }
         }
 
-        /**
-         * First-foreground promote: BOOT_COMPLETED on API 31+ can never
-         * start a dataSync FGS while backgrounded
-         * (ForegroundServiceStartNotAllowedException, no bg exemption),
-         * so the receiver parks a pending flag and the sync tab calls
-         * this on first composition (activity visible = foreground
-         * exemption holds, start is allowed). Returns true when a start
-         * was issued.
-         */
-        fun promotePendingOnForeground(ctx: Context): Boolean {
-            val app = ctx.applicationContext
-            if (!BootReceiver.isSyncBootPending(app)) return false
-            val s = try {
-                CoreBridge.getSettings().getOrThrow()
-            } catch (_: Exception) {
-                return false
+        /** Apply settings only after the Activity has committed its winning save. */
+        fun reconcileSettings(ctx: Context, sync: JSONObject?) {
+            if (sync?.optBoolean("enabled", false) != true) {
+                BootReceiver.clearSyncRecoveryPending(ctx)
+                BootReceiver.clearSyncBootPending(ctx)
+                activeService?.stopRunning()
+                return
             }
-            val sync = s.optJSONObject("sync")
-            val enabled = sync?.optBoolean("enabled", true) == true
+            activeService?.applyConfig(SyncListenerConfig.from(sync))
+        }
+
+        /** Recover parked work from any foreground tab after Android resets the dataSync budget. */
+        fun promotePendingOnForeground(ctx: Context, sync: JSONObject?) {
+            val enabled = sync?.optBoolean("enabled", false) == true
             val onBoot = sync?.optBoolean("start_on_boot", true) == true
-            if (!BootPolicy.shouldPromoteOnForeground(enabled, onBoot, pending = true, running = NotifPolicy.UnifiedState.syncActive)) return false
-            BootReceiver.clearSyncBootPending(app)
-            start(app)
-            return true
+            if (BootPolicy.shouldPromoteOnForeground(
+                    syncEnabled = enabled,
+                    startOnBoot = onBoot,
+                    pending = BootReceiver.isSyncBootPending(ctx),
+                    running = activeService != null,
+                    timedOut = BootReceiver.isSyncRecoveryPending(ctx),
+                    manuallyStopped = BootReceiver.isSyncAutoStartSuppressed(ctx),
+                )
+            ) start(ctx)
         }
     }
 
     private val workers = Executors.newSingleThreadExecutor()
-    @Volatile private var syncing = false
-    /**
-     * True once [startForegroundWithType] succeeds, false on STOP /
-     * destroy. REFRESH must never recreate a stopped service
-     * un-foregrounded (PR #2 pattern): an unguarded notify() would
-     * leave an orphan ongoing notification STOP cannot remove.
-     */
-    @Volatile private var foregrounded = false
+    private var syncing = false
+    @Volatile private var listenerGeneration = 0L
+    private var requestedConfig: SyncListenerConfig? = null
+    private var foregrounded = false
     /**
      * Held for the service's whole life: without it Wi-Fi drops
      * multicast, so mDNS neither finds peers nor answers their
@@ -118,143 +117,127 @@ class SyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        android.util.Log.i("MwSync", "onStartCommand action=${intent?.action}")
         when (intent?.action) {
-            ACTION_STOP -> {
-                android.util.Log.i("MwSync", "stopping")
-                CoreBridge.syncStop()
-                foregrounded = false
-                NotifPolicy.UnifiedState.syncActive = false
-                NotifPolicy.UnifiedState.syncing = false
-                syncing = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                // A manual stop cancels any parked boot-pending intent.
-                try {
-                    BootReceiver.clearSyncBootPending(this)
-                } catch (_: Exception) {
-                }
-                // Retired solo bubble row (pre-unification installs):
-                // single-STOP must never leave it behind either.
-                try {
-                    getSystemService(NotificationManager::class.java)?.cancel(NotifPolicy.LEGACY_FLOAT_NOTIF_ID)
-                } catch (_: Exception) {
-                }
-                // Shared row: we just removed it — if the bubble still
-                // lives, hand it back immediately (recompose, not orphan).
-                try {
-                    if (NotifPolicy.UnifiedState.floatActive) OverlayService.refreshNotif(this)
-                } catch (_: Exception) {
-                }
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_STOP_ALL -> {
-                // Notification STOP: both rows are one row, so one tap
-                // stops both (single STOP from a tab toggle stops one).
-                android.util.Log.i("MwSync", "stopping all")
-                CoreBridge.syncStop()
-                foregrounded = false
-                NotifPolicy.UnifiedState.syncActive = false
-                NotifPolicy.UnifiedState.syncing = false
-                syncing = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                // A manual stop-all cancels any parked boot-pending intent.
-                try {
-                    BootReceiver.clearSyncBootPending(this)
-                } catch (_: Exception) {
-                }
-                try {
-                    OverlayService.stop(this)
-                } catch (_: Exception) {
-                }
-                try {
-                    getSystemService(NotificationManager::class.java)?.cancel(NotifPolicy.LEGACY_FLOAT_NOTIF_ID)
-                } catch (_: Exception) {
-                }
-                stopSelf()
+            ACTION_STOP, ACTION_STOP_ALL -> {
+                BootReceiver.suppressSyncAutoStart(this)
+                stopRunning(stopOverlay = intent.action == ACTION_STOP_ALL)
                 return START_NOT_STICKY
             }
             ACTION_SYNC_NOW -> {
-                // Notify only while foregrounded: a stopped service
-                // must not mint an orphan notification it cannot own.
-                syncing = true
-                NotifPolicy.UnifiedState.syncing = true
-                if (foregrounded) refreshSyncNotif()
-                workers.execute {
-                    try {
-                        CoreBridge.syncAllNow()
-                    } catch (_: Exception) {
-                    } finally {
-                        syncing = false
-                        NotifPolicy.UnifiedState.syncing = false
-                        if (foregrounded) refreshSyncNotif()
-                    }
-                }
-                return START_STICKY
-            }
-            ACTION_REFRESH -> {
-                // Prefs toggle: rebuild from live state, no restart —
-                // but never promote a stopped service. Self-terminate
-                // instead of refreshing un-foregrounded.
                 if (!foregrounded) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                refreshSyncNotif()
-                return START_STICKY
-            }
-            else -> {
-                // Foreground is mandatory: a background start denied
-                // here must not run un-foregrounded — the system kills
-                // us ~10s later. Stop instead; a boot/update start
-                // feeds back into the bounded alarm retry (succeeds on
-                // a later alarm once the app is foregrounded), an
-                // interactive start never denies and never retries.
-                val bootAttempt = intent?.getIntExtra(EXTRA_BOOT_ATTEMPT, -1) ?: -1
-                // Publish before foregrounding so the shared builder sees us.
-                NotifPolicy.UnifiedState.syncActive = true
-                NotifPolicy.UnifiedState.syncing = syncing
-                try {
-                    startForegroundWithType()
-                } catch (e: Exception) {
-                    android.util.Log.i("MwSync", "fg denied, stopping: ${e.message}")
-                    try {
-                        CoreBridge.syncStop()
-                    } catch (_: Exception) {
-                    }
-                    NotifPolicy.UnifiedState.syncActive = false
-                    NotifPolicy.UnifiedState.syncing = false
-                    BootPolicy.nextBootRetryAttempt(bootAttempt, BootReceiver.MAX_RETRIES)?.let { next ->
-                        android.util.Log.i("MwSync", "boot start denied, retrying (attempt=$next)")
-                        try {
-                            BootReceiver.markSyncBootPending(this, next)
-                        } catch (_: Exception) {
-                        }
-                        BootReceiver.scheduleRetry(this, next)
-                    }
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                holdMulticast()
-                workers.execute {
-                    // A refused start (sync off, port taken, …) leaves no
-                    // listener: stop instead of showing a running sync
-                    // that peers can only reach with "connection refused".
-                    CoreBridge.syncStart().onFailure { e ->
-                        android.util.Log.w("MwSync", "core sync start failed: ${e.message}")
-                        stop(this)
-                    }
-                }
-                foregrounded = true
-                // Boot-pending fulfilled: the service is up, drop the flag
-                // so the sync tab stops showing "waiting for retry/unlock".
-                try {
-                    BootReceiver.clearSyncBootPending(this)
-                } catch (_: Exception) {
-                }
+                syncNow()
                 return START_STICKY
             }
         }
+
+        if (BootReceiver.isSyncAutoStartSuppressed(this)) {
+            stopRunning()
+            return START_NOT_STICKY
+        }
+        if (foregrounded) return START_STICKY
+        val sync = CoreBridge.getSettings().getOrNull()?.optJSONObject("sync")
+        val bootAttempt = intent?.getIntExtra(EXTRA_BOOT_ATTEMPT, -1) ?: -1
+        if (bootAttempt >= 0 && (
+                BootReceiver.isSyncRecoveryPending(this) || sync?.optBoolean("start_on_boot", true) == false
+            )
+        ) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        NotifPolicy.UnifiedState.syncActive = true
+        try {
+            startForegroundWithType()
+        } catch (e: Exception) {
+            android.util.Log.i("MwSync", "fg denied, stopping: ${e.message}")
+            NotifPolicy.UnifiedState.syncActive = false
+            BootPolicy.nextBootRetryAttempt(bootAttempt, BootReceiver.MAX_RETRIES)?.let { next ->
+                BootReceiver.markSyncBootPending(this, next)
+                BootReceiver.scheduleRetry(this, next)
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        syncing = false
+        foregrounded = true
+        activeService = this
+        holdMulticast()
+
+        if (sync?.optBoolean("enabled", false) != true) {
+            stopRunning()
+            return START_NOT_STICKY
+        }
+        applyConfig(SyncListenerConfig.from(sync))
+        return START_STICKY
+    }
+
+    /** Core start replaces the old listener on the same lifecycle queue. */
+    private fun applyConfig(config: SyncListenerConfig) {
+        if (config == requestedConfig) return
+        requestedConfig = config
+        val generation = ++listenerGeneration
+        lifecycleWorker.execute {
+            if (generation != listenerGeneration) return@execute
+            val result = CoreBridge.syncStart()
+            mainExecutor.execute {
+                if (generation == listenerGeneration && foregrounded) {
+                    BootReceiver.clearSyncBootPending(this)
+                    BootReceiver.clearSyncRecoveryPending(this)
+                    result.onFailure { e ->
+                        android.util.Log.w("MwSync", "core sync start failed: ${e.message}")
+                        stopRunning()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncNow() {
+        if (syncing) return
+        syncing = true
+        refreshSyncNotif()
+        workers.execute {
+            try {
+                CoreBridge.syncAllNow()
+            } finally {
+                mainExecutor.execute {
+                    syncing = false
+                    if (foregrounded) refreshSyncNotif()
+                }
+            }
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        if (fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC == 0) return
+        if (foregrounded) BootReceiver.markSyncRecoveryPending(this)
+        stopRunning()
+    }
+
+    private fun stopRunning(stopOverlay: Boolean = false) {
+        val wasForegrounded = releaseListener()
+        if (wasForegrounded) stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        if (stopOverlay) {
+            runCatching { OverlayService.stop(this) }
+        } else if (wasForegrounded && NotifPolicy.UnifiedState.floatActive) {
+            OverlayService.refreshNotif(this)
+        }
+    }
+
+    private fun releaseListener(): Boolean {
+        if (!foregrounded) return false
+        foregrounded = false
+        activeService = null
+        requestedConfig = null
+        listenerGeneration++
+        NotifPolicy.UnifiedState.syncActive = false
+        NotifPolicy.UnifiedState.syncing = false
+        syncing = false
+        lifecycleWorker.execute { CoreBridge.syncStop() }
+        return true
     }
 
     /**
@@ -374,20 +357,24 @@ class SyncService : Service() {
     }
 
     override fun onDestroy() {
+        releaseListener()
         try {
             multicastLock?.release()
         } catch (_: Exception) {
         }
         multicastLock = null
-        foregrounded = false
-        NotifPolicy.UnifiedState.syncActive = false
-        NotifPolicy.UnifiedState.syncing = false
-        try {
-            CoreBridge.syncStop()
-        } catch (_: Exception) {
-        }
         workers.shutdownNow()
         super.onDestroy()
+    }
+}
+
+internal data class SyncListenerConfig(val name: String, val port: Int, val advertise: Boolean) {
+    companion object {
+        fun from(sync: JSONObject) = SyncListenerConfig(
+            sync.optString("device_name"),
+            sync.optInt("listen_port", 42973),
+            sync.optBoolean("advertise", true),
+        )
     }
 }
 
@@ -450,7 +437,9 @@ internal object BootPolicy {
         startOnBoot: Boolean,
         pending: Boolean,
         running: Boolean,
-    ): Boolean = pending && syncEnabled && startOnBoot && !running
+        timedOut: Boolean = false,
+        manuallyStopped: Boolean = false,
+    ): Boolean = syncEnabled && !running && !manuallyStopped && (timedOut || (pending && startOnBoot))
 
     /**
      * Honest sync-tab copy for a stopped service: null when nothing is
@@ -501,6 +490,37 @@ class BootReceiver : BroadcastReceiver() {
         private const val PENDING_PREFS = "mw_boot"
         private const val KEY_PENDING = "sync_boot_pending"
         private const val KEY_PENDING_ATTEMPT = "sync_boot_attempt"
+        private const val KEY_RECOVERY = "sync_recovery_pending"
+        private const val KEY_AUTO_START_SUPPRESSED = "sync_auto_start_suppressed"
+
+        private fun prefs(ctx: Context) =
+            ctx.applicationContext.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
+
+        internal fun isSyncAutoStartSuppressed(ctx: Context) =
+            prefs(ctx).getBoolean(KEY_AUTO_START_SUPPRESSED, false)
+
+        internal fun allowSyncAutoStart(ctx: Context) {
+            prefs(ctx).edit { remove(KEY_AUTO_START_SUPPRESSED) }
+        }
+
+        internal fun suppressSyncAutoStart(ctx: Context) {
+            prefs(ctx).edit {
+                putBoolean(KEY_AUTO_START_SUPPRESSED, true)
+                remove(KEY_PENDING)
+                remove(KEY_RECOVERY)
+            }
+        }
+
+        internal fun isSyncRecoveryPending(ctx: Context) = prefs(ctx).getBoolean(KEY_RECOVERY, false)
+
+        internal fun markSyncRecoveryPending(ctx: Context) {
+            prefs(ctx).edit { putBoolean(KEY_RECOVERY, true) }
+        }
+
+        internal fun clearSyncRecoveryPending(ctx: Context) {
+            if (isSyncRecoveryPending(ctx)) prefs(ctx).edit { remove(KEY_RECOVERY) }
+        }
+
         /** First retry fires fast so power-on→running is seconds, not minutes. */
         private const val BOOT_FAST_RETRY_MS = 15_000L
         /**
@@ -553,12 +573,18 @@ class BootReceiver : BroadcastReceiver() {
          */
         internal fun runBootAttempt(ctx: Context, attempt: Int, isBoot: Boolean) {
             val app = ctx.applicationContext
+            if (isBoot) {
+                allowSyncAutoStart(app)
+                clearSyncRecoveryPending(app)
+            }
             try {
                 val s = CoreBridge.getSettings().getOrThrow()
                 val sync = s.optJSONObject("sync")
-                val syncEnabled = sync?.optBoolean("enabled", true) == true
+                val syncEnabled = sync?.optBoolean("enabled", false) == true
                 val startOnBoot = sync?.optBoolean("start_on_boot", true) == true
-                if (BootPolicy.shouldStartSync(syncEnabled, startOnBoot)) {
+                if (!isSyncAutoStartSuppressed(app) && !isSyncRecoveryPending(app) &&
+                    BootPolicy.shouldStartSync(syncEnabled, startOnBoot)
+                ) {
                     if (isBoot && !BootPolicy.directStartAllowedAtBoot(android.os.Build.VERSION.SDK_INT)) {
                         android.util.Log.i(
                             "MwSync",
@@ -616,7 +642,7 @@ class BootReceiver : BroadcastReceiver() {
                     "boot start deferred (attempt=$attempt locked=${HardeningGuards.isKeystoreLocked(e)}): ${e.message}",
                 )
                 if (HardeningGuards.bootAttemptWithinLimit(attempt, MAX_RETRIES)) {
-                    markSyncBootPending(ctx, attempt + 1)
+                    if (!isSyncAutoStartSuppressed(app)) markSyncBootPending(ctx, attempt + 1)
                     scheduleRetry(ctx, attempt + 1)
                 }
             }
