@@ -8,6 +8,7 @@
 | `core/`, `core/Cargo.toml` and `core/Cargo.lock` | Rust mobile engine, Android JNI and iOS C ABI |
 | `shared/` | Portable Rust modules compiled by both manifests. Currently dictionary prompts and snippet matching |
 | `packaging/`, `fastlane/` | Linux packaging and Android F-Droid listing, respectively |
+| `site/` | Static landing page deployed by the Website workflow. See the [Pages setup](../site/README.md) |
 
 The integration merge keeps the original MyWhisperMobile commit IDs and
 ancestry. Historical mobile downloads and tags stay in

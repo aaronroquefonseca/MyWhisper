@@ -1,8 +1,13 @@
 # Landing website
 
 Static page: plain HTML, CSS and a little JavaScript, no build step. All paths are
-relative, so it works from a subpath such as `https://<user>.github.io/<repo>/`.
-Not hosted yet.
+relative, so the page works at
+`https://aaronroquefonseca.github.io/MyWhisper/`.
+
+After this branch is merged, select **GitHub Actions** in the repository's
+**Settings → Pages → Source**, then run the **Website** workflow on `main`
+for the first deployment. Subsequent changes under `site/` on `main` publish
+automatically. The workflow uploads only this directory.
 
 ## Design rules
 
