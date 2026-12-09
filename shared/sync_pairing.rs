@@ -103,11 +103,18 @@ pub(crate) fn deliver_pairing(
     Ok(PairingOutcome::Recorded)
 }
 
+/// Consecutive failed deliveries of one unchanged request before the watcher
+/// stops dialing it (about 6 minutes of backoff). A declined request fails the
+/// same way as an unreachable peer, so without a limit it is redialed forever.
+/// A new address, a new ticket (Retry) or a restart of sync tries again.
+const MAX_FAILURES: u32 = 10;
+
 struct Retry {
     ticket: String,
     addresses: Vec<String>,
     delay: Duration,
     next: Instant,
+    failures: u32,
 }
 
 impl Retry {
@@ -117,17 +124,21 @@ impl Retry {
         addresses: Vec<String>,
         now: Instant,
     ) -> Self {
-        let delay = previous
-            .filter(|retry| retry.matches(&ticket, &addresses))
-            .map_or(Duration::from_secs(2), |retry| {
-                (retry.delay * 2).min(Duration::from_secs(60))
-            });
+        let previous = previous.filter(|retry| retry.matches(&ticket, &addresses));
+        let delay = previous.map_or(Duration::from_secs(2), |retry| {
+            (retry.delay * 2).min(Duration::from_secs(60))
+        });
         Self {
             ticket,
             addresses,
             delay,
             next: now + delay,
+            failures: previous.map_or(1, |retry| retry.failures + 1),
         }
+    }
+
+    fn waiting(&self, ticket: &str, addresses: &[String], now: Instant) -> bool {
+        self.matches(ticket, addresses) && (now < self.next || self.failures >= MAX_FAILURES)
     }
 
     fn matches(&self, ticket: &str, addresses: &[String]) -> bool {
@@ -147,22 +158,39 @@ pub(crate) fn watch_outgoing(
 ) {
     std::thread::spawn(move || {
         let mut retries = HashMap::new();
+        // Opening the store takes the init lock and runs migrations, so keep one
+        // open instead of reopening every second; refresh it in case the
+        // database file was replaced (reset, restore).
+        let mut store: Option<(Store, Instant)> = None;
         while !stopped(Some(&stop)) {
-            retry_outgoing(
-                &db_path,
-                &creds,
-                &name,
-                listen_port,
-                &discovered,
-                &stop,
-                &mut retries,
-            );
+            if store
+                .as_ref()
+                .is_none_or(|(_, opened)| opened.elapsed() >= Duration::from_secs(30))
+            {
+                store = Store::open(&db_path)
+                    .ok()
+                    .map(|store| (store, Instant::now()));
+            }
+            if let Some((store, _)) = &store {
+                retry_outgoing(
+                    store,
+                    &db_path,
+                    &creds,
+                    &name,
+                    listen_port,
+                    &discovered,
+                    &stop,
+                    &mut retries,
+                );
+            }
             std::thread::sleep(Duration::from_secs(1));
         }
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn retry_outgoing(
+    store: &Store,
     db_path: &Path,
     creds: &SyncCreds,
     name: &str,
@@ -171,10 +199,7 @@ fn retry_outgoing(
     stop: &AtomicBool,
     retries: &mut HashMap<String, Retry>,
 ) {
-    let Ok(store) = Store::open(db_path) else {
-        return;
-    };
-    if !sync_enabled(&store) {
+    if !sync_enabled(store) {
         return;
     }
     let Ok(peers) = store.list_outgoing() else {
@@ -205,9 +230,7 @@ fn retry_outgoing(
         let targets = ordered_targets(&request.explicit_address, &live, &peer.dial_targets());
         let previous = retries.get(id);
         if targets.is_empty()
-            || previous.is_some_and(|retry| {
-                retry.matches(&ticket, &targets) && Instant::now() < retry.next
-            })
+            || previous.is_some_and(|retry| retry.waiting(&ticket, &targets, Instant::now()))
         {
             continue;
         }
@@ -272,6 +295,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let pass = |retries: &mut HashMap<String, Retry>| {
             retry_outgoing(
+                &local_store,
                 &local_db,
                 &local.creds(),
                 "local",
@@ -376,6 +400,21 @@ mod tests {
         assert_eq!(next.next - now, Duration::from_secs(2));
         let next = Retry::after_failure(Some(&retry), "1".into(), vec!["new".into()], now);
         assert_eq!(next.next - now, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn retry_gives_up_on_an_unchanged_request_until_targets_or_ticket_change() {
+        let now = Instant::now();
+        let targets: Vec<String> = vec!["live".into()];
+        let mut retry = Retry::after_failure(None, "1".into(), targets.clone(), now);
+        for _ in 1..MAX_FAILURES {
+            assert!(!retry.waiting("1", &targets, retry.next));
+            retry = Retry::after_failure(Some(&retry), "1".into(), targets.clone(), now);
+        }
+        let later = retry.next + Duration::from_secs(3600);
+        assert!(retry.waiting("1", &targets, later));
+        assert!(!retry.waiting("2", &targets, later));
+        assert!(!retry.waiting("1", &["new".to_string()], later));
     }
 
     #[test]
