@@ -37,6 +37,10 @@ fn slot() -> &'static Mutex<Option<SyncManager>> {
     SYNC.get_or_init(|| Mutex::new(None))
 }
 
+/// Serializes start and stop. The slot itself is only locked briefly, so status
+/// and peer queries from the UI never wait on a database open, bind or shutdown.
+static LIFECYCLE: Mutex<()> = Mutex::new(());
+
 fn push_report(reports: &Arc<Mutex<Vec<String>>>, line: String) {
     let mut r = reports.lock().unwrap();
     r.push(line);
@@ -77,14 +81,22 @@ fn require_dial_authorized(store: &Store, node_id: &str) -> Result<(), String> {
 }
 
 /// Start listener, discovery and loops from stored sync settings.
-/// Hold the slot through replacement and bind so start and stop serialize.
+/// The lifecycle lock is held through replacement and bind so start and stop serialize.
 pub fn sync_start(dir: PathBuf) -> Result<String, String> {
-    let mut active = slot().lock().unwrap();
+    let _lifecycle = LIFECYCLE.lock().unwrap();
     let db_path = dir.join("state.db");
     let store = Store::open(&db_path).map_err(|e| format!("open db: {e}"))?;
     if !store.sync_enabled_explicit() {
-        if active.as_ref().is_some_and(|m| m.db_path == db_path) {
-            active.take().unwrap().shutdown();
+        let old = {
+            let mut active = slot().lock().unwrap();
+            if active.as_ref().is_some_and(|m| m.db_path == db_path) {
+                active.take()
+            } else {
+                None
+            }
+        };
+        if let Some(m) = old {
+            m.shutdown();
         }
         return Err("sync is disabled in settings".to_string());
     }
@@ -95,16 +107,19 @@ pub fn sync_start(dir: PathBuf) -> Result<String, String> {
     let name = crate::device::display_name(&settings.sync.device_name, &identity.node_id);
     let requested_port = settings.sync.listen_port;
     let advertise = settings.sync.advertise;
-    if let Some(m) = active.as_ref()
-        && m.db_path == db_path
-        && m.creds.node_id == creds.node_id
-        && m.requested_port == requested_port
-        && m.name == name
-        && m.advertise == advertise
-    {
-        return Ok(format!("sync on (port {})", m.port));
+    let unchanged = slot().lock().unwrap().as_ref().and_then(|m| {
+        (m.db_path == db_path
+            && m.creds.node_id == creds.node_id
+            && m.requested_port == requested_port
+            && m.name == name
+            && m.advertise == advertise)
+            .then_some(m.port)
+    });
+    if let Some(port) = unchanged {
+        return Ok(format!("sync on (port {port})"));
     }
-    if let Some(m) = active.take() {
+    let old = slot().lock().unwrap().take();
+    if let Some(m) = old {
         m.shutdown();
     }
     let stop = Arc::new(AtomicBool::new(false));
@@ -177,7 +192,7 @@ pub fn sync_start(dir: PathBuf) -> Result<String, String> {
         listener,
     };
     mgr.spawn_loops();
-    *active = Some(mgr);
+    *slot().lock().unwrap() = Some(mgr);
     Ok(format!("sync on (port {port})"))
 }
 
@@ -221,8 +236,9 @@ impl SyncManager {
 }
 
 pub fn sync_stop() {
-    let mut active = slot().lock().unwrap();
-    if let Some(m) = active.take() {
+    let _lifecycle = LIFECYCLE.lock().unwrap();
+    let old = slot().lock().unwrap().take();
+    if let Some(m) = old {
         m.shutdown();
     }
 }
@@ -255,6 +271,11 @@ pub fn sync_update_discovery(dir: &Path, json: &str) -> Result<(), String> {
     with_active(&dir.join("state.db"), |manager| {
         let snapshot = entries
             .into_iter()
+            // Stored ids are lowercase; an uppercase id would never match its peer.
+            .map(|mut d| {
+                d.node_id.make_ascii_lowercase();
+                d
+            })
             .filter(|d| {
                 crate::store::valid_node_id(&d.node_id) && d.node_id != manager.creds.node_id
             })

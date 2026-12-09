@@ -1079,11 +1079,13 @@ pub fn start_mdns(
                         .map(|s| s.to_string())
                         .unwrap_or_default();
                     let port = info.get_port();
-                    let addresses: Vec<String> = info
+                    // mdns-sd returns a set; sort so a re-resolve is not seen as a new route.
+                    let mut addresses: Vec<String> = info
                         .get_addresses()
                         .iter()
                         .map(|ip| dial_address(ip, port))
                         .collect();
+                    addresses.sort();
                     if addresses.is_empty() {
                         continue;
                     }
