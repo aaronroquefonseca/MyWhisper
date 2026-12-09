@@ -115,10 +115,11 @@ bindr = , F13, exec, mywhisper --dictate release
 `press`/`release` follow the first binding's mode (hold, toggle or
 smart); `toggle` starts and stops; `cancel` discards the dictation.
 
-## Install (private releases)
+## Install
 
-Tagged versions ship binary tarballs on the private GitHub Release
-(`gh` authenticated with an account that can see the repo).
+Tagged versions ship binary tarballs on
+[GitHub Releases](https://github.com/aaronroquefonseca/MyWhisper/releases).
+The Arch script below fetches them with the GitHub CLI (`gh`, signed in).
 
 Arch (latest release):
 

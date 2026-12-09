@@ -2802,6 +2802,8 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                 pos + 1 < entries.len()
             });
             btn.set_valign(gtk4::Align::Center);
+            // A single entry has nothing to reorder; hide instead of showing dead buttons.
+            btn.set_visible(entries.len() > 1);
             {
                 let state = state.clone();
                 let list = list.clone();
@@ -2879,7 +2881,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
             actions.append(&edit);
         }
         let del = Button::with_label(tr("action.remove"));
-        del.set_sensitive(entries.len() > 1);
+        del.set_visible(entries.len() > 1);
         del.set_tooltip_text(Some(tr("engine.keepone")));
         del.set_valign(gtk4::Align::Center);
         {
@@ -3422,6 +3424,8 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     rows.append(&dict_note);
     rows.append(&list);
     let local_models = append_collapsible(&root, &card, tr("stt.models.title"));
+    // Open by default: the Local engine card points here for which model is in use.
+    local_models.set_expanded(true);
     fill_stt_models(&list, state);
     {
         let state = state.clone();
@@ -4232,6 +4236,8 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
                 pos + 1 < entries.len()
             });
             btn.set_valign(gtk4::Align::Center);
+            // A single entry has nothing to reorder; hide instead of showing dead buttons.
+            btn.set_visible(entries.len() > 1);
             {
                 let state = state.clone();
                 let list = list.clone();
@@ -4344,7 +4350,7 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
         card.append(&edit);
         // Remove.
         let del = Button::with_label(tr("action.remove"));
-        del.set_sensitive(entries.len() > 1);
+        del.set_visible(entries.len() > 1);
         del.set_tooltip_text(Some(tr("engine.keepone")));
         del.set_valign(gtk4::Align::Center);
         {

@@ -1103,10 +1103,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Remove the remaining downloads or recordings from the folders still pending. This cannot be undone.",
             "Elimina las descargas o grabaciones de las carpetas pendientes. Esta acción no se puede deshacer.",
         ),
-        "settings.saved" => (
-            "Preferences save automatically",
-            "Las preferencias se guardan automáticamente",
-        ),
         "settings.title" => ("Settings", "Ajustes"),
         "settings.choose" => ("Section", "Sección"),
         "action.moveup" => ("Move earlier", "Subir prioridad"),
