@@ -133,27 +133,26 @@ class SyncService : Service() {
             }
         }
 
-        if (BootReceiver.isSyncAutoStartSuppressed(this)) {
-            stopRunning()
-            return START_NOT_STICKY
+        val suppressed = BootReceiver.isSyncAutoStartSuppressed(this)
+        if (foregrounded) {
+            if (suppressed) stopRunning()
+            return if (suppressed) START_NOT_STICKY else START_STICKY
         }
-        if (foregrounded) return START_STICKY
         val sync = CoreBridge.getSettings().getOrNull()?.optJSONObject("sync")
         val bootAttempt = intent?.getIntExtra(EXTRA_BOOT_ATTEMPT, -1) ?: -1
-        if (bootAttempt >= 0 && (
+        val declined = suppressed || (bootAttempt >= 0 && (
                 BootReceiver.isSyncRecoveryPending(this) || sync?.optBoolean("start_on_boot", true) == false
-            )
-        ) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+            ))
+        // ACTION_START arrives through startForegroundService: Android crashes the
+        // app if the service stops before calling startForeground, so promote
+        // first even when this start is about to be declined.
         NotifPolicy.UnifiedState.syncActive = true
         try {
             startForegroundWithType()
         } catch (e: Exception) {
             android.util.Log.i("MwSync", "fg denied, stopping: ${e.message}")
             NotifPolicy.UnifiedState.syncActive = false
-            BootPolicy.nextBootRetryAttempt(bootAttempt, BootReceiver.MAX_RETRIES)?.let { next ->
+            if (!declined) BootPolicy.nextBootRetryAttempt(bootAttempt, BootReceiver.MAX_RETRIES)?.let { next ->
                 BootReceiver.markSyncBootPending(this, next)
                 BootReceiver.scheduleRetry(this, next)
             }
@@ -165,7 +164,7 @@ class SyncService : Service() {
         activeService = this
         holdMulticast()
 
-        if (sync?.optBoolean("enabled", false) != true) {
+        if (declined || sync?.optBoolean("enabled", false) != true) {
             stopRunning()
             return START_NOT_STICKY
         }
