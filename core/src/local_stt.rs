@@ -32,7 +32,7 @@ pub const PACK_FILES: &[&str] = &[
 
 /// Pinned SHA256 manifest (mirrors
 /// `core/models/sherpa-moonshine-v2-tiny.en.manifest.json`, filled by
-/// `scripts/pin-model-manifest.sh`). verify fails closed on mismatch.
+/// `core/scripts/pin-model-manifest.sh`). verify fails closed on mismatch.
 pub const PACK_MANIFEST: &[(&str, &str)] = &[
     (
         "encoder_model.ort",

@@ -2,12 +2,11 @@
 
 | Path | Build |
 | --- | --- |
-| `src/`, root `Cargo.toml` and `Cargo.lock` | Linux GTK app and systemd user service |
-| `android/` | Android Kotlin and Compose app, Gradle wrapper and NDK integration |
-| `ios/` | iOS SwiftUI app and keyboard extension, Xcode project |
-| `core/`, `core/Cargo.toml` and `core/Cargo.lock` | Rust mobile engine, Android JNI and iOS C ABI |
+| `apps/linux/` (`Cargo.toml`, `Cargo.lock`, `src/`, `packaging/`, `scripts/`) | Linux GTK app and systemd user service, with its Arch and Nix packaging |
+| `apps/android/` | Android Kotlin and Compose app, Gradle wrapper, NDK integration and F-Droid listing (`fastlane/`) |
+| `apps/ios/` | iOS SwiftUI app and keyboard extension, Xcode project |
+| `core/` (`Cargo.toml`, `Cargo.lock`, `scripts/`) | Rust mobile engine, Android JNI and iOS C ABI, and its build scripts |
 | `shared/` | Portable Rust audio processing, text normalization, and sync address and pairing logic compiled by both manifests |
-| `packaging/`, `fastlane/` | Linux packaging and Android F-Droid listing, respectively |
 | `site/` | Static landing page deployed by the Website workflow. See the [Pages setup](../site/README.md) |
 
 The integration merge keeps the original MyWhisperMobile commit IDs and
@@ -45,10 +44,10 @@ stable version and still validates the asset digest before installing.
 
 1. Publish and verify a stable Linux release containing the updated GUI
    check. Verify the Latest endpoint and test upgrades on an older Arch
-   install, plus a Nix build from `?dir=packaging/nixos`. Older Linux GUIs use
+   install, plus a Nix build from `?dir=apps/linux/packaging/nixos`. Older Linux GUIs use
    `gh release list --limit 1`, which sorts by creation time and can miss the
    Linux update banner once newer mobile releases appear. Users on those
-   builds can upgrade through `packaging/arch/update.sh` (or their Nix input)
+   builds can upgrade through `packaging/arch/update.sh` (`apps/linux/packaging/arch/update.sh` from now on) (or their Nix input)
    even if the banner is missing. Keep mobile releases on the old host for
    as long as those GUIs must continue to discover updates themselves.
 2. Verify repository visibility and download URLs. Android fetches its

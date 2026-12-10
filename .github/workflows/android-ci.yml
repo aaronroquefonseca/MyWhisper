@@ -4,21 +4,17 @@ name: Android CI
 on:
   pull_request:
     paths:
-      - 'android/**'
+      - 'apps/android/**'
       - 'core/**'
       - 'shared/**'
-      - 'scripts/build-core.sh'
-      - 'scripts/build-localai.sh'
       - '.github/scripts/fetch-robolectric-sdks.sh'
       - '.github/workflows/android-ci.yml'
   push:
     branches: [main]
     paths:
-      - 'android/**'
+      - 'apps/android/**'
       - 'core/**'
       - 'shared/**'
-      - 'scripts/build-core.sh'
-      - 'scripts/build-localai.sh'
       - '.github/scripts/fetch-robolectric-sdks.sh'
       - '.github/workflows/android-ci.yml'
   workflow_dispatch:
@@ -56,7 +52,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: android
+        working-directory: apps/android
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -77,7 +73,7 @@ jobs:
           targets: aarch64-linux-android, x86_64-linux-android
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
-          # Cache the NDK .so build too (scripts/build-core.sh runs under
+          # Cache the NDK .so build too (core/scripts/build-core.sh runs under
           # core/target via cargo-ndk, shared with the rust job's cache).
           workspaces: core
       - name: Install cargo-ndk
@@ -91,7 +87,7 @@ jobs:
           path: ~/.cache/mywhisper/robolectric
           key: robolectric-sdks-${{ hashFiles('.github/scripts/fetch-robolectric-sdks.sh') }}
       - name: Fetch and verify Robolectric SDK jars
-        run: bash ../.github/scripts/fetch-robolectric-sdks.sh "$HOME/.cache/mywhisper/robolectric"
+        run: bash ../../.github/scripts/fetch-robolectric-sdks.sh "$HOME/.cache/mywhisper/robolectric"
       - name: Lint (errors fail), unit tests, unsigned debug APK
         # One APK; the on-device AI runtime is a separate download (job
         # below). No emulator. assembleDebug is unsigned (release signing
@@ -103,7 +99,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -122,7 +118,7 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: build/localai
-          key: localai-${{ hashFiles('scripts/build-localai.sh', 'android/localai/**') }}
+          key: localai-${{ hashFiles('apps/android/scripts/build-localai.sh', 'apps/android/localai/**') }}
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
@@ -132,5 +128,5 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends glslc spirv-tools ninja-build
-          bash scripts/build-localai.sh
+          bash apps/android/scripts/build-localai.sh
           du -sh build/localai/lib

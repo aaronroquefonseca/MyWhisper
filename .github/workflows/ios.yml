@@ -2,14 +2,14 @@ name: iOS
 
 # Pull requests and main: test and build the unsigned IPA.
 # Tag ios-vX.Y.Z: the same, then a GitHub release with that IPA and the
-# ios/CHANGELOG.md section. The tag must match MARKETING_VERSION.
+# apps/ios/CHANGELOG.md section. The tag must match MARKETING_VERSION.
 on:
   pull_request:
-    paths: [ios/**, core/**, shared/**, scripts/build-core-ios.sh, .github/workflows/ios.yml]
+    paths: [apps/ios/**, core/**, shared/**, .github/workflows/ios.yml]
   push:
     tags: ["ios-v*"] # paths below don't apply to tag pushes
     branches: [main]
-    paths: [ios/**, core/**, shared/**, scripts/build-core-ios.sh, .github/workflows/ios.yml]
+    paths: [apps/ios/**, core/**, shared/**, .github/workflows/ios.yml]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
           xcodebuild -version
 
       - name: Build core xcframework
-        run: ./scripts/build-core-ios.sh
+        run: core/scripts/build-core-ios.sh
 
       - name: Run iOS unit tests
         # Runner images don't always ship an "iPhone 17 Pro": fall back to any available iPhone.
@@ -49,7 +49,7 @@ jobs:
           pick = next((d for d in cands if d['name'] == 'iPhone 17 Pro'), cands[0])
           print(pick['udid'])
           ")
-          xcodebuild test -project ios/MyWhisper.xcodeproj \
+          xcodebuild test -project apps/ios/MyWhisper.xcodeproj \
             -scheme MyWhisper -configuration Debug \
             -sdk iphonesimulator \
             -destination "id=$UDID" \
@@ -76,11 +76,11 @@ jobs:
           xcodebuild -version
 
       - name: Build core xcframework
-        run: ./scripts/build-core-ios.sh
+        run: core/scripts/build-core-ios.sh
 
       - name: Archive (unsigned)
         run: >
-          xcodebuild -project ios/MyWhisper.xcodeproj
+          xcodebuild -project apps/ios/MyWhisper.xcodeproj
           -scheme MyWhisper -configuration Release
           -destination "generic/platform=iOS"
           -archivePath build/MyWhisper.xcarchive
@@ -93,8 +93,8 @@ jobs:
           mkdir Payload
           cp -R MyWhisper.xcarchive/Products/Applications/MyWhisper.app Payload/
           # Give SideStore the shared-group declaration to carry into provisioning.
-          codesign --force --sign - --entitlements ../ios/Keyboard/Keyboard.entitlements Payload/MyWhisper.app/PlugIns/MyWhisperKeyboard.appex
-          codesign --force --sign - --entitlements ../ios/Keyboard/Keyboard.entitlements Payload/MyWhisper.app
+          codesign --force --sign - --entitlements ../apps/ios/Keyboard/Keyboard.entitlements Payload/MyWhisper.app/PlugIns/MyWhisperKeyboard.appex
+          codesign --force --sign - --entitlements ../apps/ios/Keyboard/Keyboard.entitlements Payload/MyWhisper.app
           codesign --verify --deep --strict Payload/MyWhisper.app
           test -s Payload/MyWhisper.app/PlugIns/MyWhisperKeyboard.appex/emoji.json
           for lexicon in swipe-en_US.txt swipe-en_GB.txt swipe-es.txt SwipeWords-NOTICE.txt; do
@@ -113,7 +113,7 @@ jobs:
 
       - name: Simulator screenshots (glass check)
         run: |
-          xcodebuild -project ios/MyWhisper.xcodeproj \
+          xcodebuild -project apps/ios/MyWhisper.xcodeproj \
             -scheme MyWhisper -configuration Debug \
             -sdk iphonesimulator \
             -derivedDataPath build/sim \
@@ -180,12 +180,12 @@ jobs:
           set -euo pipefail
           VERSION="${TAG#ios-v}"
           # One project-level MARKETING_VERSION covers the app and the keyboard.
-          MARKETING="$(grep -o 'MARKETING_VERSION = [^;]*' ios/MyWhisper.xcodeproj/project.pbxproj | cut -d' ' -f3 | sort -u)"
+          MARKETING="$(grep -o 'MARKETING_VERSION = [^;]*' apps/ios/MyWhisper.xcodeproj/project.pbxproj | cut -d' ' -f3 | sort -u)"
           if [[ "$MARKETING" != "$VERSION" ]]; then
             echo "tag $TAG != MARKETING_VERSION $MARKETING" >&2; exit 1
           fi
-          awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 {flag=1; next} /^## / {flag=0} flag' ios/CHANGELOG.md | sed -e '/^[[:space:]]*$/d' > notes.md
-          test -s notes.md || { echo "ios/CHANGELOG.md lacks a [${VERSION}] section" >&2; exit 1; }
+          awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 {flag=1; next} /^## / {flag=0} flag' apps/ios/CHANGELOG.md | sed -e '/^[[:space:]]*$/d' > notes.md
+          test -s notes.md || { echo "apps/ios/CHANGELOG.md lacks a [${VERSION}] section" >&2; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

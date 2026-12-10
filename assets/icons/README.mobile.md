@@ -7,7 +7,7 @@ waveform and speech tail without tracing or redrawing the mark.
 Regenerate launcher assets with Python 3 and Pillow installed:
 
 ```sh
-python3 scripts/make-icon.py
+python3 apps/android/scripts/make-icon.py
 ```
 
 The generator uses solid navy (`#142234`) and cyan (`#5CD9EC`), with the mark
@@ -28,10 +28,10 @@ the visible area; it stays centered inside the squircle safe zone.
 Regenerate the Apple-spec asset with Python 3 and Pillow installed:
 
 ```sh
-python3 scripts/make-ios-icon.py
+python3 apps/ios/scripts/make-ios-icon.py
 ```
 
-Output: `ios/MyWhisper/Assets.xcassets/AppIcon.appiconset/Icon-1024.png`,
+Output: `apps/ios/MyWhisper/Assets.xcassets/AppIcon.appiconset/Icon-1024.png`,
 wired as `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`. Per Apple's
 Human Interface Guidelines / App Store rules the file is a single
 1024 × 1024 PNG, sRGB, opaque RGB, full-bleed edge to edge: no alpha,

@@ -4,7 +4,7 @@
 //! JNI bridge in `lib.rs` — different shell: C strings over
 //! `extern "C"` instead of JNI handles. Swift (`ios/CoreBridge.swift`)
 //! calls these through the xcframework built by
-//! `scripts/build-core-ios.sh`.
+//! `core/scripts/build-core-ios.sh`.
 //!
 //! Raw-JSON getters (`get_settings`, `get_history`, `get_words`,
 //! `get_snippets`) mirror their JNI twins exactly: unwrapped payload,

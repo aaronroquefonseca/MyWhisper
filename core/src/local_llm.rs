@@ -83,7 +83,7 @@ pub fn build_cleanup_prompt(system: &str, raw: &str) -> String {
 // -- model manifest (download manager + SHA pinning) --------------------
 
 /// One downloadable model asset. Binaries are NEVER committed;
-/// `scripts/fetch-local-llm.sh` downloads + verifies these.
+/// `core/scripts/fetch-local-llm.sh` downloads + verifies these.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ModelAsset {
     pub id: String,
@@ -92,7 +92,7 @@ pub struct ModelAsset {
     pub size_bytes: u64,
 }
 
-/// Parse `scripts/local-llm-models.json` (`{"models": [...]}`).
+/// Parse `core/scripts/local-llm-models.json` (`{"models": [...]}`).
 pub fn parse_manifest(json: &str) -> Result<Vec<ModelAsset>, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("manifest json: {e}"))?;

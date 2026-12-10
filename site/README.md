@@ -11,8 +11,8 @@ automatically. The workflow uploads only this directory.
 
 ## Design rules
 
-- Colors, radii and buttons are copied from the desktop app (`src/app.css`,
-  `DARK_CSS` in `src/app.rs`). Change them there first, then here.
+- Colors, radii and buttons are copied from the desktop app (`apps/linux/src/app.css`,
+  `DARK_CSS` in `apps/linux/src/app.rs`). Change them there first, then here.
 - App UI is rebuilt as web elements from the app source, never invented, and
   checked against real captures with a pixel diff. Each OS gets its own UI kit
   in `ui-kits/<os>/`: the components plus an unlinked gallery page
@@ -35,7 +35,7 @@ site/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header
     ├── og.png                   1200×630 social card (real screenshot + text)
-    ├── android/*.webp           phone screenshots (MyWhisperMobile docs/screenshots)
+    ├── android/*.webp           phone screenshots (docs/screenshots)
     └── desktop/home.webp        desktop screenshot; swap after the desktop redesign
 ```
 

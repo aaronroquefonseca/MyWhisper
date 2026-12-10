@@ -14,10 +14,10 @@ Thumbs.db
 secrets/
 
 # local packaging artifacts (release tarballs, built packages)
-packaging/arch/*.tar.gz
-packaging/arch/*.pkg.tar.zst
-packaging/arch/src/
-packaging/arch/pkg/
+apps/linux/packaging/arch/*.tar.gz
+apps/linux/packaging/arch/*.pkg.tar.zst
+apps/linux/packaging/arch/src/
+apps/linux/packaging/arch/pkg/
 
 # logs / tmp
 *.log
@@ -36,19 +36,19 @@ target/
 *.aab
 local.properties
 .gradle/
-/android/.kotlin/
+/apps/android/.kotlin/
 build/
 **/build/
 **/jniLibs/
 *.hprof
 # On-device STT binaries: AAR runtime + model packs, fetched never committed.
-android/app/libs/*.aar
-android/app/libs/*.jar
+apps/android/app/libs/*.aar
+apps/android/app/libs/*.jar
 **/models/*.onnx
 **/models/*.ort
 **/models/*.txt
 !**/models/*.manifest.json
-# iOS build artifact (produced by scripts/build-core-ios.sh, never committed).
-ios/Libs/*.xcframework
+# iOS build artifact (produced by core/scripts/build-core-ios.sh, never committed).
+apps/ios/Libs/*.xcframework
 # Xcode per-user state (shared schemes live in xcshareddata and ARE committed).
 xcuserdata/

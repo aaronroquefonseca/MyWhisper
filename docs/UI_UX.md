@@ -38,7 +38,7 @@ These are adaptations to this app's actual behavior, not promises of another app
 
 ## Visual system
 
-Shared layout and component rules live in `src/app.css`; dark mode overrides palette values in `src/app.rs`.
+Shared layout and component rules live in `apps/linux/src/app.css`; dark mode overrides palette values in `apps/linux/src/app.rs`.
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ The service retains its compact listening, live-preview, and processing states. 
 
 ## Verification and reproducible preview
 
-The preview uses a disposable in-memory store and sample dictations. It does not load the user's keychain/database or start the dictation service/microphone. Do not invoke service/server/download buttons unless intentionally testing those systems.
+The preview uses a disposable in-memory store and sample dictations. It does not load the user's keychain/database or start the dictation service/microphone. Do not invoke service/server/download buttons unless intentionally testing those systems. Run these from `apps/linux`.
 
 ```sh
 cargo run --example ui_preview -- home light en

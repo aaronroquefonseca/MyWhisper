@@ -19,7 +19,7 @@ Rust engine for Android over JNI (`lib.rs`) and iOS over the C ABI (`capple.rs`)
 | `local_llm.rs` | mobile-only | on-device LLM cleanup (MediaPipe `.task` chosen provider): prompt packing, SHA-256 manifest verify, sidecar/Fn backends; cleanup path only, never STT |
 | `lib.rs` | mobile-only | JNI bridge |
 
-The Linux engine lives in `src/`. The audio, settings, identity, storage and
+The Linux engine lives in `apps/linux/src/`. The audio, settings, identity, storage and
 sync modules have platform-specific behavior. Check both implementations
 when changing a persistence format or wire protocol. Linux session and
 audio capture, GTK, Android JNI and the iOS C bridge stay in their platform

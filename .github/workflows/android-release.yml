@@ -1,11 +1,11 @@
 name: Android release
 
 # Stable: tag push (android-v*) builds the signed APK, creates the GitHub
-# release with the android/CHANGELOG.md section, and hands the APK to the F-Droid
+# release with the apps/android/CHANGELOG.md section, and hands the APK to the F-Droid
 # repo (uploads to R2 incoming/, then starts aaronroquefonseca/fdroid's publish).
 # Nightly: Android changes on main do the same with the `nightly` build type,
 # replaces the rolling `nightly` GitHub prerelease, and syncs the F-Droid
-# listing (fastlane/metadata/android). F-Droid marks nightlies as Beta.
+# listing (apps/android/fastlane/metadata/android). F-Droid marks nightlies as Beta.
 # Manual re-run of a stable release via workflow_dispatch with an existing tag
 # (android-vX.Y.Z). Legacy vX.Y.Z Android releases stay in MyWhisperMobile.
 # The on-device AI runtime pack is NOT in the APK: it is published once per
@@ -16,12 +16,9 @@ on:
     tags: ["android-v*"]
     branches: [main]
     paths:
-      - 'android/**'
+      - 'apps/android/**'
       - 'core/**'
       - 'shared/**'
-      - 'scripts/build-core.sh'
-      - 'scripts/build-localai.sh'
-      - 'fastlane/**'
       - '.github/workflows/android-release.yml'
   workflow_dispatch:
     inputs:
@@ -48,7 +45,7 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: android
+        working-directory: apps/android
     steps:
       - name: Validate Android release tag
         if: inputs.tag || github.ref_type == 'tag'
@@ -72,23 +69,23 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          GRADLE_VERSION="$(grep '^mywhisper\.versionName=' android/gradle.properties | cut -d= -f2 | tr -d ' ')"
+          GRADLE_VERSION="$(grep '^mywhisper\.versionName=' apps/android/gradle.properties | cut -d= -f2 | tr -d ' ')"
           test -n "$GRADLE_VERSION"
           if [[ "$REF_TYPE" == tag ]]; then
             VERSION="${TAG#android-v}"
             if [[ "$GRADLE_VERSION" != "$VERSION" ]]; then
               echo "tag $TAG != gradle versionName $GRADLE_VERSION" >&2; exit 1
             fi
-            awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 {flag=1; next} /^## / {flag=0} flag' android/CHANGELOG.md | sed -e '/^[[:space:]]*$/d' > notes.md
+            awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 {flag=1; next} /^## / {flag=0} flag' apps/android/CHANGELOG.md | sed -e '/^[[:space:]]*$/d' > notes.md
             test -s notes.md || { echo "empty notes for $TAG" >&2; exit 1; }
             { echo "CHANNEL=stable"; echo "BUILD_TYPE=Release"; echo "NIGHTLY_NUMBER=0"; } >> "$GITHUB_ENV"
           else
             # Nightly number = commits since the release number was last bumped,
             # +1 so a nightly never equals the stable build of the same release.
-            BUMP="$(git log -1 --format=%H -G'^mywhisper\.versionCode=' -- android/gradle.properties)"
+            BUMP="$(git log -1 --format=%H -G'^mywhisper\.versionCode=' -- apps/android/gradle.properties)"
             test -n "$BUMP"
-            NIGHTLY_NUMBER=$(( $(git rev-list --count "$BUMP..HEAD" -- android core shared fastlane \
-              scripts/build-core.sh scripts/build-localai.sh .github/workflows/android-release.yml) + 1 ))
+            NIGHTLY_NUMBER=$(( $(git rev-list --count "$BUMP..HEAD" -- apps/android core shared \
+              .github/workflows/android-release.yml) + 1 ))
             if (( NIGHTLY_NUMBER > 999 )); then
               echo 'Android nightly version range exhausted. Bump mywhisper.versionCode.' >&2
               exit 1
@@ -128,8 +125,8 @@ jobs:
           set -euo pipefail
           PACK_ID="localai-$(
             {
-              cat scripts/build-localai.sh
-              git ls-files -z android/localai | sort -z | xargs -0 -r cat
+              cat apps/android/scripts/build-localai.sh
+              git ls-files -z apps/android/localai | sort -z | xargs -0 -r cat
             } | sha256sum | cut -c1-12
           )"
           ASSET="${PACK_ID}-arm64-v8a.zip"
@@ -137,7 +134,7 @@ jobs:
           if ! gh release download "$PACK_ID" -p "$ASSET" -D dist-pack 2>/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends glslc spirv-tools ninja-build
-            bash scripts/build-localai.sh
+            bash apps/android/scripts/build-localai.sh
             (cd build/localai/lib && zip -q -9 -X "$GITHUB_WORKSPACE/dist-pack/$ASSET" ./*.so)
             # A concurrent run may have published the same inputs first: use theirs.
             gh release create "$PACK_ID" "dist-pack/$ASSET" --prerelease --latest=false --target "$(git rev-parse HEAD)" \
@@ -178,7 +175,7 @@ jobs:
         run: |
           set -euo pipefail
           BT="${BUILD_TYPE,}"
-          OUT=android/app/build/outputs/apk
+          OUT=apps/android/app/build/outputs/apk
           META="$OUT/$BT/output-metadata.json"
           VERSION_NAME="$(jq -r '.elements[0].versionName' "$META")"
           VERSION_CODE="$(jq -r '.elements[0].versionCode' "$META")"
@@ -217,7 +214,7 @@ jobs:
             echo
             echo "Android changes since the last version bump:"
             git log -50 --format='- %s' --no-merges "$ANDROID_VERSION_BUMP..HEAD" -- \
-              android core shared scripts/build-core.sh scripts/build-localai.sh
+              apps/android core shared
           } > nightly-notes.md
           gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
           gh release create nightly dist/*.apk --prerelease --latest=false --target "$GITHUB_SHA" \
@@ -239,7 +236,7 @@ jobs:
           if [[ "$CHANNEL" == nightly ]]; then
             # Store text, icon, screenshots; symlinks are followed. changelogs/
             # holds per-release "What's new" written on stable; keep it.
-            aws s3 sync fastlane/metadata/android "$LISTING" --delete --exclude '*/changelogs/*' "${R2[@]}"
+            aws s3 sync apps/android/fastlane/metadata/android "$LISTING" --delete --exclude '*/changelogs/*' "${R2[@]}"
           else
             aws s3 cp notes.md "$LISTING/en-US/changelogs/${VERSION_CODE}.txt" "${R2[@]}"
           fi

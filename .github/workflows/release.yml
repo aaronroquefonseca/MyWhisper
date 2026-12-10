@@ -3,26 +3,14 @@ name: release checks
 on:
   pull_request:
     paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
+      - 'apps/linux/**'
+      - '!apps/linux/README.md'
       - 'LICENSE'
-      - 'CHANGELOG.md'
-      - 'src/**'
       - 'shared/**'
       - 'assets/**'
       - '!assets/icons/README.mobile.md'
       - '!assets/icons/launcher-mark-mask.png'
       - '!assets/icons/readme-icon.png'
-      - 'examples/**'
-      - 'packaging/**'
-      - 'vendor/**'
-      - 'scripts/arch-package-smoke.py'
-      - 'scripts/disposable.py'
-      - 'scripts/native-hotkey-smoke.sh'
-      - 'scripts/pr-test.sh'
-      - 'scripts/prepare-release.py'
-      - 'scripts/test-*.py'
-      - 'scripts/ui-smoke.sh'
       - '.github/release.yml'
       - '.github/release-source.json'
       - '.github/workflows/release.yml'
@@ -31,26 +19,14 @@ on:
     branches: [main]
     tags: ["v[0-9]*"]
     paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
+      - 'apps/linux/**'
+      - '!apps/linux/README.md'
       - 'LICENSE'
-      - 'CHANGELOG.md'
-      - 'src/**'
       - 'shared/**'
       - 'assets/**'
       - '!assets/icons/README.mobile.md'
       - '!assets/icons/launcher-mark-mask.png'
       - '!assets/icons/readme-icon.png'
-      - 'examples/**'
-      - 'packaging/**'
-      - 'vendor/**'
-      - 'scripts/arch-package-smoke.py'
-      - 'scripts/disposable.py'
-      - 'scripts/native-hotkey-smoke.sh'
-      - 'scripts/pr-test.sh'
-      - 'scripts/prepare-release.py'
-      - 'scripts/test-*.py'
-      - 'scripts/ui-smoke.sh'
       - '.github/release.yml'
       - '.github/release-source.json'
       - '.github/workflows/release.yml'
@@ -77,6 +53,9 @@ jobs:
       image: archlinux:base-devel
       # Disposable gates own descendants through user/PID namespaces.
       options: --privileged
+    defaults:
+      run:
+        working-directory: apps/linux
     outputs:
       tag: ${{ steps.candidate.outputs.tag }}
       source-sha: ${{ steps.candidate.outputs.source-sha }}
@@ -97,6 +76,8 @@ jobs:
           toolchain: 1.99.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: apps/linux
       - name: Trust the container checkout
         # Checkout's temporary HOME does not configure Git for later shell
         # steps. Trust this one runner-owned workspace, never arbitrary paths.
@@ -169,7 +150,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-candidate
-          path: .release-candidate
+          path: apps/linux/.release-candidate
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7
