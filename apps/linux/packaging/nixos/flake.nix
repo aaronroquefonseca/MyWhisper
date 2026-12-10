@@ -22,6 +22,7 @@
         ] ++ pkgs.lib.optional (builtins.pathExists ../../vendor) ../../vendor
           ++ pkgs.lib.optional (builtins.pathExists ../../../../LICENSE) ../../../../LICENSE);
       };
+      cargoRoot = "apps/linux";
       buildAndTestSubdir = "apps/linux";
       cargoLock.lockFile = ../../Cargo.lock;
       nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 python3 ];
