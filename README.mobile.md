@@ -37,7 +37,7 @@ The iOS app is not on the App Store yet. Download the unsigned IPA,
 `MyWhisper-ios-<version>-unsigned.ipa`, from the latest `ios-v` release on the
 [releases page](https://github.com/aaronroquefonseca/MyWhisperMobile/releases).
 Every change to `main` also builds one, attached to its
-[iOS workflow run](https://github.com/aaronroquefonseca/MyWhisperMobile/actions/workflows/ios.yml)
+[iOS workflow run](https://github.com/aaronroquefonseca/MyWhisper/actions/workflows/ios.yml)
 (sign in to GitHub to download it). Install it with
 [SideStore](https://sidestore.io) or [AltStore](https://altstore.io), which
 sign it with your Apple ID.
