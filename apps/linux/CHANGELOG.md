@@ -18,7 +18,7 @@
 ### New features
 
 - Redesigned app: Activity, Providers, Dictionary and Settings pages, matching the phone app. ([#79](https://github.com/aaronroquefonseca/MyWhisper/pull/79))
-- New installs dictate by holding Ctrl+Super. Existing shortcuts are kept. ([#78](https://github.com/aaronroquefonseca/MyWhisper/pull/78))
+- Hold Ctrl+Super to dictate by default, instead of F13. Shortcuts you changed are kept. ([#78](https://github.com/aaronroquefonseca/MyWhisper/pull/78))
 - X11 support: an overlay pill (also used on GNOME), an XInput2 shortcut source, and `xclip` and `xdotool` as copy and paste options. ([#73](https://github.com/aaronroquefonseca/MyWhisper/pull/73), [#74](https://github.com/aaronroquefonseca/MyWhisper/pull/74), [#76](https://github.com/aaronroquefonseca/MyWhisper/pull/76))
 - Global shortcuts through the desktop portal, with no `input` group needed. ([#75](https://github.com/aaronroquefonseca/MyWhisper/pull/75))
 - `mywhisper --dictate press|release|toggle|cancel` for compositor keybinds. ([#77](https://github.com/aaronroquefonseca/MyWhisper/pull/77))
