@@ -60,7 +60,7 @@ stable version and still validates the asset digest before installing.
    `MYWHISPER_KEY_ALIAS`, `MYWHISPER_KEY_PASSWORD`, `R2_ACCOUNT_ID`,
    `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and
    `FDROID_DISPATCH_TOKEN` (fine-grained: `fdroid` repository only, Actions
-   read/write; it expires).
+   read/write).
 5. **Android.** Verify the signer's certificate against a published APK and
    preserve `com.mywhisper.mobile`. `mywhisper.versionCode` must stay above
    55, the last release number of the old repository: nightly numbering
