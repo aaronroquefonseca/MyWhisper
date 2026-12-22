@@ -100,6 +100,24 @@ def version_updates(root, candidate, notes, refresh=False, repo="aaronroquefonse
             "packaging/arch/PKGBUILD": pkgbuild, "CHANGELOG.md": changelog}
 
 
+def linux_notes(notes, previous_sha, source_sha):
+    """Drop generated entries for PRs that only touched the other apps."""
+    log = run(["git", "log", "--first-parent", "--no-renames", "--name-only", "--format=%x00%s",
+               f"{previous_sha}..{source_sha}"]).stdout
+    skipped = set()
+    for entry in log.split("\0")[1:]:
+        subject, *files = [line for line in entry.splitlines() if line]
+        number = re.search(r"\(#(\d+)\)$|^Merge pull request #(\d+) ", subject)
+        if number and files and all(name.startswith(release.OTHER_APPS) for name in files):
+            skipped.add(number[1] or number[2])
+    lines = notes.splitlines(keepends=True)
+    kept = [line for line in lines
+            if not ((link := re.search(r"^[*-] .*/pull/(\d+)\)*\.?$", line.rstrip())) and link[1] in skipped)]
+    if kept == lines:
+        return notes
+    return re.sub(r"(?m)^### .*\n\s*(?=^###|^\*\*Full Changelog|\Z)", "", "".join(kept))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="new semantic version, without the v prefix")
@@ -143,7 +161,7 @@ def main():
             request["configuration_file_path"] = ".github/release.yml"
         generated = json.loads(run(["gh", "api", "--method", "POST", f"repos/{repo}/releases/generate-notes",
                                     "--input", "-"], stdin=json.dumps(request)).stdout)
-        notes = generated["body"]
+        notes = linux_notes(generated["body"], previous_sha, source_sha)
     with tempfile.TemporaryDirectory(prefix="mywhisper-release-preparation-") as directory:
         worktree = Path(directory) / "source"
         run(["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", str(worktree), source_sha])

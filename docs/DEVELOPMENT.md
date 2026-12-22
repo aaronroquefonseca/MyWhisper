@@ -141,6 +141,9 @@ blocks publication until the notes and source snapshot are refreshed. The
 snapshot may change only after those changes are included and reviewed in the
 release PR. You can also close the stale preparation PR and prepare a fresh one
 from the updated main commit; its existing branch is deliberately not replaced.
+Changes that touch only the other apps (`OTHER_APPS` in
+`apps/linux/packaging/release.py`) neither block publication nor appear in the
+generated Linux notes.
 The source suffix lets fresh preparation create a new branch without deleting
 or overwriting reviewed notes in the old PR. Close the superseded PR.
 

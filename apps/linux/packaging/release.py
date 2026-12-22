@@ -87,6 +87,11 @@ def changelog_sections(text):
             for index, (candidate, _, end) in enumerate(headings)]
 
 
+# Repository paths no Linux release ships. Anything not listed counts as Linux.
+OTHER_APPS = ("apps/android/", "apps/ios/", "core/", "site/", ".github/workflows/android-",
+              ".github/workflows/ios.yml", ".github/workflows/pages.yml")
+
+
 def verify_notes_source(root, candidate):
     """Reject product changes added after the reviewed release-note snapshot."""
     path = repo_root(root) / ".github/release-source.json"
@@ -114,8 +119,9 @@ def verify_notes_source(root, candidate):
     prefix = git("rev-parse", "--show-prefix")
     allowed = {prefix + name for name in ("Cargo.toml", "Cargo.lock", "packaging/arch/PKGBUILD", "CHANGELOG.md")}
     allowed.add(".github/release-source.json")
-    changed = set(git("diff", "--name-only", source, "HEAD").splitlines())
-    if changed - allowed:
+    # --no-renames: a file moved out of the Linux app must still count as changed.
+    changed = set(git("diff", "--no-renames", "--name-only", source, "HEAD").splitlines())
+    if any(not name.startswith(OTHER_APPS) for name in changed - allowed):
         raise ValueError("product changes landed after release notes were prepared; refresh notes and their source snapshot")
     base_manifest = tomllib.loads(git("show", source + ":./Cargo.toml"))
     current_manifest = tomllib.loads((root / "Cargo.toml").read_text())

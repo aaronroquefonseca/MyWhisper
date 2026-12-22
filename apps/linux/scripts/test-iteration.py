@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -134,6 +135,37 @@ class ReleasePreparation(Fixture):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/release/*"), "")
         self.assertFalse(any(args[1:3] == ["pr", "create"] for args, _ in self.gh_calls))
+
+    def commit_file(self, name, subject):
+        self.write(self.top, name, subject + "\n")
+        self.git("add", str(self.top / name))
+        self.git("commit", "-qm", subject)
+
+    def test_notes_leave_out_prs_that_only_touch_other_apps(self):
+        self.commit_file("apps/android/app.kt", "Add an Android option (#2)")
+        self.commit_file("shared/audio.rs", "Fix startup (#3)")
+        self.git("switch", "-qc", "topic")
+        self.commit_file("core/net.rs", "Mobile engine work")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #4 from fixture/topic", "topic")
+        self.git("push", "-q", "origin", "main")
+        self.sha = self.git("rev-parse", "HEAD")
+        output = self.root / "preview"
+        self.invoke("0.9.4", "--repo", "fixture/project", "--previous-tag", "v0.9.3", "--output", str(output))
+        notes = (output / "notes.md").read_text()
+        self.assertEqual(re.findall(r"/pull/(\d+)", notes), ["1", "5", "3"])
+        self.assertEqual(re.findall(r"(?m)^### (.*)$", notes), ["Breaking changes", "Security", "Fixes"])
+
+    def test_other_apps_can_merge_after_preparation(self):
+        self.invoke("0.9.4", "--repo", "fixture/project", "--previous-tag", "v0.9.3", "--create-pr")
+        self.git("merge", "--ff-only", "release/v0.9.4-" + self.sha[:12])
+        self.commit_file("apps/ios/app.swift", "An iOS change (#8)")
+        prepare.release.verify_notes_source(self.repo, "0.9.4")
+        (self.top / "apps/android").mkdir()
+        self.git("mv", "README.md", str(self.top / "apps/android/README.md"))
+        self.git("commit", "-qm", "Move a Linux file to another app")
+        with self.assertRaisesRegex(ValueError, "product changes"):
+            prepare.release.verify_notes_source(self.repo, "0.9.4")
 
     def test_explicit_create_pushes_only_private_fixture_branch_without_tagging(self):
         self.invoke("0.9.4", "--repo", "fixture/project", "--previous-tag", "v0.9.3", "--create-pr")
