@@ -61,6 +61,7 @@ jobs:
       source-sha: ${{ steps.candidate.outputs.source-sha }}
     steps:
       - name: Native prerequisites
+        working-directory: / # apps/linux does not exist before checkout
         run: |
           pacman -Syu --noconfirm
           pacman -S --noconfirm gtk4 libadwaita gtk4-layer-shell alsa-lib \
