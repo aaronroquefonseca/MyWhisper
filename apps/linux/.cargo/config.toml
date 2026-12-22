@@ -1,0 +1,3 @@
+# A system AWS-LC (Arch's aws-lc package) breaks linking: undefined aws_lc_* symbols.
+[env]
+AWS_LC_SYS_USE_SYSTEM = "0"
