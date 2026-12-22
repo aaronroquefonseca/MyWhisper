@@ -6,7 +6,7 @@ MyWhisper is a native desktop dictation app. The central workflow is: choose a m
 
 | Original friction | Implemented change |
 | --- | --- |
-| Settings and Sync appeared as large overlays, unlike the other destinations. | Five persistent destinations: Dictation, Activity, Dictionary, Devices, Settings. Settings has its own task-oriented subnavigation. |
+| Settings and Sync appeared as large overlays, unlike the other destinations. | Four destinations follow Android's current app: Activity, Providers, Dictionary, and Settings. Devices is reachable from Dictionary and Settings. |
 | Engine terminology exposed implementation details before explaining the task. | Transcription and Text cleanup explain their order, fallback behavior, and whether audio or text goes to a cloud provider. Language models separately manages reusable model connections. |
 | Advanced options competed with everyday preferences. | Custom prompts, remote connection forms, recording-indicator details, server/network options, and speculative decoding expand on demand. |
 | Copy implied dictionary terms were guaranteed and snippets were typed shortcuts. | Words help supported engines recognize terms. Spoken trigger phrases insert saved text; comma-separated alternatives remain supported. |
@@ -38,7 +38,7 @@ These are adaptations to this app's actual behavior, not promises of another app
 
 ## Visual system
 
-Shared layout and component rules live in `src/app.css`; dark mode overrides palette values in `src/app.rs`.
+Shared layout and component rules live in `apps/linux/src/app.css`; dark mode overrides palette values in `apps/linux/src/app.rs`.
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -56,13 +56,13 @@ The system font is inherited. Body copy uses the native size, titles use `2em`, 
 ### Window and navigation
 
 - Header controls provide normal drag, minimize, maximize, and close behavior.
-- Sidebar buttons switch destinations without modal dismissal. The selected destination remains visible.
-- The existing monochrome app mark appears once beside MyWhisper at the top of the sidebar, with no click action. It follows the text colour in both themes, using the symbolic treatment described in [GNOME UI-icon guidance](https://developer.gnome.org/hig/guidelines/ui-icons.html). The embedded SVG also works in development builds without installing the app's icon theme files.
-- Settings subnavigation switches the eight preference sections. Dictation setup links select the relevant settings section directly.
+- A sidebar switches destinations in wide windows. In compact windows, the same destinations are in a bottom navigation bar.
+- The monochrome app mark uses MyWhisper's existing symbolic asset. The embedded SVG also works in development builds without installing the app's icon theme files.
+- Settings groups links by task. Activity setup links open the relevant destination directly. Providers has Speech recognition and Text cleanup tabs.
 - Language models manages connections, credentials, and model parameters. Text cleanup owns its toggle, prompt, and selected models/fallback order. This follows the separation between reusable model configuration and feature tasks in [Open WebUI task settings](https://docs.openwebui.com/features/administration/task-models/) and [AnythingLLM LLM setup](https://docs.anythingllm.com/setup/llm-configuration/overview). Both pages link to each other. Existing settings and cleanup behavior remain compatible; no database migration is required.
 - Theme applies immediately and persists. Interface language rebuilds the window at the current destination and section; repeated app activation presents the active window.
 
-### Dictation
+### Activity service controls and history
 
 | Control | Behavior |
 | --- | --- |
@@ -77,11 +77,11 @@ The system font is inherited. Body copy uses the native size, titles use `2em`, 
 
 Empty states distinguish no history yet, history saving disabled, and a search without matches. Shortcut instructions describe Hold, Toggle, or Smart behavior rather than assuming every shortcut requires holding.
 
-### Activity
+### Activity usage
 
 There are no mutation controls. Words and dictations count retained, non-deleted, non-discarded records. WPM excludes recordings without measured duration. Current streak describes consecutive active local calendar days. The 24-week chart uses retained activity; hovering a cell shows its actual date and word count. Deleting history changes these totals.
 
-The calendar shares the heading's left edge and grows square cells to fit the card, rather than centering a fixed-size chart inside an oversized panel. Its 24-week range remains unchanged on resize; smaller windows retain readable cells and horizontal scrolling where needed. The intensity key sits at the chart's lower right. This preserves the existing [GitHub contribution-calendar model](https://docs.github.com/en/account-and-profile/concepts/contributions-on-your-profile) while making its layout responsive. Flat secondary actions retain visible hover/pressed feedback, following [Libadwaita's flat-button behavior](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html#flat). Header controls retain their native circular treatment without an extra button frame, consistent with [GNOME header bars](https://developer.gnome.org/hig/patterns/containers/header-bars.html). The automatic-saving note is centered directly below the settings section list to keep it visually attached to those controls.
+The calendar shares the heading's left edge and grows square cells to fit the card, rather than centering a fixed-size chart inside an oversized panel. Its 24-week range remains unchanged on resize; smaller windows retain readable cells and horizontal scrolling where needed. The intensity key sits at the chart's lower right. This preserves the existing [GitHub contribution-calendar model](https://docs.github.com/en/account-and-profile/concepts/contributions-on-your-profile) while making its layout responsive. Flat secondary actions retain visible hover/pressed feedback, following [Libadwaita's flat-button behavior](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html#flat). Header controls retain their native circular treatment without an extra button frame, consistent with [GNOME header bars](https://developer.gnome.org/hig/patterns/containers/header-bars.html).
 
 ### Dictionary
 
@@ -158,7 +158,7 @@ The service retains its compact listening, live-preview, and processing states. 
 
 ## Verification and reproducible preview
 
-The preview uses a disposable in-memory store and sample dictations. It does not load the user's keychain/database or start the dictation service/microphone. Do not invoke service/server/download buttons unless intentionally testing those systems.
+The preview uses a disposable in-memory store and sample dictations. It does not load the user's keychain/database or start the dictation service/microphone. Do not invoke service/server/download buttons unless intentionally testing those systems. Run these from `apps/linux`.
 
 ```sh
 cargo run --example ui_preview -- home light en

@@ -2,9 +2,35 @@ name: release checks
 
 on:
   pull_request:
+    paths:
+      - 'apps/linux/**'
+      - '!apps/linux/README.md'
+      - 'LICENSE'
+      - 'shared/**'
+      - 'assets/**'
+      - '!assets/icons/README.mobile.md'
+      - '!assets/icons/launcher-mark-mask.png'
+      - '!assets/icons/readme-icon.png'
+      - '.github/release.yml'
+      - '.github/release-source.json'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/prepare-release.yml'
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v[0-9]*"]
+    paths:
+      - 'apps/linux/**'
+      - '!apps/linux/README.md'
+      - 'LICENSE'
+      - 'shared/**'
+      - 'assets/**'
+      - '!assets/icons/README.mobile.md'
+      - '!assets/icons/launcher-mark-mask.png'
+      - '!assets/icons/readme-icon.png'
+      - '.github/release.yml'
+      - '.github/release-source.json'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/prepare-release.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -27,11 +53,15 @@ jobs:
       image: archlinux:base-devel
       # Disposable gates own descendants through user/PID namespaces.
       options: --privileged
+    defaults:
+      run:
+        working-directory: apps/linux
     outputs:
       tag: ${{ steps.candidate.outputs.tag }}
       source-sha: ${{ steps.candidate.outputs.source-sha }}
     steps:
       - name: Native prerequisites
+        working-directory: / # apps/linux does not exist before checkout
         run: |
           pacman -Syu --noconfirm
           pacman -S --noconfirm gtk4 libadwaita gtk4-layer-shell alsa-lib \
@@ -39,7 +69,7 @@ jobs:
             xorg-server-xvfb xorg-xauth dbus gnome-keyring mesa bubblewrap
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable action
@@ -47,6 +77,8 @@ jobs:
           toolchain: 1.99.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: apps/linux
       - name: Trust the container checkout
         # Checkout's temporary HOME does not configure Git for later shell
         # steps. Trust this one runner-owned workspace, never arbitrary paths.
@@ -119,7 +151,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-candidate
-          path: .release-candidate
+          path: apps/linux/.release-candidate
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7
@@ -158,5 +190,9 @@ jobs:
           assert metadata['dependency_notices_complete'] is True
           PY
           arguments=(--verify-tag --title "$RELEASE_TAG" --notes-file notes.md)
-          if [[ "$RELEASE_TAG" == *-* ]]; then arguments+=(--prerelease); fi
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            arguments+=(--prerelease --latest=false)
+          else
+            arguments+=(--latest)
+          fi
           gh release create "$RELEASE_TAG" "mywhisper-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz" PKGBUILD SHA256SUMS security-audit.json release.json "${arguments[@]}"

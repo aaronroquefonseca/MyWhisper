@@ -22,9 +22,9 @@ installed systemd user service. Close the installed GUI first: GTK would otherwi
 activate that instance instead of starting the PR binary.
 
 ```sh
-bash scripts/pr-test.sh --pr 123 --mode gui
-bash scripts/pr-test.sh --pr 123 --mode service
-bash scripts/pr-test.sh --pr 123 --mode isolated
+bash apps/linux/scripts/pr-test.sh --pr 123 --mode gui
+bash apps/linux/scripts/pr-test.sh --pr 123 --mode service
+bash apps/linux/scripts/pr-test.sh --pr 123 --mode isolated
 ```
 
 - `gui`: runs the PR GUI with your current profile; leaves the installed service
@@ -62,7 +62,7 @@ the test-only database key is in its mode-0600 `test-db-key` file. If the helper
 was killed with SIGKILL or its terminal disappeared before recovery:
 
 ```sh
-bash scripts/pr-test.sh --restore
+bash apps/linux/scripts/pr-test.sh --restore
 ```
 
 The GUI terminates with its foreground helper even on SIGKILL. Systemd owns the
@@ -83,7 +83,7 @@ be an ancestor of the selected source commit.
 Preview from a checkout with the relevant tags fetched:
 
 ```sh
-python3 scripts/prepare-release.py 0.9.5 --previous-tag v0.9.4 --output /tmp/mywhisper-release-preview
+python3 apps/linux/scripts/prepare-release.py 0.9.5 --previous-tag v0.9.4 --output /tmp/mywhisper-release-preview
 ```
 
 This writes a patch, PR-linked Markdown and source/baseline metadata. It creates
@@ -93,7 +93,7 @@ Use `--notes-file PATH` to seed preparation with Markdown you have already revie
 To create the preparation PR from the current `origin/main` commit:
 
 ```sh
-python3 scripts/prepare-release.py 0.9.5 --create-pr
+python3 apps/linux/scripts/prepare-release.py 0.9.5 --create-pr
 ```
 
 Alternatively, run **prepare release** in GitHub Actions and supply the version.
@@ -141,11 +141,14 @@ blocks publication until the notes and source snapshot are refreshed. The
 snapshot may change only after those changes are included and reviewed in the
 release PR. You can also close the stale preparation PR and prepare a fresh one
 from the updated main commit; its existing branch is deliberately not replaced.
+Changes that touch only the other apps (`OTHER_APPS` in
+`apps/linux/packaging/release.py`) neither block publication nor appear in the
+generated Linux notes.
 The source suffix lets fresh preparation create a new branch without deleting
 or overwriting reviewed notes in the old PR. Close the superseded PR.
 
 If preparation has already merged but the version is still untagged, run
-`python3 scripts/prepare-release.py VERSION --refresh --create-pr`, or select
+`python3 apps/linux/scripts/prepare-release.py VERSION --refresh --create-pr`, or select
 `refresh_notes` in Actions. This opens a new preparation PR for the same version.
 It regenerates notes from the previous published release; review the diff and
 retain any manually expanded details. Use `--notes-file` to supply reviewed notes

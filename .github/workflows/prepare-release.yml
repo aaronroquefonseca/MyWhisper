@@ -51,7 +51,7 @@ jobs:
           arguments=(--create-pr)
           if [[ "$PREVIEW_ONLY" == true ]]; then arguments=(--output .release-preview); fi
           if [[ "$REFRESH_NOTES" == true ]]; then arguments+=(--refresh); fi
-          python3 scripts/prepare-release.py "$RELEASE_VERSION" \
+          python3 apps/linux/scripts/prepare-release.py "$RELEASE_VERSION" \
             --repo "$RELEASE_REPO" --previous-tag "$PREVIOUS_TAG" "${arguments[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: inputs.preview_only

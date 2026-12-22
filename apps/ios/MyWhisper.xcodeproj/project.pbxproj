@@ -1,0 +1,773 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		EE11000000000000000000F6 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000F4 /* Localizable.strings */; };
+		EE11000000000000000000F3 /* SettingsScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000F2 /* SettingsScreens.swift */; };
+		EE11000000000000000000F1 /* ProviderTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000F0 /* ProviderTest.swift */; };
+		EE11000000000000000000E1 /* KeyboardCoreDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000E0 /* KeyboardCoreDictation.swift */; };
+		EE11000000000000000000E2 /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF7AA9058417D529285795E /* CoreBridge.swift */; };
+		EE11000000000000000000E3 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C4A10000000000000000A1 /* KeychainStore.swift */; };
+		EE11000000000000000000E4 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11BB22CC33DD44EE55FF01 /* Transcription.swift */; };
+		EE11000000000000000000E5 /* libmywhisper_core.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = ADFAB3C47FDCEBDD8A00F72E /* libmywhisper_core.xcframework */; };
+		EE11000000000000000000D2 /* KeyboardMicPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000D0; };
+		EE11000000000000000000D3 /* KeyboardMicPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000D0; };
+		EE11000000000000000000D4 /* floating-mic-mark.png in Resources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000D1; };
+		EE11000000000000000000C0 /* emoji.json in Resources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000016 /* emoji.json */; };
+		EE11000000000000000000A1 /* KeyboardPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000A0; };
+		EE11000000000000000000A2 /* KeyboardPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000A0; };
+		EE11000000000000000000A3 /* KeyboardPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000000A0; };
+		DD6015F1000000000000001E /* KeyboardTextEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F1000000000000001D; };
+		DD6015F1000000000000001F /* KeyboardTextEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F1000000000000001D; };
+		DD6015F1000000000000000B /* KeyboardSwipeDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000001; };
+		DD6015F10000000000000015 /* KeyboardSwipeDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000001; };
+		DD6015F1000000000000000C /* KeyboardSwipeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000002; };
+		DD6015F10000000000000016 /* KeyboardSwipeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000002; };
+		DD6015F1000000000000000D /* swipe-en_US.txt in Resources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000003; };
+		DD6015F1000000000000000E /* swipe-en_GB.txt in Resources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000004; };
+		DD6015F1000000000000000F /* swipe-es.txt in Resources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000005; };
+		DD6015F10000000000000010 /* SwipeWords-NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000006; };
+		DD6015F10000000000000011 /* KeyboardSwipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6015F10000000000000007; };
+		DB257A200000000000000010 /* KeyboardEmojiPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000012; };
+		DB257A200000000000000011 /* KeyboardEmojiPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000012; };
+		DB257A200000000000000008 /* KeyboardKeyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000005; };
+		DB257A200000000000000009 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1100000000000000000002; };
+		DB257A200000000000000001 /* KeyboardKeyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000005; };
+		DB257A200000000000000002 /* KeyboardKeyGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000006; };
+		DB257A200000000000000003 /* KeyboardKeyGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000006; };
+		DB257A200000000000000004 /* KeyboardKeyGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB257A200000000000000007; };
+		5F1C0CC30E5D70202DCA2EE4 /* MyWhisperApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21DD60AF35D373E1C54DA8A7 /* MyWhisperApp.swift */; };
+		E52CBAC9A1DF1CFF99131633 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AB7341CB99DDAA5CA52EC23 /* ContentView.swift */; };
+		480131A0731D72ABA1949877 /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF7AA9058417D529285795E /* CoreBridge.swift */; };
+		C1EAAC110000000000000002 /* Cleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EAAC110000000000000001 /* Cleanup.swift */; };
+		D1C710A90000000000000002 /* DictionaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C710A90000000000000001 /* DictionaryStore.swift */; };
+		AA11BB22CC33DD44EE55FF01 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11BB22CC33DD44EE55FF01 /* Transcription.swift */; };
+		AA11BB22CC33DD44EE55FF02 /* Delivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11BB22CC33DD44EE55FF02 /* Delivery.swift */; };
+		B4BA9F4546BCCF39C98E2918 /* libmywhisper_core.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = ADFAB3C47FDCEBDD8A00F72E /* libmywhisper_core.xcframework */; };
+		4D2DCE83303D7ED85DCD61B5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F32B3BDBD273F3BCD8875B1B /* PrivacyInfo.xcprivacy */; };
+		2D3275124A5A3FCA7E1F8CAD /* CoreBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC75167B1E2B32413C59E564 /* CoreBridgeTests.swift */; };
+		85252389B093CE46404738B4 /* SettingsJobsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F563518FFFD727440F23503 /* SettingsJobsTests.swift */; };
+		CE1EAA900000000000000002 /* CleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1EAA900000000000000001 /* CleanupTests.swift */; };
+		AA11BB22CC33DD44EE55FF04 /* SttPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11BB22CC33DD44EE55FF04 /* SttPipelineTests.swift */; };
+		E4C4A10000000000000000A2 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C4A10000000000000000A1 /* KeychainStore.swift */; };
+		E4C4A10000000000000000B2 /* KeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C4A10000000000000000B1 /* KeychainTests.swift */; };
+		CC0100CC0100CC01000002 /* SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0100CC0100CC01000001 /* SetupView.swift */; };
+		CC0100CC0100CC02000002 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0100CC0100CC02000001 /* Theme.swift */; };
+		CC0100CC0100CC04000002 /* SetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0100CC0100CC04000001 /* SetupTests.swift */; };
+		5E77110000000000000002 /* SttSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E77110000000000000001 /* SttSettingsView.swift */; };
+		5E77120000000000000002 /* CleanupSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E77120000000000000001 /* CleanupSettingsView.swift */; };
+		5E77130000000000000002 /* DictionaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E77130000000000000001 /* DictionaryView.swift */; };
+		5E77140000000000000002 /* EntryDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E77140000000000000001 /* EntryDialogs.swift */; };
+		5E77150000000000000002 /* SettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E77150000000000000001 /* SettingsTests.swift */; };
+		E2E720B20000000000000002 /* StatsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E720B20000000000000001 /* StatsStore.swift */; };
+		E2E720B20000000000000004 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E720B20000000000000003 /* HistoryView.swift */; };
+		E2E720B2000000000000F001 /* HistoryScroller.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E720B2000000000000F002 /* HistoryScroller.swift */; };
+		E2E720B20000000000000006 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E720B20000000000000005 /* HistoryTests.swift */; };
+		CC11CC11CC11CC11CC11CC04 /* SyncDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC11CC11CC11CC11CC11CC01 /* SyncDiscovery.swift */; };
+		CC11CC11CC11CC11CC11CC05 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC11CC11CC11CC11CC11CC02 /* DevicesView.swift */; };
+		CC11CC11CC11CC11CC11CC06 /* SyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC11CC11CC11CC11CC11CC03 /* SyncTests.swift */; };
+		DD0100DD0100DD01000002 /* AppFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0100DD0100DD01000001 /* AppFlow.swift */; };
+		DD0100DD0100DD02000002 /* IntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0100DD0100DD02000001 /* IntegrationTests.swift */; };
+		EE11000000000000000010 /* WhisperColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000011 /* WhisperColors.swift */; };
+		D37C123420DEAF01000000001 /* WhisperComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D37C123420DEAF01000000002 /* WhisperComponents.swift */; };
+		EE1100000000000000000008 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1100000000000000000002 /* KeyboardViewController.swift */; };
+		EE11000000000000000017 /* emoji.json in Resources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000016 /* emoji.json */; };
+		EE11000000000000000012 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11000000000000000013 /* OnboardingView.swift */; };
+		EE110000000000000000000F /* MyWhisperKeyboard.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = EE1100000000000000000001 /* MyWhisperKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A55055AA55055055005502 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A55055AA55055055005501 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		EE110000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9E54FEBF9200AEA4F8A3F04A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EE1100000000000000000005;
+			remoteInfo = MyWhisperKeyboard;
+		};
+		8DCCA0E2D1DC0FE1F5BA8369 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9E54FEBF9200AEA4F8A3F04A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 82372756D9743AB52A3AF44F;
+			remoteInfo = MyWhisper;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		EE11000000000000000000F5 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
+		EE11000000000000000000F2 /* SettingsScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreens.swift; sourceTree = "<group>"; };
+		EE11000000000000000000F0 /* ProviderTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderTest.swift; sourceTree = "<group>"; };
+		EE11000000000000000000E0 /* KeyboardCoreDictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardCoreDictation.swift; sourceTree = "<group>"; };
+		EE11000000000000000000D0 /* KeyboardMicPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardMicPreview.swift; sourceTree = "<group>"; };
+		EE11000000000000000000D1 /* floating-mic-mark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "floating-mic-mark.png"; sourceTree = "<group>"; };
+		EE11000000000000000000A0 /* KeyboardPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardPreferences.swift; sourceTree = "<group>"; };
+		DD6015F1000000000000001D /* KeyboardTextEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTextEditing.swift; sourceTree = "<group>"; };
+		DD6015F10000000000000001 /* KeyboardSwipeDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSwipeDecoder.swift; sourceTree = "<group>"; };
+		DD6015F10000000000000002 /* KeyboardSwipeGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSwipeGesture.swift; sourceTree = "<group>"; };
+		DD6015F10000000000000003 /* swipe-en_US.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SwipeWords/swipe-en_US.txt; sourceTree = "<group>"; };
+		DD6015F10000000000000004 /* swipe-en_GB.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SwipeWords/swipe-en_GB.txt; sourceTree = "<group>"; };
+		DD6015F10000000000000005 /* swipe-es.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SwipeWords/swipe-es.txt; sourceTree = "<group>"; };
+		DD6015F10000000000000006 /* SwipeWords-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SwipeWords/SwipeWords-NOTICE.txt; sourceTree = "<group>"; };
+		DD6015F10000000000000007 /* KeyboardSwipeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSwipeTests.swift; sourceTree = "<group>"; };
+		DB257A200000000000000012 /* KeyboardEmojiPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardEmojiPicker.swift; sourceTree = "<group>"; };
+		DB257A200000000000000005 /* KeyboardKeyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKeyView.swift; sourceTree = "<group>"; };
+		DB257A200000000000000006 /* KeyboardKeyGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKeyGeometry.swift; sourceTree = "<group>"; };
+		DB257A200000000000000007 /* KeyboardKeyGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKeyGeometryTests.swift; sourceTree = "<group>"; };
+		21DD60AF35D373E1C54DA8A7 /* MyWhisperApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyWhisperApp.swift; sourceTree = "<group>"; };
+		9AB7341CB99DDAA5CA52EC23 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		FAF7AA9058417D529285795E /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
+		C1EAAC110000000000000001 /* Cleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cleanup.swift; sourceTree = "<group>"; };
+		D1C710A90000000000000001 /* DictionaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictionaryStore.swift; sourceTree = "<group>"; };
+		BB11BB22CC33DD44EE55FF01 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
+		BB11BB22CC33DD44EE55FF02 /* Delivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Delivery.swift; sourceTree = "<group>"; };
+		7EB0EE73123791A0202B4796 /* MyWhisper.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyWhisper.entitlements; sourceTree = "<group>"; };
+		658CB18E2E567D501D0E64F8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F32B3BDBD273F3BCD8875B1B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		5A58D92DE956EEA35F378973 /* mywhisper_core.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mywhisper_core.h; sourceTree = "<group>"; };
+		ADFAB3C47FDCEBDD8A00F72E /* libmywhisper_core.xcframework */ = {isa = PBXFileReference; explicitFileType = wrapper.xcframework; path = libmywhisper_core.xcframework; sourceTree = "<group>"; };
+		EC75167B1E2B32413C59E564 /* CoreBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridgeTests.swift; sourceTree = "<group>"; };
+		1F563518FFFD727440F23503 /* SettingsJobsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsJobsTests.swift; sourceTree = "<group>"; };
+		CE1EAA900000000000000001 /* CleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanupTests.swift; sourceTree = "<group>"; };
+		BB11BB22CC33DD44EE55FF04 /* SttPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SttPipelineTests.swift; sourceTree = "<group>"; };
+		E4C4A10000000000000000A1 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		E4C4A10000000000000000B1 /* KeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTests.swift; sourceTree = "<group>"; };
+		CC0100CC0100CC01000001 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
+		CC0100CC0100CC02000001 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		CC0100CC0100CC04000001 /* SetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupTests.swift; sourceTree = "<group>"; };
+		5E77110000000000000001 /* SttSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SttSettingsView.swift; sourceTree = "<group>"; };
+		5E77120000000000000001 /* CleanupSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanupSettingsView.swift; sourceTree = "<group>"; };
+		5E77130000000000000001 /* DictionaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictionaryView.swift; sourceTree = "<group>"; };
+		5E77140000000000000001 /* EntryDialogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryDialogs.swift; sourceTree = "<group>"; };
+		5E77150000000000000001 /* SettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTests.swift; sourceTree = "<group>"; };
+		E2E720B20000000000000001 /* StatsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsStore.swift; sourceTree = "<group>"; };
+		E2E720B20000000000000003 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		E2E720B2000000000000F002 /* HistoryScroller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryScroller.swift; sourceTree = "<group>"; };
+		E2E720B20000000000000005 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
+		CC11CC11CC11CC11CC11CC01 /* SyncDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDiscovery.swift; sourceTree = "<group>"; };
+		CC11CC11CC11CC11CC11CC02 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		CC11CC11CC11CC11CC11CC03 /* SyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTests.swift; sourceTree = "<group>"; };
+		DD0100DD0100DD01000001 /* AppFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppFlow.swift; sourceTree = "<group>"; };
+		EE11000000000000000011 /* WhisperColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperColors.swift; sourceTree = "<group>"; };
+		D37C123420DEAF01000000002 /* WhisperComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperComponents.swift; sourceTree = "<group>"; };
+		DD0100DD0100DD02000001 /* IntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegrationTests.swift; sourceTree = "<group>"; };
+		602A6F78559E7FAC27690B4A /* Tests Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D82908387D374745193668C2 /* MyWhisper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyWhisper.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EE1100000000000000000001 /* MyWhisperKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyWhisperKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		EE1100000000000000000002 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		EE11000000000000000013 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		EE1100000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EE11000000000000000016 /* emoji.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = emoji.json; sourceTree = "<group>"; };
+		8965188E778D2EEAECC16395 /* MyWhisperTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyWhisperTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A55055AA55055055005501 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EE11000000000000000000E6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EE11000000000000000000E5 /* libmywhisper_core.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0C909331FAA822E6377952A7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B4BA9F4546BCCF39C98E2918 /* libmywhisper_core.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		46F8BF07BA88DDEA52A0F103 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1BE13767E67D70533CA84B12 = {
+			isa = PBXGroup;
+			children = (
+				631820A24D0CAC3FCAC2C8BC /* MyWhisper */,
+				EE1100000000000000000004 /* Keyboard */,
+				4625E7473F669A17F3F9CA47 /* MyWhisperTests */,
+				186885C9452190BC9E1949AF /* Libs */,
+				33F9C1A9DA6731C8C06E8090 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		631820A24D0CAC3FCAC2C8BC /* MyWhisper */ = {
+			isa = PBXGroup;
+			children = (
+				21DD60AF35D373E1C54DA8A7 /* MyWhisperApp.swift */,
+				9AB7341CB99DDAA5CA52EC23 /* ContentView.swift */,
+				DD0100DD0100DD01000001 /* AppFlow.swift */,
+				FAF7AA9058417D529285795E /* CoreBridge.swift */,
+				EE11000000000000000000F0 /* ProviderTest.swift */,
+				EE11000000000000000000F2 /* SettingsScreens.swift */,
+				EE11000000000000000000F4 /* Localizable.strings */,
+				C1EAAC110000000000000001 /* Cleanup.swift */,
+				D1C710A90000000000000001 /* DictionaryStore.swift */,
+				BB11BB22CC33DD44EE55FF01 /* Transcription.swift */,
+				BB11BB22CC33DD44EE55FF02 /* Delivery.swift */,
+				E4C4A10000000000000000A1 /* KeychainStore.swift */,
+				CC0100CC0100CC01000001 /* SetupView.swift */,
+				CC0100CC0100CC02000001 /* Theme.swift */,
+				EE11000000000000000011 /* WhisperColors.swift */,
+				D37C123420DEAF01000000002 /* WhisperComponents.swift */,
+				EE11000000000000000013 /* OnboardingView.swift */,
+				5E77110000000000000001 /* SttSettingsView.swift */,
+				5E77120000000000000001 /* CleanupSettingsView.swift */,
+				5E77130000000000000001 /* DictionaryView.swift */,
+				5E77140000000000000001 /* EntryDialogs.swift */,
+				E2E720B20000000000000001 /* StatsStore.swift */,
+				E2E720B20000000000000003 /* HistoryView.swift */,
+				E2E720B2000000000000F002 /* HistoryScroller.swift */,
+				CC11CC11CC11CC11CC11CC01 /* SyncDiscovery.swift */,
+				CC11CC11CC11CC11CC11CC02 /* DevicesView.swift */,
+				A55055AA55055055005501 /* Assets.xcassets */,
+				7EB0EE73123791A0202B4796 /* MyWhisper.entitlements */,
+				658CB18E2E567D501D0E64F8 /* Info.plist */,
+				F32B3BDBD273F3BCD8875B1B /* PrivacyInfo.xcprivacy */,
+			);
+			path = MyWhisper;
+			sourceTree = "<group>";
+		};
+		4625E7473F669A17F3F9CA47 /* MyWhisperTests */ = {
+			isa = PBXGroup;
+			children = (
+				DB257A200000000000000007 /* KeyboardKeyGeometryTests.swift */,
+				DD6015F10000000000000007 /* KeyboardSwipeTests.swift */,
+				EC75167B1E2B32413C59E564 /* CoreBridgeTests.swift */,
+				1F563518FFFD727440F23503 /* SettingsJobsTests.swift */,
+				CE1EAA900000000000000001 /* CleanupTests.swift */,
+				BB11BB22CC33DD44EE55FF04 /* SttPipelineTests.swift */,
+				E4C4A10000000000000000B1 /* KeychainTests.swift */,
+				CC0100CC0100CC04000001 /* SetupTests.swift */,
+				5E77150000000000000001 /* SettingsTests.swift */,
+				E2E720B20000000000000005 /* HistoryTests.swift */,
+				CC11CC11CC11CC11CC11CC03 /* SyncTests.swift */,
+				DD0100DD0100DD02000001 /* IntegrationTests.swift */,
+				602A6F78559E7FAC27690B4A /* Tests Info.plist */,
+			);
+			path = MyWhisperTests;
+			sourceTree = "<group>";
+		};
+		EE1100000000000000000004 /* Keyboard */ = {
+			isa = PBXGroup;
+			children = (
+				EE11000000000000000000E0 /* KeyboardCoreDictation.swift */,
+				EE11000000000000000000D0 /* KeyboardMicPreview.swift */,
+				EE11000000000000000000D1 /* floating-mic-mark.png */,
+				EE11000000000000000000A0 /* KeyboardPreferences.swift */,
+				EE1100000000000000000002 /* KeyboardViewController.swift */,
+				DB257A200000000000000005 /* KeyboardKeyView.swift */,
+				DB257A200000000000000012 /* KeyboardEmojiPicker.swift */,
+				DB257A200000000000000006 /* KeyboardKeyGeometry.swift */,
+				EE1100000000000000000003 /* Info.plist */,
+				EE11000000000000000016 /* emoji.json */,
+				DD6015F1000000000000001D /* KeyboardTextEditing.swift */,
+				DD6015F10000000000000001 /* KeyboardSwipeDecoder.swift */,
+				DD6015F10000000000000002 /* KeyboardSwipeGesture.swift */,
+				DD6015F10000000000000003 /* swipe-en_US.txt */,
+				DD6015F10000000000000004 /* swipe-en_GB.txt */,
+				DD6015F10000000000000005 /* swipe-es.txt */,
+				DD6015F10000000000000006 /* SwipeWords-NOTICE.txt */,
+			);
+			path = Keyboard;
+			sourceTree = "<group>";
+		};
+		186885C9452190BC9E1949AF /* Libs */ = {
+			isa = PBXGroup;
+			children = (
+				5A58D92DE956EEA35F378973 /* mywhisper_core.h */,
+				ADFAB3C47FDCEBDD8A00F72E /* libmywhisper_core.xcframework */,
+			);
+			path = Libs;
+			sourceTree = "<group>";
+		};
+		33F9C1A9DA6731C8C06E8090 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D82908387D374745193668C2 /* MyWhisper.app */,
+				8965188E778D2EEAECC16395 /* MyWhisperTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		82372756D9743AB52A3AF44F /* MyWhisper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 509C5B95DB464DEDA1AC10CC /* Build configuration list for PBXNativeTarget "MyWhisper" */;
+			buildPhases = (
+				84B0EE461E4A38913734693C /* Sources */,
+				0C909331FAA822E6377952A7 /* Frameworks */,
+				234F4E7CACFAA508BC9FF148 /* Resources */,
+				EE110000000000000000000E /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EE110000000000000000000D /* PBXTargetDependency */,
+			);
+			name = MyWhisper;
+			productName = MyWhisper;
+			productReference = D82908387D374745193668C2 /* MyWhisper.app */;
+			productType = "com.apple.product-type.application";
+		};
+		EE1100000000000000000005 /* MyWhisperKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EE1100000000000000000009 /* Build configuration list for PBXNativeTarget "MyWhisperKeyboard" */;
+			buildPhases = (
+				EE1100000000000000000006 /* Sources */,
+				EE11000000000000000000E6 /* Frameworks */,
+				EE1100000000000000000018 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MyWhisperKeyboard;
+			productName = MyWhisperKeyboard;
+			productReference = EE1100000000000000000001 /* MyWhisperKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		78DA65A2C7786A54A5976B57 /* MyWhisperTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 32889B18A03AD5F6476841F7 /* Build configuration list for PBXNativeTarget "MyWhisperTests" */;
+			buildPhases = (
+				D9C79732A6D8F08A153912AB /* Sources */,
+				46F8BF07BA88DDEA52A0F103 /* Frameworks */,
+				EE11000000000000000000C1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7917B6F1DC0FEEABBE126BF7 /* PBXTargetDependency */,
+			);
+			name = MyWhisperTests;
+			productName = MyWhisperTests;
+			productReference = 8965188E778D2EEAECC16395 /* MyWhisperTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9E54FEBF9200AEA4F8A3F04A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					82372756D9743AB52A3AF44F = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					78DA65A2C7786A54A5976B57 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 82372756D9743AB52A3AF44F;
+					};
+				};
+			};
+			buildConfigurationList = AA190AA5C254809DF0CC6E47 /* Build configuration list for PBXProject "MyWhisper" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				es,
+				Base,
+			);
+			mainGroup = 1BE13767E67D70533CA84B12;
+			productRefGroup = 33F9C1A9DA6731C8C06E8090 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				82372756D9743AB52A3AF44F /* MyWhisper */,
+				EE1100000000000000000005 /* MyWhisperKeyboard */,
+				78DA65A2C7786A54A5976B57 /* MyWhisperTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		234F4E7CACFAA508BC9FF148 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D2DCE83303D7ED85DCD61B5 /* PrivacyInfo.xcprivacy in Resources */,
+				A55055AA55055055005502 /* Assets.xcassets in Resources */,
+				EE11000000000000000000F6 /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EE110000000000000000000E /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				EE110000000000000000000F /* MyWhisperKeyboard.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EE1100000000000000000018 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EE11000000000000000017 /* emoji.json in Resources */,
+				EE11000000000000000000D4 /* floating-mic-mark.png in Resources */,
+				DD6015F1000000000000000D /* swipe-en_US.txt in Resources */,
+				DD6015F1000000000000000E /* swipe-en_GB.txt in Resources */,
+				DD6015F1000000000000000F /* swipe-es.txt in Resources */,
+				DD6015F10000000000000010 /* SwipeWords-NOTICE.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EE11000000000000000000C1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EE11000000000000000000C0 /* emoji.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		84B0EE461E4A38913734693C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5F1C0CC30E5D70202DCA2EE4 /* MyWhisperApp.swift in Sources */,
+				E52CBAC9A1DF1CFF99131633 /* ContentView.swift in Sources */,
+				480131A0731D72ABA1949877 /* CoreBridge.swift in Sources */,
+				EE11000000000000000000F1 /* ProviderTest.swift in Sources */,
+				EE11000000000000000000F3 /* SettingsScreens.swift in Sources */,
+				C1EAAC110000000000000002 /* Cleanup.swift in Sources */,
+				D1C710A90000000000000002 /* DictionaryStore.swift in Sources */,
+				AA11BB22CC33DD44EE55FF01 /* Transcription.swift in Sources */,
+				AA11BB22CC33DD44EE55FF02 /* Delivery.swift in Sources */,
+				E4C4A10000000000000000A2 /* KeychainStore.swift in Sources */,
+				CC0100CC0100CC01000002 /* SetupView.swift in Sources */,
+				CC0100CC0100CC02000002 /* Theme.swift in Sources */,
+				5E77110000000000000002 /* SttSettingsView.swift in Sources */,
+				5E77120000000000000002 /* CleanupSettingsView.swift in Sources */,
+				5E77130000000000000002 /* DictionaryView.swift in Sources */,
+				5E77140000000000000002 /* EntryDialogs.swift in Sources */,
+				E2E720B20000000000000002 /* StatsStore.swift in Sources */,
+				E2E720B20000000000000004 /* HistoryView.swift in Sources */,
+				E2E720B2000000000000F001 /* HistoryScroller.swift in Sources */,
+				CC11CC11CC11CC11CC11CC04 /* SyncDiscovery.swift in Sources */,
+				CC11CC11CC11CC11CC11CC05 /* DevicesView.swift in Sources */,
+				DD0100DD0100DD01000002 /* AppFlow.swift in Sources */,
+				EE11000000000000000000A1 /* KeyboardPreferences.swift in Sources */,
+				EE11000000000000000012 /* OnboardingView.swift in Sources */,
+				EE11000000000000000010 /* WhisperColors.swift in Sources */,
+				D37C123420DEAF01000000001 /* WhisperComponents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EE1100000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EE11000000000000000000E1 /* KeyboardCoreDictation.swift in Sources */,
+				EE11000000000000000000E2 /* CoreBridge.swift in Sources */,
+				EE11000000000000000000E3 /* KeychainStore.swift in Sources */,
+				EE11000000000000000000E4 /* Transcription.swift in Sources */,
+				EE11000000000000000000D2 /* KeyboardMicPreview.swift in Sources */,
+				EE11000000000000000000A2 /* KeyboardPreferences.swift in Sources */,
+				EE1100000000000000000008 /* KeyboardViewController.swift in Sources */,
+				DB257A200000000000000001 /* KeyboardKeyView.swift in Sources */,
+				DB257A200000000000000002 /* KeyboardKeyGeometry.swift in Sources */,
+				DD6015F1000000000000001E /* KeyboardTextEditing.swift in Sources */,
+				DD6015F1000000000000000B /* KeyboardSwipeDecoder.swift in Sources */,
+				DD6015F1000000000000000C /* KeyboardSwipeGesture.swift in Sources */,
+				DB257A200000000000000010 /* KeyboardEmojiPicker.swift in Sources */,
+				EE1100000000000000000078 /* affentry.cxx in Sources */,
+				EE1100000000000000000079 /* affixmgr.cxx in Sources */,
+				EE110000000000000000007A /* csutil.cxx in Sources */,
+				EE110000000000000000007B /* filemgr.cxx in Sources */,
+				EE110000000000000000007C /* hashmgr.cxx in Sources */,
+				EE110000000000000000007E /* phonet.cxx in Sources */,
+				EE110000000000000000007F /* replist.cxx in Sources */,
+				EE1100000000000000000080 /* suggestmgr.cxx in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D9C79732A6D8F08A153912AB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DB257A200000000000000003 /* KeyboardKeyGeometry.swift in Sources */,
+				DD6015F1000000000000001F /* KeyboardTextEditing.swift in Sources */,
+				DD6015F10000000000000015 /* KeyboardSwipeDecoder.swift in Sources */,
+				DD6015F10000000000000016 /* KeyboardSwipeGesture.swift in Sources */,
+				DD6015F10000000000000011 /* KeyboardSwipeTests.swift in Sources */,
+				DB257A200000000000000004 /* KeyboardKeyGeometryTests.swift in Sources */,
+				DB257A200000000000000008 /* KeyboardKeyView.swift in Sources */,
+				EE11000000000000000000D3 /* KeyboardMicPreview.swift in Sources */,
+				EE11000000000000000000A3 /* KeyboardPreferences.swift in Sources */,
+				DB257A200000000000000009 /* KeyboardViewController.swift in Sources */,
+				DB257A200000000000000011 /* KeyboardEmojiPicker.swift in Sources */,
+				2D3275124A5A3FCA7E1F8CAD /* CoreBridgeTests.swift in Sources */,
+				85252389B093CE46404738B4 /* SettingsJobsTests.swift in Sources */,
+				CE1EAA900000000000000002 /* CleanupTests.swift in Sources */,
+				AA11BB22CC33DD44EE55FF04 /* SttPipelineTests.swift in Sources */,
+				E4C4A10000000000000000B2 /* KeychainTests.swift in Sources */,
+				CC0100CC0100CC04000002 /* SetupTests.swift in Sources */,
+				5E77150000000000000002 /* SettingsTests.swift in Sources */,
+				E2E720B20000000000000006 /* HistoryTests.swift in Sources */,
+				CC11CC11CC11CC11CC11CC06 /* SyncTests.swift in Sources */,
+				DD0100DD0100DD02000002 /* IntegrationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		EE110000000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EE1100000000000000000005 /* MyWhisperKeyboard */;
+			targetProxy = EE110000000000000000000C /* PBXContainerItemProxy */;
+		};
+		7917B6F1DC0FEEABBE126BF7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 82372756D9743AB52A3AF44F /* MyWhisper */;
+			targetProxy = 8DCCA0E2D1DC0FE1F5BA8369 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		EE11000000000000000000F4 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				EE11000000000000000000F5 /* es */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		A7C887E9DA81A62A558B473E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.9.0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		FD887BAA76E250511B9CCED1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.9.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		EE110000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = Keyboard/Keyboard.entitlements;
+				INFOPLIST_FILE = Keyboard/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mywhisper.mobile.keyboard;
+				PRODUCT_NAME = MyWhisperKeyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		DC77B2482CB5BC00ADF1F4BC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MyWhisper/MyWhisper.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_TESTABILITY = YES;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Libs",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MyWhisper/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mywhisper.mobile;
+				PRODUCT_NAME = MyWhisper;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		EE110000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				CODE_SIGN_ENTITLEMENTS = Keyboard/Keyboard.entitlements;
+				INFOPLIST_FILE = Keyboard/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mywhisper.mobile.keyboard;
+				PRODUCT_NAME = MyWhisperKeyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		DEDA658B833B862DC30C3BB0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MyWhisper/MyWhisper.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Libs",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MyWhisper/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mywhisper.mobile;
+				PRODUCT_NAME = MyWhisper;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		31D75645CDB0EA7DE45E82BF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MyWhisperTests/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mywhisper.mobile.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MyWhisper.app/MyWhisper";
+			};
+			name = Debug;
+		};
+		84A6C565C248E9891B4F1DE5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MyWhisperTests/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mywhisper.mobile.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MyWhisper.app/MyWhisper";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA190AA5C254809DF0CC6E47 /* Build configuration list for PBXProject "MyWhisper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A7C887E9DA81A62A558B473E /* Debug */,
+				FD887BAA76E250511B9CCED1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		509C5B95DB464DEDA1AC10CC /* Build configuration list for PBXNativeTarget "MyWhisper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DC77B2482CB5BC00ADF1F4BC /* Debug */,
+				DEDA658B833B862DC30C3BB0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EE1100000000000000000009 /* Build configuration list for PBXNativeTarget "MyWhisperKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE110000000000000000000A /* Debug */,
+				EE110000000000000000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		32889B18A03AD5F6476841F7 /* Build configuration list for PBXNativeTarget "MyWhisperTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				31D75645CDB0EA7DE45E82BF /* Debug */,
+				84A6C565C248E9891B4F1DE5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9E54FEBF9200AEA4F8A3F04A /* Project object */;
+}
