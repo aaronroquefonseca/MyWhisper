@@ -40,34 +40,43 @@ flake subdirectory. Linux release preparation and the current GUI updater
 use the GitHub Latest endpoint. The Arch installer also accepts an explicit
 stable version and still validates the asset digest before installing.
 
-## Before enabling mobile publishing
+## Cutover
 
-1. Publish and verify a stable Linux release containing the updated GUI
-   check. Verify the Latest endpoint and test upgrades on an older Arch
-   install, plus a Nix build from `?dir=apps/linux/packaging/nixos`. Older Linux GUIs use
+1. **Merge.** The "Protect Main Branch" ruleset allows only squash merges,
+   which would flatten the mobile history. Add `merge` to its allowed merge
+   methods, merge with a merge commit, then restore squash only.
+2. **Linux release.** Publish a stable Linux release containing the updated
+   GUI check before any mobile release. Verify the Latest endpoint and test
+   upgrades on an older Arch install, plus a Nix build from
+   `?dir=apps/linux/packaging/nixos`. Linux 0.9.4 and older use
    `gh release list --limit 1`, which sorts by creation time and can miss the
-   Linux update banner once newer mobile releases appear. Users on those
-   builds can upgrade through `packaging/arch/update.sh` (`apps/linux/packaging/arch/update.sh` from now on) (or their Nix input)
-   even if the banner is missing. Keep mobile releases on the old host for
-   as long as those GUIs must continue to discover updates themselves.
-2. Verify repository visibility and download URLs. Android fetches its
-   runtime pack without GitHub credentials. A private flagship release URL
-   cannot serve that download. Establish and test a public runtime host
-   before enabling Android publication if the flagship stays private. Check
-   APK, IPA, and historical mobile download links from the intended audience.
-3. Verify the Android signer's certificate against a published APK. Preserve
-   `com.mywhisper.mobile`, use a new stable version name, and bump
-   `mywhisper.versionCode` above the old repository's release number before
-   the first flagship nightly. Confirm the R2 listing and upload paths, and
-   the F-Droid publish workflow dispatch. Coordinate the switch so one
-   workflow owns nightly uploads at a time.
-4. Run the iOS Xcode suite and test unsigned IPA sideloading over the existing
-   app. Preserve app and keyboard bundle IDs, the App Group, and their
-   entitlements. Advance the marketing and build versions for a new release.
-5. Check required GitHub status rules against path-filtered workflows so
-   platform-only and docs-only changes can merge after their applicable
-   checks pass. Confirm distribution license coverage for the imported mobile
-   source and bundled assets before publication.
+   update banner once newer mobile releases appear. Those users can still
+   upgrade through `apps/linux/packaging/arch/update.sh` or their Nix input.
+3. **Website.** After that release, set **Settings → Pages → Source** to
+   **GitHub Actions** and run the **Website** workflow. Until then its run on
+   `main` fails, which is harmless.
+4. **Secrets.** Add these Actions secrets, which exist only in MyWhisperMobile:
+   `MYWHISPER_KEYSTORE_B64`, `MYWHISPER_KEYSTORE_PASSWORD`,
+   `MYWHISPER_KEY_ALIAS`, `MYWHISPER_KEY_PASSWORD`, `R2_ACCOUNT_ID`,
+   `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and
+   `FDROID_DISPATCH_TOKEN` (fine-grained: `fdroid` repository only, Actions
+   read/write; it expires).
+5. **Android.** Verify the signer's certificate against a published APK and
+   preserve `com.mywhisper.mobile`. `mywhisper.versionCode` must stay above
+   55, the last release number of the old repository: nightly numbering
+   restarts here, and lower version codes never reach existing installs.
+   Then set the variable `MYWHISPER_ANDROID_RELEASES_ENABLED=true`. Only one
+   repository may publish nightlies at a time.
+6. **iOS.** Run the Xcode suite and test unsigned IPA sideloading over the
+   existing app. Preserve app and keyboard bundle IDs, the App Group, and
+   their entitlements. Advance the marketing and build versions, then set
+   `MYWHISPER_IOS_RELEASES_ENABLED=true`.
+7. **Links.** Once each app has a release here, update the download links in
+   the website and app READMEs, and the F-Droid metadata.
+8. **Old repository.** Move its open issues here, then archive it.
+
+The repository must stay public: Android fetches its runtime pack from
+releases without GitHub credentials.
 
 ## Cross-device sync acceptance
 

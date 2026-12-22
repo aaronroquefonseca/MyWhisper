@@ -2,7 +2,7 @@
 //!
 //! Same engine, same `{ok, data?, error?}` envelope semantics as the
 //! JNI bridge in `lib.rs` — different shell: C strings over
-//! `extern "C"` instead of JNI handles. Swift (`ios/CoreBridge.swift`)
+//! `extern "C"` instead of JNI handles. Swift (`apps/ios/MyWhisper/CoreBridge.swift`)
 //! calls these through the xcframework built by
 //! `core/scripts/build-core-ios.sh`.
 //!

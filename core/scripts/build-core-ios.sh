@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build mywhisper-core for iOS and stage an .xcframework into ios/Libs.
+# Build mywhisper-core for iOS and stage an .xcframework into apps/ios/Libs.
 # Mirrors core/scripts/build-core.sh (Android): same release profile, same
 # plaintext-bundled rusqlite (see core/Cargo.toml IOS PORT note).
 #
 # Output:
-#   ios/Libs/libmywhisper_core.xcframework  (device arm64 + sim slice)
-# Input (committed): ios/Libs/mywhisper_core.h — the C header the Swift
-# bridge (`ios/MyWhisper/CoreBridge.swift`) calls through. It is the
+#   apps/ios/Libs/libmywhisper_core.xcframework  (device arm64 + sim slice)
+# Input (committed): apps/ios/Libs/mywhisper_core.h — the C header the Swift
+# bridge (`apps/ios/MyWhisper/CoreBridge.swift`) calls through. It is the
 # header leg of the xcframework and doubles as the Xcode import.
 #
 # Requires a Mac with the iOS targets installed:
