@@ -2,7 +2,7 @@ import XCTest
 @testable import MyWhisper
 
 /// STT pipeline tests: cancel-supersede, tail capture, error-mapping
-/// table (Android-exact surface filter), Local-skip/Gemini copy,
+/// table (Android-exact surface filter), Local-skip copy,
 /// CoreError/NSError branches, render mapping, es twins, envelope error
 /// parsing, delivery guards.
 ///
@@ -224,7 +224,7 @@ final class SttPipelineTests: XCTestCase {
                 true
             ),
             ("Entry: on-device inference not supported yet (mobile v1 is server-only)", .localSkipped, true),
-            ("Gemini cloud STT not implemented on mobile yet", .geminiUnsupported, true),
+            ("Gemini: server 403 Forbidden: bad key", .auth, true),
         ]
         for item in cases {
             let failure = mapSttError(item.raw)
@@ -303,10 +303,9 @@ final class SttPipelineTests: XCTestCase {
         XCTAssertNotEqual(SttStrings.spanish.emptyHint, SttStrings.english.emptyHint)
         XCTAssertNotEqual(SttStrings.spanish.copy, SttStrings.english.copy)
         XCTAssertNotEqual(SttStrings.spanish.localSkipped, SttStrings.english.localSkipped)
-        XCTAssertNotEqual(SttStrings.spanish.geminiUnsupported, SttStrings.english.geminiUnsupported)
     }
 
-    // MARK: - Local-skip + Gemini copy (Android strings)
+    // MARK: - Local-skip copy (Android strings)
 
     func testLocalSkipCopyMatchesAndroidChainSub() {
         // Skip clause of Android stt_chain_sub (PR #40 Local-enablement).
@@ -327,16 +326,6 @@ final class SttPipelineTests: XCTestCase {
         XCTAssertEqual(spanish.category, .localSkipped)
         XCTAssertEqual(spanish.userMessage, localSkippedCopyEs)
         XCTAssertEqual(spanish.raw, failure.raw, "locale changes copy only, never category or raw")
-    }
-
-    func testGeminiCopyMatchesAndroid() {
-        XCTAssertEqual(geminiUnsupportedCopy, "Gemini speech is not implemented in this build yet.")
-        XCTAssertEqual(geminiUnsupportedCopyEs, "La voz de Gemini aún no está disponible en esta versión.")
-        let failure = mapSttError("Gemini cloud STT not implemented on mobile yet")
-        XCTAssertEqual(failure.category, .geminiUnsupported)
-        XCTAssertEqual(failure.userMessage, geminiUnsupportedCopy)
-        let spanish = mapSttError("Gemini cloud STT not implemented on mobile yet", languageCode: "es")
-        XCTAssertEqual(spanish.userMessage, geminiUnsupportedCopyEs)
     }
 
     func testRoutineDropLocaleRoutesEmptyHint() {

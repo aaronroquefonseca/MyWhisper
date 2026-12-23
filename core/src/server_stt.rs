@@ -10,7 +10,7 @@
 //!   `[rate u32 LE][frames u32 LE][f32 LE…]`, single JSON reply.
 //! - Cloud OpenAI/Groq/Mistral → same OpenAI-compatible endpoint on the
 //!   vendor base URL. Deepgram → `POST {base}/v1/listen` (audio/wav).
-//!   Gemini → not implemented yet (explicit error).
+//!   Gemini → `POST {base}/v1beta/models/{model}:generateContent` (inline WAV).
 //!
 //! Chain semantics mirror desktop `plans_for`: entries in order, first
 //! success wins, per-entry errors collected. `Local` entries are skipped
@@ -439,6 +439,82 @@ fn post_deepgram(
         })
 }
 
+fn gemini_transcription_body(
+    language: &str,
+    prompt: Option<&str>,
+    wav: &[u8],
+) -> serde_json::Value {
+    use base64::Engine as _;
+    let language = language.trim();
+    let mut instructions = if language.is_empty() || language == "auto" {
+        "Transcribe this audio exactly. Return only the transcription, no commentary.".to_string()
+    } else {
+        format!(
+            "Transcribe this {language} audio exactly. Return only the transcription, no commentary."
+        )
+    };
+    if let Some(hints) = prompt.filter(|p| !p.is_empty()) {
+        instructions.push_str("\nSpelling hints (use only when spoken in the audio): ");
+        instructions.push_str(hints);
+    }
+    serde_json::json!({
+        "contents": [{
+            "parts": [
+                {"text": instructions},
+                {"inline_data": {
+                    "mime_type": "audio/wav",
+                    "data": base64::engine::general_purpose::STANDARD.encode(wav),
+                }},
+            ],
+        }],
+        "generationConfig": {"temperature": 0.0},
+    })
+}
+
+/// shortcut: the audio travels inside the request, which Gemini caps at 20 MB
+/// (about 7 minutes); use its Files API if longer dictations need Gemini.
+fn post_gemini(
+    base: &str,
+    api_key: &str,
+    model: &str,
+    language: &str,
+    prompt: Option<&str>,
+    wav: &[u8],
+) -> Result<String, String> {
+    let base = if base.trim().is_empty() {
+        "https://generativelanguage.googleapis.com"
+    } else {
+        base.trim().trim_end_matches('/')
+    };
+    let model = if model.trim().is_empty() {
+        "gemini-3.8-flash"
+    } else {
+        model.trim()
+    };
+    let client = crate::tls::blocking_client()?
+        .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
+        .build()
+        .map_err(|e| format!("http client: {e}"))?;
+    let resp = client
+        .post(format!("{base}/v1beta/models/{model}:generateContent"))
+        .header("x-goog-api-key", api_key.trim())
+        .json(&gemini_transcription_body(language, prompt, wav))
+        .send()
+        .map_err(|e| format!("request: {e:?}"))?;
+    let status = resp.status();
+    let body = capped_text(resp, "gemini transcription")?;
+    if !status.is_success() {
+        return Err(format!(
+            "server {status}: {}",
+            body.chars().take(300).collect::<String>()
+        ));
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("parse json: {e}"))?;
+    Ok(gemini_answer(&v)?.trim().to_string())
+}
+
 fn reply_text(msg: &str) -> Option<(String, bool)> {
     let v: serde_json::Value = serde_json::from_str(msg).ok()?;
     let text = v
@@ -584,7 +660,20 @@ fn transcribe_entry(
         SttEntryKind::Cloud => {
             let provider = entry.provider.trim();
             match provider.to_ascii_lowercase().as_str() {
-                "gemini" => Err("Gemini cloud STT not implemented on mobile yet".to_string()),
+                "gemini" => {
+                    let text = post_gemini(
+                        &entry.url,
+                        &entry.api_key,
+                        &entry.model,
+                        &stt.language,
+                        prompt.as_deref(),
+                        wav,
+                    )?;
+                    Ok(Transcript {
+                        text,
+                        engine: "gemini".to_string(),
+                    })
+                }
                 "deepgram" => {
                     let text = post_deepgram(
                         &entry.url,
@@ -2090,6 +2179,40 @@ mod tests {
         srv_b.join().unwrap();
         assert_eq!(hits_a.load(Ordering::SeqCst), 1);
         assert_eq!(hits_b.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn gemini_entry_transcribes_and_reports_errors() {
+        let (url, hits, srv) = stub_server(
+            r#"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":" hola José\n"}]}}]}"#,
+        );
+        let mut entry = self_hosted_entry("Gemini", &url);
+        entry.kind = SttEntryKind::Cloud;
+        entry.provider = "Gemini".to_string();
+        let got = transcribe_entry(&entry, &stt_auto(vec![], false), b"wav", &[], &[]).unwrap();
+        srv.join().unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(got.text, "hola José");
+
+        let (url, _, srv) = stub_server(r#"{"candidates":[{"finishReason":"MAX_TOKENS"}]}"#);
+        entry.url = url;
+        assert!(transcribe_entry(&entry, &stt_auto(vec![], false), b"wav", &[], &[]).is_err());
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn gemini_body_carries_audio_language_and_dictionary() {
+        let body = gemini_transcription_body("es", Some("José"), b"audio");
+        let text = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
+        assert!(text.contains("this es audio"));
+        assert!(text.ends_with("(use only when spoken in the audio): José"));
+        assert_eq!(
+            body["contents"][0]["parts"][1]["inline_data"]["data"],
+            "YXVkaW8="
+        );
+        let plain = gemini_transcription_body("auto", None, b"");
+        let text = plain["contents"][0]["parts"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("auto") && !text.contains("Spelling hints"));
     }
 
     #[test]

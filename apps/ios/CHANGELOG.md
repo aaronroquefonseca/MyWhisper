@@ -2,6 +2,11 @@
 
 All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 
+## [Unreleased]
+
+### Added
+- Gemini speech recognition: a Gemini entry in the speech providers now transcribes with your own API key. Before, it always failed.
+
 ## [0.9.1] - 2026-12-23
 
 ### Added

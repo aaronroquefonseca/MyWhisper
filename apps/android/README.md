@@ -22,7 +22,7 @@ Or download an APK from [GitHub Releases](https://github.com/aaronroquefonseca/M
   (~17 MB) downloads with the first model you pick, so the APK stays small
   for everyone.
 - **Nightly**: built from every change on `main`
-  ([rolling prerelease](https://github.com/aaronroquefonseca/MyWhisperMobile/releases/tag/nightly)).
+  ([rolling prerelease](https://github.com/aaronroquefonseca/MyWhisper/releases/tag/nightly)).
   On F-Droid, enable beta updates for MyWhisper to get them.
 
 Stable and nightly are the same app, so you can switch between them by
