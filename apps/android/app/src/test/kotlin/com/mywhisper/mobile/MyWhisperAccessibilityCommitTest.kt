@@ -1,5 +1,6 @@
 package com.mywhisper.mobile
 
+import android.view.accessibility.AccessibilityEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -215,6 +216,19 @@ class MyWhisperAccessibilityCommitTest {
         )
         assertTrue(ok)
         assertEquals(listOf("publish", "paste", "clear"), calls)
+    }
+
+    @Test
+    fun waitingDictation_goesOnlyToAPickedTextField() {
+        val clicked = AccessibilityEvent.TYPE_VIEW_CLICKED
+        val focused = AccessibilityEvent.TYPE_VIEW_FOCUSED
+        assertTrue(MyWhisperAccessibility.isFieldPick(clicked, editable = true, password = false))
+        assertTrue(MyWhisperAccessibility.isFieldPick(focused, editable = true, password = false))
+        assertFalse(MyWhisperAccessibility.isFieldPick(clicked, editable = false, password = false))
+        assertFalse(MyWhisperAccessibility.isFieldPick(clicked, editable = true, password = true))
+        // Typing or a page update is not a pick.
+        assertFalse(MyWhisperAccessibility.isFieldPick(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, editable = true, password = false))
+        assertFalse(MyWhisperAccessibility.isFieldPick(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, editable = true, password = false))
     }
 
     private fun occurrences(haystack: String, needle: String): Int =

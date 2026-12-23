@@ -132,6 +132,17 @@ class OverlayService : Service(), Dictation.Listener {
     private var surfaceTarget = -1f
     private var surfaceOffsetTarget = 0f
     private val pendingDelivery = java.util.concurrent.atomic.AtomicInteger(0)
+    // Dictation that had no field to go to; main thread only.
+    private var retryText: String? = null
+    private val retryInsert = Runnable {
+        val text = retryText
+        endRetry()
+        if (text != null) deliver(text, MyWhisperAccessibility.focusedEditor())
+    }
+    private val retryExpired = Runnable {
+        endRetry()
+        showToast(getString(R.string.float_not_inserted), Toast.LENGTH_LONG)
+    }
     private val shrinkIdle = Runnable {
         shrinkScheduled = false
         idleElapsed = true
@@ -697,6 +708,7 @@ class OverlayService : Service(), Dictation.Listener {
                 }
                 // Bind the utterance to the field it was started in; delivery refuses any other.
                 boundEditor = MyWhisperAccessibility.focusedEditor()
+                mainHandler.post { endRetry() }
                 try {
                     // Promote synchronously from the user's visible bubble gesture,
                     // before AudioRecord starts. Idle boot readiness needs no mic type.
@@ -2274,27 +2286,13 @@ class OverlayService : Service(), Dictation.Listener {
                 }
                 val result = MyWhisperAccessibility.commit(t, bound)
                 android.util.Log.i("MwFloat", "deliver commit result=$result")
-                if (result == MyWhisperAccessibility.Commit.MOVED) {
-                    showToast(getString(R.string.float_field_changed), Toast.LENGTH_LONG)
-                } else if (result == MyWhisperAccessibility.Commit.FAILED) {
-                    // Toast must run on the main thread (this is a worker).
+                if (result != MyWhisperAccessibility.Commit.OK) {
                     // a11y off is a configuration failure, not a missing
                     // field: say which one so the fix is obvious.
                     val a11yOff = !MyWhisperAccessibility.isOn(this)
                     android.util.Log.i("MwFloat", "deliver fail a11yOff=$a11yOff")
-                    mainHandler.post {
-                        try {
-                            Toast.makeText(
-                                this,
-                                getString(
-                                    if (a11yOff) R.string.float_need_a11y
-                                    else R.string.float_no_field,
-                                ),
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        } catch (_: Exception) {
-                        }
-                    }
+                    if (a11yOff) showToast(getString(R.string.float_need_a11y), Toast.LENGTH_LONG)
+                    else mainHandler.post { offerRetry(t) }
                 }
             } finally {
                 pendingDelivery.decrementAndGet()
@@ -2303,7 +2301,30 @@ class OverlayService : Service(), Dictation.Listener {
         }
     }
 
+    /** Nothing was inserted: give the user [INSERT_RETRY_MS] to tap the field that should get [text]. */
+    private fun offerRetry(text: String) {
+        endRetry()
+        if (!foregrounded) return
+        retryText = text
+        MyWhisperAccessibility.onFieldPicked = {
+            // One tap sends focus and click events; insert once, after focus and the keyboard settle.
+            mainHandler.removeCallbacks(retryExpired)
+            mainHandler.removeCallbacks(retryInsert)
+            mainHandler.postDelayed(retryInsert, INSERT_SETTLE_MS)
+        }
+        mainHandler.postDelayed(retryExpired, INSERT_RETRY_MS)
+        showToast(getString(R.string.float_tap_field), Toast.LENGTH_LONG)
+    }
+
+    private fun endRetry() {
+        mainHandler.removeCallbacks(retryExpired)
+        mainHandler.removeCallbacks(retryInsert)
+        MyWhisperAccessibility.onFieldPicked = null
+        retryText = null
+    }
+
     override fun onDestroy() {
+        endRetry()
         mainHandler.removeCallbacks(snoozeEnd)
         foregrounded = false
         NotifPolicy.UnifiedState.floatActive = false
@@ -2327,6 +2348,10 @@ class OverlayService : Service(), Dictation.Listener {
 internal fun shouldSurfaceError(msg: String): Boolean =
     !msg.contains("too short") && !msg.contains("silence") &&
         !msg.contains("empty transcript")
+
+/** How long a dictation with no field waits for the user to tap one. */
+internal const val INSERT_RETRY_MS = 5000L
+internal const val INSERT_SETTLE_MS = 300L
 
 /** Logcat line for bubble failures (unit-testable; toast truncates). */
 internal fun onErrorLogMessage(msg: String): String = "onError: $msg"

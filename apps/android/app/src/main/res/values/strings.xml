@@ -114,8 +114,8 @@
     <string name="float_drag_handle">Drag handle — move floating button, pull down to cancel</string>
     <string name="float_stop">Cancel — discard dictation</string>
     <string name="float_processing">Transcribing…</string>
-    <string name="float_no_field">No editable field focused — open one and dictate again</string>
-    <string name="float_field_changed">Field changed while processing — dictation not inserted</string>
+    <string name="float_tap_field">Tap a text field to insert your dictation</string>
+    <string name="float_not_inserted">Dictation not inserted. If history is on, copy it from Activity</string>
     <string name="float_need_a11y">Turn on the MyWhisper dictation service — Setup → Floating button</string>
     <string name="a11y_desc">Commits floating button dictations into the focused text field.</string>
     <string name="setup_theme">Theme</string>
