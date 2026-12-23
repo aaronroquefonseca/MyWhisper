@@ -12,6 +12,7 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 24px; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 body {
   margin: 0; background: var(--bg); color: var(--fg); -webkit-font-smoothing: antialiased;
   font: 400 1.0625rem/1.5 "Schibsted Grotesk", system-ui, sans-serif;
@@ -75,7 +76,7 @@ h3 { font-size: 1.5rem; line-height: 1.15; letter-spacing: -.02em; }
 .pause:hover { color: var(--fg); }
 
 /* Section headings */
-main > section + section:not(.tiles) { padding-top: 128px; }
+main > section + section:not(.tiles) { padding-top: 128px; scroll-margin-top: -64px; } /* land near the heading, not the gap above it */
 .head { display: grid; grid-template-columns: 7fr 4fr; gap: 20px 64px; align-items: end; margin-bottom: 40px; }
 .head h2 { font-size: clamp(2.2rem, 4.4vw, 3.9rem); letter-spacing: -.038em; line-height: 1; }
 .head p { color: var(--muted); font-size: 1.125rem; }
@@ -123,7 +124,7 @@ main > section + section:not(.tiles) { padding-top: 128px; }
   .keys { gap: 34px; }
   .soon > * { grid-column: 1 / -1; }
   .top nav a:not(.button) { display: none; }
-  main > section + section:not(.tiles) { padding-top: 88px; }
+  main > section + section:not(.tiles) { padding-top: 88px; scroll-margin-top: -40px; }
 }
 @media (max-width: 700px) { .phone-tile { grid-column: 1 / -1; } }
 @media (max-width: 560px) {
