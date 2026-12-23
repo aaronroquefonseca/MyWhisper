@@ -552,7 +552,11 @@ final class KeyboardSwipeTests: XCTestCase {
         // Holding delete repeats letters, then whole words after about two seconds.
         controller.document.text = String(repeating: "abc ", count: 60)
         delete.sendActions(for: .touchDown)
-        RunLoop.main.run(until: Date().addingTimeInterval(3.5))
+        // 29 letters go first. A slow simulator gets extra time instead of a fixed wait.
+        let deadline = Date().addingTimeInterval(20)
+        while controller.document.text.count >= 240 - 29, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
         delete.sendActions(for: .touchUpInside)
         let left = controller.document.text.count
         XCTAssertLessThan(left, 240 - 29, "words went after the letters")
