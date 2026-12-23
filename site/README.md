@@ -23,6 +23,9 @@ cached files from two versions.
   were checked against real captures with a pixel diff; the iPhone keyboard has
   no capture to compare with yet. `ui-kits/android/` has an unlinked gallery page.
 - Copy follows the main README: no slogans, no first person, no speech model names.
+- Sync between desktop and phone is the main difference from other dictation apps,
+  so it comes right after the demos. Claim only what works today.
+- Nothing loads from other hosts: fonts are in `assets/fonts/`.
 
 ```
 site/
@@ -42,12 +45,14 @@ site/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header
     ├── og.png                   1200×630 social card
-    └── shots/linux-providers.webp   crop of the `ui_preview` example's Providers page
+    ├── fonts/                   the four fonts, their CSS and licence
+    └── shots/                   crops of real screens: `linux-*` from the `ui_preview`
+                                 example, `android-dictionary` from an emulator. The two
+                                 dictionaries must list the same words.
 ```
 
 `mw-chat.css` is a web rebuild of a Google Messages capture (1080×582 px at
-2.625 px/dp). Set `data-typed` on it to show the dictated reply. If you change
-any of its strings, update the `text=` list on the Google Sans font link. The
+2.625 px/dp). Set `data-typed` on it to show the dictated reply. The
 button center is (983.5, 280.5) px of that box (`.an-chat .mw-float` in `scenes.css`).
 
 ## Renaming the product

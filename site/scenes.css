@@ -27,7 +27,7 @@
 .ph { position: absolute; inset: auto 0 0; }
 .scene.android .ph { --su: calc(100cqw / 411.4286); }
 .scene.iphone .ph { --su: calc(100cqw / 402); }
-.an-head { --su: calc(100cqw / 411.4286); position: absolute; inset: 0 0 auto; height: calc(64 * var(--su)); padding: calc(10 * var(--su)) calc(16 * var(--su)) 0; display: flex; align-items: center; gap: calc(14 * var(--su));
+.an-head { --su: calc(100cqw / 411.4286); position: absolute; z-index: 1; inset: 0 0 auto; height: calc(64 * var(--su)); padding: calc(10 * var(--su)) calc(16 * var(--su)) 0; display: flex; align-items: center; gap: calc(14 * var(--su));
   background: #1f2123; color: #e2e2e9; font: 400 calc(18 * var(--su))/1 'Google Sans', Roboto, system-ui, sans-serif; }
 .an-head svg { width: calc(22 * var(--su)); fill: currentColor; }
 .an-head i { width: calc(36 * var(--su)); height: calc(36 * var(--su)); border-radius: 50%; background: #ff63b8; }
@@ -36,7 +36,9 @@
 .ip-head svg { position: absolute; left: calc(12 * var(--su)); top: calc(40 * var(--su)); width: calc(26 * var(--su)); fill: none; stroke: #0a7aff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .ip-head i { width: calc(48 * var(--su)); height: calc(48 * var(--su)); border-radius: 50%; background: linear-gradient(#a5abb8, #858b98); color: #fff; font: 500 calc(24 * var(--su))/1 -apple-system, Inter, sans-serif; display: grid; place-items: center; }
 .an-chat { position: relative; aspect-ratio: 1080 / 582; }
-.an-chat .mw-chat { position: absolute; inset: 0; }
+.an-chat .mw-chat { position: absolute; inset: 0; overflow: visible; }
+/* Scrolled up behind the header, so the button doesn't cover the message. */
+.an-chat .mc-scroll { translate: 0 calc((var(--lift) + 74) * -1 * var(--dp)); }
 /* The app docks the button at (983.5, 280.5) px of the 1080 px wide capture. */
 .an-chat .mw-float { position: absolute; left: 91.06%; top: 48.2%; translate: -50% -50%; --mw-dp: var(--su); }
 /* Gboard, measured from docs/screenshots/pill-ready.png (1.3125 px per dp) */
