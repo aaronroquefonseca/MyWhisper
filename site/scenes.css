@@ -1,0 +1,74 @@
+/*
+  Live scenes for the three apps: a desktop, an Android phone and an iPhone.
+  The MyWhisper parts are the rebuilds in ui-kits/; what surrounds them is a
+  plain text window and a chat. Markup and playback: scenes.js.
+  Each scene scales with its box: 1 --su = 1 unit of the scene's own width.
+*/
+.scene { container-type: inline-size; position: relative; overflow: hidden; }
+.scene * { box-sizing: border-box; }
+.scene p { margin: 0; }
+.scene svg { display: block; }
+
+/* Desktop, 960 units wide */
+.scene.desktop { background: var(--wall, linear-gradient(160deg, #25455f, #142234)); }
+.dk { --su: calc(100cqw / 960); position: absolute; inset: 0; font: 400 calc(19 * var(--su))/1.55 Inter, system-ui, sans-serif; color: #202631; text-align: left; letter-spacing: normal; }
+.dk-window { position: absolute; left: 50%; top: calc(70 * var(--su)); translate: -50% 0; width: calc(700 * var(--su)); height: calc(270 * var(--su));
+  background: #fff; border-radius: calc(14 * var(--su)); box-shadow: 0 calc(24 * var(--su)) calc(60 * var(--su)) rgb(5 14 24 / .35); }
+.dk-bar { height: calc(46 * var(--su)); border-bottom: 1px solid #e6e9ee; display: grid; place-items: center; position: relative; font-size: calc(15 * var(--su)); font-weight: 600; color: #4a5361; }
+.dk-bar svg { position: absolute; right: calc(16 * var(--su)); width: calc(16 * var(--su)); stroke: #6a7382; stroke-width: 2; fill: none; }
+.dk-text { padding: calc(28 * var(--su)) calc(34 * var(--su)); }
+.dk-pill { position: absolute; left: 50%; bottom: calc(30 * var(--su)); translate: -50% 0; --px: calc(1.5 * var(--su)); }
+.type-caret { display: inline-block; width: .09em; height: 1.15em; margin-left: .06em; vertical-align: -.2em; background: currentColor; animation: type-blink 1.1s steps(1) infinite; }
+@keyframes type-blink { 50% { opacity: 0; } }
+
+/* Phones: 411 dp (Android) and 402 pt (iPhone) wide, everything sits on the bottom edge. */
+.scene.android { background: #191b1d; }
+.scene.iphone { background: #fff; }
+.ph { position: absolute; inset: auto 0 0; }
+.scene.android .ph { --su: calc(100cqw / 411.4286); }
+.scene.iphone .ph { --su: calc(100cqw / 402); }
+.an-head { --su: calc(100cqw / 411.4286); position: absolute; inset: 0 0 auto; height: calc(64 * var(--su)); padding: calc(10 * var(--su)) calc(16 * var(--su)) 0; display: flex; align-items: center; gap: calc(14 * var(--su));
+  background: #1f2123; color: #e2e2e9; font: 400 calc(18 * var(--su))/1 'Google Sans', Roboto, system-ui, sans-serif; }
+.an-head svg { width: calc(22 * var(--su)); fill: currentColor; }
+.an-head i { width: calc(36 * var(--su)); height: calc(36 * var(--su)); border-radius: 50%; background: #ff63b8; }
+.an-head b { flex: 1; font-weight: 400; }
+.ip-head { --su: calc(100cqw / 402); position: absolute; inset: 0 0 auto; height: calc(100 * var(--su)); border-bottom: 1px solid #dcdce0; background: #f8f8f9; display: grid; justify-items: center; align-content: center; gap: calc(3 * var(--su)); padding-top: calc(12 * var(--su)); font-size: calc(12 * var(--su)) !important; }
+.ip-head svg { position: absolute; left: calc(12 * var(--su)); top: calc(40 * var(--su)); width: calc(26 * var(--su)); fill: none; stroke: #0a7aff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ip-head i { width: calc(48 * var(--su)); height: calc(48 * var(--su)); border-radius: 50%; background: linear-gradient(#a5abb8, #858b98); color: #fff; font: 500 calc(24 * var(--su))/1 -apple-system, Inter, sans-serif; display: grid; place-items: center; }
+.an-chat { position: relative; aspect-ratio: 1080 / 582; }
+.an-chat .mw-chat { position: absolute; inset: 0; }
+/* The app docks the button at (983.5, 280.5) px of the 1080 px wide capture. */
+.an-chat .mw-float { position: absolute; left: 91.06%; top: 48.2%; translate: -50% -50%; --mw-dp: var(--su); }
+/* Gboard, measured from docs/screenshots/pill-ready.png (1.3125 px per dp) */
+.gb { position: relative; height: calc(312 * var(--su)); background: #1e1f25; color: #e2e2e9; font: 400 calc(23 * var(--su))/1 Roboto, Inter, system-ui, sans-serif; }
+.gb span { position: absolute; display: grid; place-items: center; left: calc(var(--x) * var(--su)); top: calc(var(--y) * var(--su)); width: calc(var(--w) * var(--su)); height: calc(47 * var(--su)); border-radius: calc(6 * var(--su)); background: #38393f; }
+.gb .fn { background: #414659; font-size: calc(16 * var(--su)); }
+.gb .round { border-radius: calc(24 * var(--su)); }
+.gb .tool { background: none; top: 0; color: #c4c6d0; }
+.gb svg { width: calc(22 * var(--su)); height: calc(22 * var(--su)); fill: currentColor; }
+.gb::after { content: ''; position: absolute; left: 50%; translate: -50% 0; bottom: calc(9 * var(--su)); width: calc(108 * var(--su)); height: calc(4 * var(--su)); border-radius: 9px; background: #e2e2e9; }
+
+.ip { font: 400 calc(17 * var(--su))/1.29 -apple-system, 'SF Pro Text', Inter, system-ui, sans-serif; color: #000; text-align: left; letter-spacing: -.01em; }
+.ip-bubble { width: fit-content; max-width: 74%; margin: 0 calc(16 * var(--su)) calc(12 * var(--su)) !important; padding: calc(8 * var(--su)) calc(14 * var(--su)); border-radius: calc(19 * var(--su)); background: #e9e9eb; }
+.ip-bubble.mine { margin-left: auto !important; background: #0a7aff; color: #fff; }
+.ip-compose { display: flex; align-items: flex-end; gap: calc(10 * var(--su)); padding: calc(6 * var(--su)) calc(14 * var(--su)) calc(10 * var(--su)); }
+.ip-plus { width: calc(34 * var(--su)); height: calc(34 * var(--su)); border-radius: 50%; background: #e9e9eb; display: grid; place-items: center; flex: none; color: #7d7d82; }
+.ip-plus svg { width: 46%; stroke: currentColor; stroke-width: 3; }
+.ip-field { flex: 1; min-height: calc(36 * var(--su)); border: max(1px, calc(1 * var(--su))) solid #d3d3d8; border-radius: calc(18 * var(--su)); padding: calc(6 * var(--su)) calc(38 * var(--su)) calc(6 * var(--su)) calc(13 * var(--su)); position: relative; }
+.ip-field .type-caret { background: #0a7aff; }
+.ip-hint { color: #a8a8ad; }
+.ip-send { position: absolute; right: calc(4 * var(--su)); bottom: calc(4 * var(--su)); width: calc(27 * var(--su)); height: calc(27 * var(--su)); border-radius: 50%; background: #0a7aff; display: grid; place-items: center; opacity: 0; }
+.ip-send svg { width: 56%; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.has-text .ip-send { opacity: 1; }
+.ip .mw-keyboard { --pt: var(--su); }
+/* The system's own bar under a third-party keyboard: globe and home indicator. */
+.ip-dock { height: calc(72 * var(--su)); background: #d1d4db; position: relative; color: #55585f; }
+.ip-dock svg { position: absolute; left: calc(28 * var(--su)); top: calc(14 * var(--su)); width: calc(27 * var(--su)); fill: none; stroke: currentColor; stroke-width: 1.6; }
+.ip-dock::after { content: ''; position: absolute; left: 50%; translate: -50% 0; bottom: calc(8 * var(--su)); width: calc(139 * var(--su)); height: calc(5 * var(--su)); border-radius: 9px; background: #000; }
+
+/* Shortcut keys */
+.combo { display: inline-flex; align-items: center; gap: .45em; }
+.combo kbd { font: 600 1em/1 Inter, system-ui, sans-serif; padding: .72em .95em; min-width: 3em; text-align: center; border-radius: .55em; background: var(--key-bg, #fff); color: var(--key-fg, #142234);
+  box-shadow: 0 .26em 0 var(--key-edge, #b9c5d0); transition: translate .08s, box-shadow .08s; }
+.down .combo kbd, .combo.down kbd { translate: 0 .2em; box-shadow: 0 .06em 0 var(--key-edge, #b9c5d0); }
+@media (prefers-reduced-motion: reduce) { .type-caret { animation: none; } }

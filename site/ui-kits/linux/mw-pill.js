@@ -7,6 +7,7 @@
   p.processing()  bars settle and fade while the pill contracts to the spinner (~200 ms)
   p.hide()        fade out, 120 ms (HIDE_MS)
   p.playLevels(levels, fps, loop) / p.pushLevel(0..1) / p.stop()
+  p.setBars([11 x 0..1])  hold the bars still
   Each motion returns a Promise.
 */
 (function () {
@@ -90,6 +91,7 @@
           halt(); api.stop(); frozen = null; blend = blendTarget = 0;
         });
       },
+      setBars: function (levels) { frozen = levels; },
       pushLevel: function (v) { bloom.push(v, performance.now()); },
       playLevels: function (levels, fps, loop) {
         clearInterval(player);
