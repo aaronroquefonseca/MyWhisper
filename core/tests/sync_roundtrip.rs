@@ -26,13 +26,20 @@ fn setup(dir: &std::path::Path) -> (Store, DeviceIdentity) {
     (store, id)
 }
 
+/// The system picks the port: a fixed one can already be taken by an outgoing connection.
+fn listen() -> (std::net::TcpListener, String) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    (listener, address)
+}
+
 #[test]
 fn untrusted_dialer_gets_clean_rejection_and_pending_row() {
     let base = std::env::temp_dir().join(format!("mw-sync-reject-{}", std::process::id()));
     let (alice_store, alice_id) = setup(&base.join("alice"));
     let (_bob_store, bob_id) = setup(&base.join("bob"));
+    let (listener, address) = listen();
 
-    let listener = net::listen(44974).unwrap().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     let db = base.join("alice").join("state.db");
@@ -41,7 +48,7 @@ fn untrusted_dialer_gets_clean_rejection_and_pending_row() {
 
     let bob_db = base.join("bob").join("state.db");
     let err = net::sync_now(
-        &["127.0.0.1:44974".to_string()],
+        std::slice::from_ref(&address),
         &bob_db,
         &bob_id.creds(),
         "bob",
@@ -64,15 +71,15 @@ fn unresolvable_first_address_does_not_abort_round() {
     let base = std::env::temp_dir().join(format!("mw-sync-skip-{}", std::process::id()));
     let (alice_store, alice_id) = setup(&base.join("alice"));
     let (bob_store, bob_id) = setup(&base.join("bob"));
+    let (listener, address) = listen();
 
     alice_store
-        .upsert_peer(&bob_id.node_id, "bob", "127.0.0.1:44976", true)
+        .upsert_peer(&bob_id.node_id, "bob", &address, true)
         .unwrap();
     // The dialer sends records only to a peer it trusts itself.
     bob_store
         .upsert_peer(&alice_id.node_id, "alice", "", true)
         .unwrap();
-    let listener = net::listen(44976).unwrap().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     let db = base.join("alice").join("state.db");
@@ -83,10 +90,7 @@ fn unresolvable_first_address_does_not_abort_round() {
     // Garbage first: must be skipped, live second tried.
     let bob_db = base.join("bob").join("state.db");
     let report = net::sync_now(
-        &[
-            "no-such-host.invalid:9".to_string(),
-            "127.0.0.1:44976".to_string(),
-        ],
+        &["no-such-host.invalid:9".to_string(), address.clone()],
         &bob_db,
         &bob_id.creds(),
         "bob",
@@ -103,6 +107,7 @@ fn trusted_peers_merge_words_and_history_both_ways() {
     let base = std::env::temp_dir().join(format!("mw-sync-merge-{}", std::process::id()));
     let (alice_store, alice_id) = setup(&base.join("alice"));
     let (bob_store, bob_id) = setup(&base.join("bob"));
+    let (listener, address) = listen();
 
     alice_store
         .upsert_word("kwyjibo", &alice_id.node_id)
@@ -112,13 +117,12 @@ fn trusted_peers_merge_words_and_history_both_ways() {
         .unwrap();
     // Mutual trust (as if both sides accepted pairing requests).
     alice_store
-        .upsert_peer(&bob_id.node_id, "bob", "127.0.0.1:44975", true)
+        .upsert_peer(&bob_id.node_id, "bob", &address, true)
         .unwrap();
     bob_store
-        .upsert_peer(&alice_id.node_id, "alice", "127.0.0.1:44975", true)
+        .upsert_peer(&alice_id.node_id, "alice", &address, true)
         .unwrap();
 
-    let listener = net::listen(44975).unwrap().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     let db = base.join("alice").join("state.db");
@@ -128,7 +132,7 @@ fn trusted_peers_merge_words_and_history_both_ways() {
 
     let bob_db = base.join("bob").join("state.db");
     let report = net::sync_now(
-        &["127.0.0.1:44975".to_string()],
+        std::slice::from_ref(&address),
         &bob_db,
         &bob_id.creds(),
         "bob",
