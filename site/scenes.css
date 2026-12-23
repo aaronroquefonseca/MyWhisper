@@ -55,7 +55,7 @@
 .ip-plus { width: calc(34 * var(--su)); height: calc(34 * var(--su)); border-radius: 50%; background: #e9e9eb; display: grid; place-items: center; flex: none; color: #7d7d82; }
 .ip-plus svg { width: 46%; stroke: currentColor; stroke-width: 3; }
 .ip-field { flex: 1; min-height: calc(36 * var(--su)); border: max(1px, calc(1 * var(--su))) solid #d3d3d8; border-radius: calc(18 * var(--su)); padding: calc(6 * var(--su)) calc(38 * var(--su)) calc(6 * var(--su)) calc(13 * var(--su)); position: relative; }
-.ip-field .type-caret { background: #0a7aff; }
+.ip-field .type-caret { background: #0a7aff; margin-right: .1em; }
 .ip-hint { color: #a8a8ad; }
 .ip-send { position: absolute; right: calc(4 * var(--su)); bottom: calc(4 * var(--su)); width: calc(27 * var(--su)); height: calc(27 * var(--su)); border-radius: 50%; background: #0a7aff; display: grid; place-items: center; opacity: 0; }
 .ip-send svg { width: 56%; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }

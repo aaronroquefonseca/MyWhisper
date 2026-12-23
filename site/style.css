@@ -67,10 +67,10 @@ h3 { font-size: 1.5rem; line-height: 1.15; letter-spacing: -.02em; }
 .keys { grid-column: span 4; container-type: inline-size; display: flex; flex-direction: column; background: var(--cyan); color: var(--ink); }
 .keys > p { color: inherit; font-size: 1.125rem; }
 .keys .combo { margin: auto; font-size: min(1.65rem, 6.9cqw); --key-bg: #0d1b2a; --key-fg: #fff; --key-edge: #04090e; }
-.phone-tile { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 340px; gap: 32px; height: 560px; padding-bottom: 0; overflow: hidden; }
-.phone-tile > div:first-child { display: flex; flex-direction: column; justify-content: space-between; padding-bottom: 34px; }
+.phone-tile { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 340px; gap: 32px; height: 516px; padding-bottom: 0; overflow: hidden; }
+.phone-tile > div:first-child { display: flex; flex-direction: column; gap: 14px; padding-bottom: 34px; }
 .phone-tile > div:first-child p { font-size: 1.125rem; }
-.phone { height: 566px; border: 9px solid #2b3a48; border-radius: 46px; }
+.phone { height: 522px; border: 9px solid #2b3a48; border-radius: 46px; }
 .pause { grid-column: 1 / -1; justify-self: end; font: inherit; font-size: .95rem; color: var(--muted); background: none; border: 0; padding: 4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
 .pause:hover { color: var(--fg); }
 

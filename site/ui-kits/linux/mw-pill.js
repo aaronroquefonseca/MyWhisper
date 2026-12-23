@@ -11,18 +11,18 @@
   Each motion returns a Promise.
 */
 (function () {
-  var COUNT = 11, MIN = 4, LANE = 18, W = 91, W_SPIN = 58;
+  var MIN = 4, LANE = 18, W = 91, W_SPIN = 58;
   var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
 
   function mount(root) {
     root.classList.add('mwl-pill');
-    root.innerHTML = '<span class="mwp-bars">' + new Array(COUNT + 1).join('<i></i>') + '</span>' +
+    root.innerHTML = '<span class="mwp-bars">' + MwFloat.waveSvg(26) + '</span>' +
       '<svg class="mwp-spin" viewBox="0 0 30 26" aria-hidden="true">' +
       '<path class="trail" fill="none" stroke="#fff" stroke-width="2.5"/>' +
       '<path class="head" fill="none" stroke="#fff" stroke-width="3"/>' +
       '<circle class="core" cx="15" cy="13" fill="#fff"/></svg>';
-    var bars = root.querySelectorAll('i'), spin = root.querySelector('.mwp-spin');
+    var barsBox = root.querySelector('.mwp-bars'), wave = barsBox.querySelector('path'), spin = root.querySelector('.mwp-spin');
     var trail = spin.querySelector('.trail'), head = spin.querySelector('.head'), core = spin.querySelector('.core');
     var bloom = new MwFloat.Bloom(7), player = 0, raf = 0, last = 0;
     var blend = 0, blendTarget = 0, phase = 0, frozen = null;
@@ -33,11 +33,11 @@
     }
     function draw() {
       var hs = frozen || bloom.h;
-      for (var i = 0; i < COUNT; i++) {
-        var h = (MIN + Math.min(1, Math.max(0, hs[i])) * (LANE - MIN)) * (1 - 0.55 * blend);
-        bars[i].style.setProperty('--h', Math.max(1, h).toFixed(2));
-      }
-      bars[0].parentNode.style.opacity = 1 - blend;
+      // viz.rs strokes each bar at this length and lets the round caps add 1.5 px at both ends.
+      MwFloat.drawWave(wave, Array.prototype.map.call(hs, function (h) {
+        return Math.max(1, (MIN + Math.min(1, Math.max(0, h)) * (LANE - MIN)) * (1 - 0.55 * blend)) / 2;
+      }), 26);
+      barsBox.style.opacity = 1 - blend;
       // Spinner blooms from half size as it fades in (alpha = blend).
       var r = 9 * (0.5 + 0.5 * blend), a = phase * 2.2;
       spin.style.opacity = blend;

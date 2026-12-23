@@ -41,19 +41,19 @@
     root.innerHTML =
       '<span class="mwk-words"><span></span><span></span><span></span></span>' +
       '<span class="mwk-face mwk-settings">' + icon(ICONS.gear) + '</span>' +
-      '<span class="mwk-pill">' + icon(ICONS.cross) + '<span class="mwk-bars">' + new Array(12).join('<i></i>') + '</span></span>' +
+      '<span class="mwk-pill">' + icon(ICONS.cross) + '<span class="mwk-bars">' + MwFloat.waveSvg(24) + '</span></span>' +
       '<span class="mwk-face mwk-mic"><span class="mark">' + MwFloat.MARK + '</span><span class="check">' + icon(ICONS.check) +
       '</span><span class="dots">' + icon(ICONS.dots) + '</span></span>' +
       row(0, letters('QWERTYUIOP'), 0) +
       row(1, letters('ASDFGHJKL'), 0.5) +
       row(2, [{ i: 'shift', w: 1.35, c: 'special shift' }].concat(letters('ZXCVBNM'), [{ i: 'back', w: 1.35, c: 'special' }]), 0) +
       row(3, [{ t: '123', w: 1.15, c: 'special' }, { i: 'smile', c: 'special' }, { t: '\u2039  English  \u203a', w: 4.6, c: 'space' }, { i: 'enter', w: 2.1, c: 'special' }], 0);
-    var bars = root.querySelectorAll('.mwk-bars i'), slots = root.querySelectorAll('.mwk-words span');
+    var wave = root.querySelector('.mwk-bars path'), slots = root.querySelectorAll('.mwk-words span');
     var bloom = new MwFloat.Bloom(7), player = 0, raf = 0, last = 0;
 
     // KeyboardBarsView: 2..18 pt half height, capped by its 24 pt view.
     function draw(levels) {
-      for (var i = 0; i < bars.length; i++) bars[i].style.setProperty('--h', (2 * Math.min(2 + levels[i] * 16, 11)).toFixed(2));
+      MwFloat.drawWave(wave, Array.prototype.map.call(levels, function (h) { return Math.min(2 + h * 16, 11) - 1.5; }), 24);
     }
     function frame(now) {
       bloom.step(last ? Math.min(0.1, (now - last) / 1000) : 1 / 60, now);
