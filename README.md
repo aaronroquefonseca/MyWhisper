@@ -6,8 +6,8 @@
 MyWhisper types what you say wherever your cursor is, in any app on Linux,
 Android or iPhone.
 
-You can dictate on your phone and let your Linux desktop transcribe what
-you say. You choose where each device sends audio and what to try next if
+You can dictate on your phone and let your desktop transcribe what you say.
+You choose where each device sends audio and what to try next if
 transcription fails.
 
 Your dictionary, snippets and dictation history sync directly between
@@ -15,7 +15,10 @@ paired devices with end-to-end encryption. There's no sync server.
 On iPhone, sync runs only while the MyWhisper app is open.
 
 MyWhisper is free and open source under the MIT license. No account or
-subscription required. The interface is available in English and Spanish.
+subscription required.
+
+The interface is available in English and Spanish. If you'd like another
+language, [request it](https://github.com/aaronroquefonseca/MyWhisper/issues).
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="66%" alt="MyWhisper on Linux: recent dictations, word count, speaking speed and an activity calendar" />
@@ -34,7 +37,7 @@ On Arch, sign in to the GitHub CLI and run
 `./apps/linux/packaging/arch/update.sh` from a clone of this repo.
 The Nix flake is `github:aaronroquefonseca/MyWhisper?dir=apps/linux/packaging/nixos`.
 
-MyWhisper isn't on Google Play or the App Store. macOS and Windows are planned.
+MyWhisper isn't on Google Play or the App Store.
 
 ## Dictating
 
@@ -59,7 +62,7 @@ Linux supports on-device transcription. On Android, it's experimental,
 arm64 only and off by default.
 
 iPhone has no on-device transcription. It needs a cloud provider or a
-server, which can be your own Linux desktop running MyWhisper.
+server, which can be your own desktop running MyWhisper.
 
 ## After you speak
 
@@ -73,6 +76,12 @@ inserted, fixing punctuation and removing filler words.
 Search your dictation history, set it to auto-delete or turn it off.
 Linux encrypts the history database with SQLCipher. On phones, history
 relies on the phone's storage protection.
+
+## Coming soon
+
+1. Server version
+2. macOS app
+3. Windows app, which will take longer than the other two
 
 ## Development
 
