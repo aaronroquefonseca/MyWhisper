@@ -4,10 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyWhisper | Open-source dictation for Linux, Android and iPhone</title>
-  <meta name="description" content="Dictate in any app with MyWhisper. Choose where your audio is transcribed and sync your dictionary, snippets and history across devices.">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f3f6f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c151f" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Free, open-source dictation for Linux, Android and iPhone. Type with your voice in any app and choose where your audio is transcribed.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a1118">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <meta property="og:type" content="website">
@@ -21,12 +20,14 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400..700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400..700&family=Inter:wght@400..600&family=Roboto&display=swap">
   <!-- Google Sans, subset to the chat backdrop strings (edit text= when the strings change). -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&display=swap&text=%20%26%27%28%29%2C./1268%3A%3FAIMPSTYabcdeghilmnorstuwxy%E2%80%A2">
   <link rel="stylesheet" href="ui-kits/android/mw-float.css">
   <link rel="stylesheet" href="ui-kits/android/mw-chat.css">
   <link rel="stylesheet" href="ui-kits/linux/mw-pill.css">
+  <link rel="stylesheet" href="ui-kits/ios/mw-keyboard.css">
+  <link rel="stylesheet" href="scenes.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -38,108 +39,79 @@
     <a href="#dictation">Dictation</a>
     <a href="#transcription">Transcription</a>
     <a href="#features">Features</a>
-    <a href="#download">Download</a>
+    <a class="button small" href="#download">Download</a>
   </nav>
 </header>
 
-<main id="main">
-  <section class="wrap hero">
-    <h1>MyWhisper types what you say in any app<span class="caret" aria-hidden="true"></span></h1>
-    <div class="hero-side">
-      <p class="lead">Use MyWhisper on Linux, Android or iPhone. When you dictate on your phone, your desktop can transcribe the audio.</p>
+<main id="main" class="wrap">
+  <section class="hero">
+    <h1>MyWhisper types what you say in any app</h1>
+    <div>
+      <p class="lead">Dictate on your desktop or phone. You can even let your desktop transcribe what you say on your phone.</p>
       <p class="actions">
         <a class="button" href="#download">Download MyWhisper</a>
         <a href="https://github.com/aaronroquefonseca/MyWhisper">View source code</a>
       </p>
-    </div>
-    <div class="devices">
-      <img class="d-linux" src="assets/shots/linux-home.webp" width="1480" height="1000" alt="MyWhisper on Linux: the Activity page with recent dictations and usage totals">
-      <img class="d-android" src="assets/shots/android-chat.webp" width="540" height="1122" alt="MyWhisper on Android: the floating button recording a reply in a chat">
-      <img class="d-iphone" src="assets/shots/iphone-welcome.webp" width="603" height="1311" alt="MyWhisper on iPhone: the welcome screen, Dictate wherever you type">
+      <p class="platforms">Available for Linux, Android and iPhone.</p>
     </div>
   </section>
 
-  <section class="wrap section" id="dictation">
-    <div class="section-head">
-      <h2>How you dictate</h2>
-      <button class="pause" id="pause" type="button" hidden>Pause animation</button>
-    </div>
-    <!-- Live parts: web rebuilds of the app's own controls (ui-kits/), over a rebuilt chat. iPhone: real screenshot. -->
-    <div class="ways">
-      <article>
-        <div class="demo" id="demoLinux" role="img" aria-label="Holding Ctrl and Super while the recording pill follows the voice">
-          <div class="desk-pill"></div>
-          <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>Super</kbd></div>
-        </div>
-        <h3>Linux</h3>
-        <p>Hold Ctrl+Super while you speak and release to insert the text. You can change the shortcut or switch to toggle mode. Works on Wayland and X11.</p>
-      </article>
-      <article>
-        <div class="demo" id="demoAndroid" role="img" aria-label="The floating button records a reply in a chat and inserts the text">
-          <div class="chat"><div class="mw-float"></div></div>
-        </div>
-        <h3>Android</h3>
-        <p>Tap a text field and a floating microphone button appears beside your usual keyboard. Tap to start recording, then tap the checkmark to insert the text or the cross to discard it.</p>
-      </article>
-      <article>
-        <div class="demo"><img src="assets/shots/iphone-keyboard-settings.webp" width="1080" height="780" loading="lazy" alt="MyWhisper keyboard settings on iPhone, with switches for swipe to type, predictive suggestions and auto-correction"></div>
-        <h3>iPhone</h3>
-        <p>Switch to the MyWhisper keyboard and tap the microphone to dictate. The keyboard also supports swipe typing.</p>
-      </article>
+  <!-- Live web rebuilds of the apps: scenes.js and ui-kits/. -->
+  <section class="tiles" id="dictation" aria-label="How you dictate">
+    <div class="tile desk" data-scene="desktop" role="img" aria-label="On a desktop, a small recording pill follows the voice and the text appears in an email reply"></div>
+    <article class="tile keys">
+      <h2>Choose your desktop shortcut</h2>
+      <p class="combo" aria-hidden="true"></p>
+      <p>Pick any key or combination. Hold it while you speak and release to insert the text. Or tap once to start and again to stop.</p>
+    </article>
+    <article class="tile phone-tile">
+      <div><h2>Android</h2><p>Tap the floating microphone beside your usual keyboard. Speak, then tap the checkmark to insert the text.</p></div>
+      <div class="phone" data-scene="android" role="img" aria-label="On Android, a floating button records a reply above the usual keyboard"></div>
+    </article>
+    <article class="tile phone-tile">
+      <div><h2>iPhone</h2><p>Switch to the MyWhisper keyboard and tap the microphone key to dictate. The keyboard also supports swipe typing.</p></div>
+      <div class="phone" data-scene="iphone" role="img" aria-label="On iPhone, the MyWhisper keyboard records a reply with its microphone key"></div>
+    </article>
+    <button class="pause" id="pause" type="button" hidden>Pause animation</button>
+  </section>
+
+  <section id="transcription">
+    <div class="head"><h2>Where your audio is transcribed</h2><p>Set the order on each device. If one option fails, MyWhisper tries the next. On iPhone, you need a server or a cloud provider.</p></div>
+    <div class="tiles">
+      <ol class="tile order">
+        <li><h3>On this device</h3><p>Transcribe locally on Linux. On Android, this is experimental, arm64 only and off by default.</p></li>
+        <li><h3>Your own server</h3><p>Use your own desktop running MyWhisper or another server you control.</p></li>
+        <li><h3>Cloud provider</h3><p>Use your own API key with a provider such as OpenAI or Groq.</p></li>
+      </ol>
+      <div class="tile shot"><img src="assets/shots/linux-providers.webp" width="1500" height="790" loading="lazy" alt="Transcription priority in the Linux app: local transcription is enabled and remote engines can be added below it"></div>
     </div>
   </section>
 
-  <section class="wrap section where" id="transcription">
-    <div>
-      <h2>Where your audio is transcribed</h2>
-      <p class="intro">Set the order on each device. If one option fails, MyWhisper tries the next. On iPhone, you need your desktop, another server or a cloud provider.</p>
-      <dl class="rows">
-        <div><dt>On this device</dt><dd>Transcribe locally on Linux. On Android, this option is experimental and off by default.</dd></div>
-        <div><dt>Your own server</dt><dd>Use your desktop running MyWhisper or another server you control.</dd></div>
-        <div><dt>Cloud provider</dt><dd>Use your own API key with a provider such as OpenAI or Groq.</dd></div>
-      </dl>
+  <section id="features">
+    <div class="head"><h2>After you speak</h2></div>
+    <div class="tiles">
+      <article class="tile third"><h3>Dictionary</h3><p>Add names and specialized terms to help MyWhisper spell them correctly.</p><div class="example"><p class="was">Send the draft to <del>Kira</del>.</p><p class="now">Send the draft to <ins>Ciara</ins>.</p></div></article>
+      <article class="tile third"><h3>Snippets</h3><p>Save a block of text and choose a phrase that inserts it word for word.</p><div class="example"><p class="was">“Mailing address”</p><p class="now">42 Moonbeam Lane<br>Cloudberry Springs, CA 00000</p></div></article>
+      <article class="tile third"><h3>Text cleanup</h3><p>MyWhisper can fix punctuation and remove filler words before inserting the text.</p><div class="example"><p class="was">“So um could we move the meeting to uh Thursday afternoon if that works for you”</p><p class="now">Could we move the meeting to Thursday afternoon if that works for you?</p></div></article>
+      <article class="tile half"><h3>History</h3><p>Search past dictations, set them to delete automatically or turn history off.</p></article>
+      <article class="tile half"><h3>Sync</h3><p>Paired devices sync directly with end-to-end encryption. On iPhone, sync runs only while MyWhisper is open.</p></article>
     </div>
-    <img src="assets/shots/linux-providers.webp" width="1520" height="968" loading="lazy" alt="Desktop Transcription priority settings with local transcription enabled and an option to add a remote engine">
   </section>
 
-  <section class="wrap section" id="features">
-    <h2>After you speak</h2>
-    <dl class="rows wide">
-      <div><dt>Dictionary</dt><dd>Add names and specialized terms to help MyWhisper spell them correctly.</dd></div>
-      <div><dt>Snippets</dt><dd>Save a phrase like “mailing address” to insert your full address whenever you say it.</dd></div>
-      <div><dt>Text cleanup</dt><dd>MyWhisper can fix punctuation and remove filler words before inserting the text.</dd></div>
-      <div><dt>History</dt><dd>Search past dictations, set them to delete automatically or turn history off.</dd></div>
-      <div><dt>Sync</dt><dd>Paired devices sync directly with end-to-end encryption, without a sync server. iPhone syncs only while MyWhisper is open.</dd></div>
-    </dl>
-  </section>
-
-  <section class="wrap section" id="download">
-    <h2>Download MyWhisper</h2>
-    <p class="intro">Free and open source under the MIT license. No account required.</p>
-    <div class="downloads">
-      <div>
-        <h3>Linux</h3>
-        <p>For x86_64, choose the tarball, Arch install script or Nix flake.</p>
-        <p class="actions"><a class="button" href="https://github.com/aaronroquefonseca/MyWhisper/releases/latest">Releases</a><a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/apps/linux/README.md#install">Install guide</a></p>
-      </div>
-      <div>
-        <h3>Android</h3>
-        <p>Android 10+. Install the APK or use the F-Droid repository for automatic updates.</p>
-        <p class="actions"><a class="button" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a><a href="https://f-droid.aaronroque.biz">F-Droid repository</a></p>
-      </div>
-      <div>
-        <h3>iPhone</h3>
-        <p>iOS 17+. Sideload the unsigned IPA with SideStore or AltStore.</p>
-        <p class="actions"><a class="button" href="https://github.com/aaronroquefonseca/MyWhisper/releases/tag/ios-v0.9.1">Download IPA</a><a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/apps/ios/README.md#install">Install guide</a></p>
-      </div>
+  <section id="download">
+    <div class="head"><h2>Download MyWhisper</h2><p>Free and open source under the MIT license. No account or subscription required.</p></div>
+    <div class="tiles">
+      <article class="tile third get"><h3>Linux</h3><p>Linux x86_64. Download the tarball or use the Arch install script or Nix flake.</p><p class="actions"><a class="button" href="https://github.com/aaronroquefonseca/MyWhisper/releases/latest">Releases</a><a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/apps/linux/README.md#install">Install guide</a></p></article>
+      <article class="tile third get"><h3>Android</h3><p>Android 10+. Install the APK or use the <span class="nowrap">F-Droid</span> repository for automatic updates.</p><p class="actions"><a class="button" href="https://github.com/aaronroquefonseca/MyWhisperMobile/releases">Download APK</a><a href="https://f-droid.aaronroque.biz">F-Droid repository</a></p></article>
+      <article class="tile third get"><h3>iPhone</h3><p>iOS 17+. Sideload the unsigned IPA with SideStore or AltStore.</p><p class="actions"><a class="button" href="https://github.com/aaronroquefonseca/MyWhisper/releases/tag/ios-v0.9.1">Download IPA</a><a href="https://github.com/aaronroquefonseca/MyWhisper/blob/main/apps/ios/README.md#install">Install guide</a></p></article>
     </div>
     <div class="soon">
       <h3>Coming soon</h3>
-      <ol>
+      <ul>
         <li>Server version</li>
         <li>macOS app</li>
         <li>Windows app, which will take longer than the other two</li>
-      </ol>
+      </ul>
       <p>The interface is available in English and Spanish. You can <a href="https://github.com/aaronroquefonseca/MyWhisper/issues">request another language</a>.</p>
     </div>
   </section>
@@ -169,6 +141,7 @@
 </template>
 <script src="ui-kits/android/mw-float.js"></script>
 <script src="ui-kits/linux/mw-pill.js"></script>
-<script src="demos.js"></script>
+<script src="ui-kits/ios/mw-keyboard.js"></script>
+<script src="scenes.js"></script>
 </body>
 </html>

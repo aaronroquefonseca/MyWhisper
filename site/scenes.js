@@ -31,7 +31,7 @@
       '</div><div class="dk-text"><p>Hi Maya,</p><p><span class="typed"></span><i class="type-caret"></i></p></div></div><div class="dk-pill"></div></div>';
     var typed = el.querySelector('.typed'), pill = MwPill.mount(el.querySelector('.dk-pill'));
     var keys = document.querySelectorAll('.combo'), turn = 0;
-    var TEXT = 'Thanks for the draft. The second page reads much better now, and I would only change the title.';
+    var TEXT = 'Thursday afternoon works for me. Could you send over the latest draft before we meet?';
     function show(combo) { keys.forEach(function (k) { k.innerHTML = combo.map(function (t) { return '<kbd>' + t + '</kbd>'; }).join('<span>+</span>'); }); }
     function press(on) { keys.forEach(function (k) { k.classList.toggle('down', on); }); }
     show(COMBOS[0]);

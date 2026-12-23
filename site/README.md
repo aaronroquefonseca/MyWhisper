@@ -12,38 +12,42 @@ directory.
 
 ## Design rules
 
-- Linux, Android and iPhone get equal space.
-- Navy and cyan come from the app icon. Cyan is only for the text caret in the
-  headline and keyboard focus. Light and dark follow the visitor's system.
+- Desktop, Android and iPhone get equal weight. Say "desktop" for how it is used
+  and name Linux where the platform matters (requirements, downloads).
+- One dark theme. Navy and cyan come from the app icon; cyan marks buttons, the
+  shortcut tile and small accents.
 - App UI is never invented: use real screenshots, or the web rebuilds in
-  `ui-kits/<os>/`, which are made from the app source and checked against real
-  captures with a pixel diff. Change a rebuild's look through the CSS variables
-  at the top of its file. `ui-kits/android/` has an unlinked gallery page.
+  `ui-kits/<os>/`, which are made from the app source. Change a rebuild's look
+  through the CSS variables at the top of its file. The Android and Linux parts
+  were checked against real captures with a pixel diff; the iPhone keyboard has
+  no capture to compare with yet. `ui-kits/android/` has an unlinked gallery page.
 - Copy follows the main README: no slogans, no first person, no speech model names.
 
 ```
 site/
 ├── index.html
-├── style.css
-├── demos.js                     plays the Linux and Android "How you dictate" demos in turn
+├── style.css                    page layout
+├── scenes.{css,js}              live desktop, Android and iPhone scenes, played in turn;
+│                                the shortcut keys change on every desktop turn
 ├── ui-kits/
 │   ├── android/                 Android UI kit (gallery: ui-kits/android/)
 │   │   ├── mw-float.{css,js}    floating button and recording bar
 │   │   └── mw-chat.css          messaging app backdrop (markup: #mwChat in index.html)
+│   ├── ios/
+│   │   └── mw-keyboard.{css,js} keyboard with its microphone key (uses MwFloat.Bloom)
 │   └── linux/
 │       └── mw-pill.{css,js}     recording pill (uses MwFloat.Bloom)
 └── assets/
     ├── icon.svg, icon-180.png   app icon (favicon, apple-touch-icon)
     ├── symbolic.svg             monochrome mark used in the header
     ├── og.png                   1200×630 social card
-    └── shots/                   real screenshots: linux-* and android-chat from docs/screenshots,
-                                 iphone-* from the iOS workflow's sim-screenshots artifact
+    └── shots/linux-providers.webp   crop of the `ui_preview` example's Providers page
 ```
 
 `mw-chat.css` is a web rebuild of a Google Messages capture (1080×582 px at
 2.625 px/dp). Set `data-typed` on it to show the dictated reply. If you change
 any of its strings, update the `text=` list on the Google Sans font link. The
-button center is (983.5, 280.5) px of that box (`.chat .mw-float` in `style.css`).
+button center is (983.5, 280.5) px of that box (`.an-chat .mw-float` in `scenes.css`).
 
 ## Renaming the product
 

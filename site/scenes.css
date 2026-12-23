@@ -11,8 +11,8 @@
 
 /* Desktop, 960 units wide */
 .scene.desktop { background: var(--wall, linear-gradient(160deg, #25455f, #142234)); }
-.dk { --su: calc(100cqw / 960); position: absolute; inset: 0; font: 400 calc(19 * var(--su))/1.55 Inter, system-ui, sans-serif; color: #202631; text-align: left; letter-spacing: normal; }
-.dk-window { position: absolute; left: 50%; top: calc(70 * var(--su)); translate: -50% 0; width: calc(700 * var(--su)); height: calc(270 * var(--su));
+.dk { --su: calc(100cqw / 960); position: absolute; inset: 0; font: 400 calc(23 * var(--su))/1.55 Inter, system-ui, sans-serif; color: #202631; text-align: left; letter-spacing: normal; }
+.dk-window { position: absolute; left: 50%; top: calc(72 * var(--su)); translate: -50% 0; width: calc(740 * var(--su)); height: calc(340 * var(--su));
   background: #fff; border-radius: calc(14 * var(--su)); box-shadow: 0 calc(24 * var(--su)) calc(60 * var(--su)) rgb(5 14 24 / .35); }
 .dk-bar { height: calc(46 * var(--su)); border-bottom: 1px solid #e6e9ee; display: grid; place-items: center; position: relative; font-size: calc(15 * var(--su)); font-weight: 600; color: #4a5361; }
 .dk-bar svg { position: absolute; right: calc(16 * var(--su)); width: calc(16 * var(--su)); stroke: #6a7382; stroke-width: 2; fill: none; }
