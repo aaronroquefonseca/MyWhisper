@@ -2,6 +2,22 @@
 
 All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 
+## [0.9.1] - 2026-12-23
+
+### Added
+- Cancel a pairing request you sent before the other device accepts it.
+
+### Changed
+- Nearby devices are found while the app is open, not only on the Devices screen.
+- Pairing requests that don't arrive are retried, then stop after repeated failures.
+
+### Fixed
+- Sync gives other devices the address of the network in use, instead of ones they may not reach.
+- The dictionary updates on screen when a sync brings changes.
+
+### Security
+- Update the database encryption and networking libraries, several with known advisories.
+
 ## [0.9.0] - 2026-11-27
 
 ### Added
