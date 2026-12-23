@@ -602,7 +602,7 @@ fn ws_offline(url: &str, pcm_f32: &[f32]) -> Result<String, String> {
     Ok(last)
 }
 
-fn transcribe_entry(
+pub(crate) fn transcribe_entry(
     entry: &SttChainEntry,
     stt: &SttSettings,
     wav: &[u8],
