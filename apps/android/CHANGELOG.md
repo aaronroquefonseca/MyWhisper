@@ -15,7 +15,7 @@ All notable changes to the Android app are documented here. Tags: `android-vX.Y.
 - Sync gives other devices the address of the network in use, instead of ones they may not reach.
 
 ### Security
-- Update the database encryption and networking libraries, several with known advisories.
+- Update the sync encryption and networking libraries, several with known advisories.
 
 ## [1.4.0] - 2026-11-24
 

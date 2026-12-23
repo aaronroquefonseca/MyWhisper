@@ -21,7 +21,7 @@ All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 - The dictionary updates on screen when a sync brings changes.
 
 ### Security
-- Update the database encryption and networking libraries, several with known advisories.
+- Update the sync encryption and networking libraries, several with known advisories.
 
 ## [0.9.0] - 2026-11-27
 
