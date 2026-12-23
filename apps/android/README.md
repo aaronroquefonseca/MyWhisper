@@ -39,8 +39,9 @@ recording, or slide down to cancel. While you talk, the level meter blooms
 out from the center with your voice. It follows the keyboard, snaps to the
 screen edge, and can be dragged, faded, locked, or snoozed.
 
-If the text field is gone when the text is ready, for example after a screen
-rotation, you have 5 seconds to tap a field and the dictation goes there.
+A dictation keeps going if you rotate the screen or leave the text field. If
+there is no field when the text is ready, you have 5 seconds to tap one and the
+dictation goes there.
 
 <table>
   <tr>
