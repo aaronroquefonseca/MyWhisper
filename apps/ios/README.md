@@ -9,11 +9,11 @@ recognition, text cleanup, and other settings from the app. Your dictionary
 and history sync over your LAN with [MyWhisper for Linux](../linux/README.md),
 [Android](../android/README.md) and your other MyWhisper devices.
 
-## Install (0.9.0)
+## Install
 
 The iOS app is not on the App Store yet. Download the unsigned IPA,
 `MyWhisper-ios-<version>-unsigned.ipa`, from the latest `ios-v` release on the
-[releases page](https://github.com/aaronroquefonseca/MyWhisperMobile/releases).
+[releases page](https://github.com/aaronroquefonseca/MyWhisper/releases).
 Every change to `main` also builds one, attached to its
 [iOS workflow run](https://github.com/aaronroquefonseca/MyWhisper/actions/workflows/ios.yml)
 (sign in to GitHub to download it). Install it with
