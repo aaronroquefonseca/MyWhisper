@@ -169,8 +169,11 @@ enum CoreBridge {
 
     // MARK: - Utterance (T2 owns dictation flow; these are the transport)
 
-    static func startUtterance(sampleRate: UInt32) throws {
-        _ = try dataOf(call(ffiStartUtterance(sampleRate)))
+    /// False: recording started, but no speech provider is on to transcribe it.
+    @discardableResult
+    static func startUtterance(sampleRate: UInt32) throws -> Bool {
+        let data = try dataOf(call(ffiStartUtterance(sampleRate))) as? [String: Any]
+        return data?["hasProvider"] as? Bool ?? true
     }
 
     static func pushPcm(_ samples: [Int16]) throws {

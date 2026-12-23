@@ -13,47 +13,70 @@ final class KeyboardCoreDictation: KeyboardDictating {
     static let shared = KeyboardCoreDictation()
 
     private let queue = DispatchQueue(label: "com.mywhisper.keyboard.dictation", qos: .userInitiated)
+    /// The last recording, until it is transcribed, cancelled or replaced by the next one: a failed one can be
+    /// sent again. On disk, since the core lets go of its audio and keyboards get too little memory for a copy.
+    private let recordingURL = FileManager.default.temporaryDirectory.appendingPathComponent("last-dictation.pcm")
     // Touched only on `queue`.
     private var opened = false
     private var beginError: Error?
+    private var recording: FileHandle?
+    private var rate: UInt32 = 0
 
-    func begin(sampleRate: Double) {
+    func begin(sampleRate: Double, refused: @escaping (KeyboardDictationFailure) -> Void) {
         queue.async {
+            self.rate = UInt32(sampleRate.rounded())
+            self.beginError = nil
+            self.discardRecording()
+            FileManager.default.createFile(atPath: self.recordingURL.path, contents: nil)
+            self.recording = try? FileHandle(forWritingTo: self.recordingURL)
             do {
-                try self.openIfNeeded()
-                try CoreBridge.startUtterance(sampleRate: UInt32(sampleRate.rounded()))
-                self.beginError = nil
+                try self.start()
             } catch {
                 self.beginError = error
+                guard let failure = error as? KeyboardDictationFailure else { return }
+                self.discardRecording()
+                if failure == KeyboardDictationFailure(.noProvider) {
+                    DictationIssue.save(DictationIssue(cause: .noProvider, detail: ""))
+                }
+                DispatchQueue.main.async { refused(failure) }
             }
         }
     }
 
     func push(_ samples: [Int16]) {
         queue.async {
+            do {
+                try self.recording?.write(contentsOf: samples.withUnsafeBytes { Data($0) })
+            } catch {
+                // Disk full: a retry must not send half a recording.
+                self.discardRecording()
+            }
             guard self.beginError == nil else { return }
             // The core's finish reports what went wrong with the utterance.
             try? CoreBridge.pushPcm(samples)
         }
     }
 
-    func finish(_ completion: @escaping (Result<String, Error>) -> Void) {
+    func finish(_ completion: @escaping Completion) {
         queue.async {
-            let result: Result<String, Error>
-            if let error = self.beginError {
-                result = .failure(KeyboardDictationError(error))
-                DictationIssue.save(DictationIssue(cause: .other, detail: KeyboardDictationError(error).errorDescription ?? ""))
-            } else {
-                result = Result { try CoreBridge.finishUtterance().text }.flatMapError { error in
-                    // Same rules as the app: silence and too-short clips end quietly.
-                    let failure = mapSttError(CoreError.displayMessage(for: error), languageCode: Locale.current.language.languageCode?.identifier)
-                    guard shouldSurfaceSttError(failure) else { return .success("") }
-                    DictationIssue.save(DictationIssue(cause: Self.cause(of: failure), detail: failure.raw))
-                    return .failure(KeyboardDictationError.core(failure.userMessage))
+            let result = self.transcript()
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func retry(_ completion: @escaping Completion) {
+        queue.async {
+            do {
+                try self.start()
+                let file = try FileHandle(forReadingFrom: self.recordingURL)
+                while let data = try file.read(upToCount: 1 << 16), !data.isEmpty {
+                    try CoreBridge.pushPcm(data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) })
                 }
-                if case .success(let text) = result, !text.isEmpty { DictationIssue.save(nil) }
+            } catch {
+                self.beginError = error
+                try? CoreBridge.cancelUtterance()
             }
-            self.beginError = nil
+            let result = self.transcript()
             DispatchQueue.main.async { completion(result) }
         }
     }
@@ -61,8 +84,45 @@ final class KeyboardCoreDictation: KeyboardDictating {
     func cancel() {
         queue.async {
             self.beginError = nil
+            self.discardRecording()
             try? CoreBridge.cancelUtterance()
         }
+    }
+
+    private func start() throws {
+        try openIfNeeded()
+        guard try CoreBridge.startUtterance(sampleRate: rate) else {
+            try? CoreBridge.cancelUtterance()
+            throw KeyboardDictationFailure(.noProvider)
+        }
+    }
+
+    private func transcript() -> Result<String, KeyboardDictationFailure> {
+        defer { beginError = nil }
+        do {
+            if let beginError { throw beginError }
+            let text = try CoreBridge.finishUtterance().text
+            discardRecording()
+            if !text.isEmpty { DictationIssue.save(nil) }
+            return .success(text)
+        } catch let failure as KeyboardDictationFailure {
+            return .failure(failure)
+        } catch {
+            // Same rules as the app: silence and too-short clips end quietly.
+            let failure = mapSttError(CoreError.displayMessage(for: error))
+            guard shouldSurfaceSttError(failure) else {
+                discardRecording()
+                return .success("")
+            }
+            let cause = Self.cause(of: failure)
+            DictationIssue.save(DictationIssue(cause: cause, detail: failure.raw))
+            return .failure(KeyboardDictationFailure(cause))
+        }
+    }
+
+    private func discardRecording() {
+        recording = nil
+        try? FileManager.default.removeItem(at: recordingURL)
     }
 
     private static func cause(of failure: SttFailure) -> DictationIssue.Cause {
@@ -79,7 +139,7 @@ final class KeyboardCoreDictation: KeyboardDictating {
         // The app moves its database into the shared container on launch; never start an empty one here.
         guard let directory = KeyboardPreferences.coreDirectoryURL,
               FileManager.default.fileExists(atPath: directory.appendingPathComponent("state.db").path)
-        else { throw KeyboardDictationError.setUp }
+        else { throw KeyboardDictationFailure.setUp }
         _ = try CoreBridge.open(filesDir: directory.path, dbKeyHex: Self.databaseKey())
         opened = true
     }
@@ -94,25 +154,5 @@ final class KeyboardCoreDictation: KeyboardDictating {
             return key
         }
         return String(repeating: "0", count: KeychainStore.keyLength * 2)
-    }
-}
-
-enum KeyboardDictationError: LocalizedError {
-    case setUp
-    case core(String)
-
-    init(_ error: Error) {
-        if let error = error as? KeyboardDictationError {
-            self = error
-        } else {
-            self = .core(CoreError.displayMessage(for: error))
-        }
-    }
-
-    var errorDescription: String? {
-        switch self {
-        case .setUp: return "Open MyWhisper once to set up dictation"
-        case .core(let message): return message
-        }
     }
 }

@@ -76,6 +76,9 @@ class KeyboardViewController: UIInputViewController {
     private var suggestion: Suggestion?
     private var scheduledSuggestion: SuggestionInput?
     private var transfer: KeyboardPreferences?
+    /// A failed dictation offered in the strip for a while; typing and rebuilds don't lose it.
+    private var failure: KeyboardDictationFailure?
+    private var failureTask: Task<Void, Never>?
     private var visible = false
     private var replacingText = false
     private var lastShiftTap: TimeInterval?
@@ -262,6 +265,7 @@ class KeyboardViewController: UIInputViewController {
             KeyboardPreferences.changedNotification, nil
         )
         microphonePreview?.reset()
+        clearFailure()
         setStripNoticeVisible(false)
         transfer = nil
         cursorDrag = nil
@@ -675,7 +679,7 @@ class KeyboardViewController: UIInputViewController {
         notice.titleLabel?.adjustsFontSizeToFitWidth = true
         notice.setTitleColor(accentColor, for: .normal)
         notice.setTitleColor(labelColor, for: .disabled)
-        notice.addTarget(self, action: #selector(applyTransferredPreferences), for: .touchUpInside)
+        notice.addTarget(self, action: #selector(stripNoticeTapped), for: .touchUpInside)
         notice.isHidden = true
         rowsView.addSubview(notice)
         stripNotice = notice
@@ -713,9 +717,13 @@ class KeyboardViewController: UIInputViewController {
         preview.haptic = { [weak self] hold in self?.playHaptic(hold: hold) }
         preview.dictation = hasFullAccess ? dictation : nil
         preview.onText = { [weak self] text in self?.insertDictation(text) }
-        preview.onDictationError = { [weak self] message in self?.showNotice(message) }
+        preview.onDictationError = { [weak self] failure in self?.showFailure(failure) }
         // The pill is translucent: suggestions under it would show through the bars.
-        preview.onActive = { [weak self] active in self?.coverStrip(active, animated: true) }
+        preview.onActive = { [weak self] active in
+            // A new dictation replaces the failed one.
+            if active { self?.clearFailure() }
+            self?.coverStrip(active, animated: true)
+        }
         rowsView.addSubview(preview)
         microphonePreview = preview
     }
@@ -853,6 +861,7 @@ class KeyboardViewController: UIInputViewController {
 
     /// A short message in place of the suggestions.
     private func showNotice(_ message: String) {
+        clearFailure()
         guard let stripNotice, transfer == nil else { return }
         stripNotice.setTitle(message, for: .normal)
         stripNotice.isEnabled = false
@@ -860,8 +869,40 @@ class KeyboardViewController: UIInputViewController {
         UIAccessibility.post(notification: .announcement, argument: message)
         Task { @MainActor [weak self, weak stripNotice] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, let stripNotice, self.stripNotice === stripNotice, self.transfer == nil else { return }
+            guard let self, let stripNotice, self.stripNotice === stripNotice,
+                  self.transfer == nil, self.failure == nil else { return }
             self.setStripNoticeVisible(false)
+        }
+    }
+
+    /// Longer than a notice: tapping it sends the recording again or opens the setting that is missing.
+    private func showFailure(_ failure: KeyboardDictationFailure) {
+        guard failure.fix != .none else { return showNotice(failure.message) }
+        clearFailure()
+        self.failure = failure
+        updateTransferAction()
+        UIAccessibility.post(notification: .announcement, argument: failure.message)
+        failureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.clearFailure()
+        }
+    }
+
+    private func clearFailure() {
+        failureTask?.cancel()
+        guard failure != nil else { return }
+        failure = nil
+        updateTransferAction()
+    }
+
+    @objc private func stripNoticeTapped() {
+        guard transfer == nil, let failure else { return applyTransferredPreferences() }
+        clearFailure()
+        switch failure.fix {
+        case .retry: microphonePreview?.retry()
+        case .open(let destination): openMyWhisper(destination, otherwise: failure.message)
+        case .none: break
         }
     }
 
@@ -898,12 +939,16 @@ class KeyboardViewController: UIInputViewController {
             stripNotice.setTitle("Apply preferences", for: .normal)
             stripNotice.isEnabled = true
             setStripNoticeVisible(true)
+        } else if let failure {
+            stripNotice.setTitle(failure.message, for: .normal)
+            stripNotice.isEnabled = true
+            setStripNoticeVisible(true)
         } else if stripNotice.isEnabled {
             setStripNoticeVisible(false)
         }
     }
 
-    @objc private func applyTransferredPreferences() {
+    private func applyTransferredPreferences() {
         updateTransferAction()
         guard let transfer else { return }
         transfer.saveLocally()

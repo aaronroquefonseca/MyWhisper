@@ -684,6 +684,13 @@ impl Engine {
         chain_status(&self.settings.stt)
     }
 
+    /// Whether a finish would have a server to try. Read fresh, like the
+    /// finish does: another process may have changed the settings.
+    pub fn has_server_provider(&self) -> bool {
+        let stt = self.store.load_settings().stt;
+        stt.chain().iter().any(|e| e.kind != SttEntryKind::Local)
+    }
+
     /// Starts recording and returns the utterance token its finish
     /// must present (see [`UTTERANCE_TOKEN`]).
     pub fn start_utterance(&mut self, rate: u32) -> u64 {

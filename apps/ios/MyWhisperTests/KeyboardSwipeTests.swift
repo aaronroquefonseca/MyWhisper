@@ -406,6 +406,44 @@ final class KeyboardSwipeTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedDictationStaysInTheStripAndRetries() throws {
+        let controller = TestKeyboardController()
+        let dictation = TestDictation()
+        controller.fullAccess = true
+        controller.testDictation = dictation
+        controller.loadViewIfNeeded()
+        let input = try XCTUnwrap(controller.inputView)
+        input.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        controller.viewWillAppear(false)
+        defer { controller.viewDidDisappear(false) }
+        let area = try XCTUnwrap(input.subviews.first { $0 is KeyboardKeyArea })
+        func button(_ title: String) -> UIButton? {
+            area.subviews.compactMap { $0 as? UIButton }.first { $0.title(for: .normal)?.lowercased() == title.lowercased() && !$0.isHidden }
+        }
+        func mic() throws -> KeyboardMicPreview {
+            try XCTUnwrap(area.subviews.compactMap { $0 as? KeyboardMicPreview }.first)
+        }
+
+        let failure = KeyboardDictationFailure(.unreachable)
+        XCTAssertEqual(failure.fix, .retry)
+        try mic().onDictationError?(failure)
+        try XCTUnwrap(button("a")).sendActions(for: .touchUpInside)
+        try XCTUnwrap(button("123")).sendActions(for: .touchUpInside)
+        try XCTUnwrap(button(failure.message), "typing and page switches keep the offer").sendActions(for: .touchUpInside)
+        XCTAssertNil(button(failure.message))
+        XCTAssertTrue(try mic().isDictating)
+        let first = try XCTUnwrap(dictation.retried)
+        first(.failure(failure))
+        XCTAssertFalse(try mic().isDictating)
+
+        try XCTUnwrap(button(failure.message), "a second failure offers it again").sendActions(for: .touchUpInside)
+        first(.success("late"))
+        XCTAssertEqual(controller.document.text.lowercased(), "a", "an earlier result can't land in this one")
+        try XCTUnwrap(dictation.retried)(.success("hello"))
+        XCTAssertEqual(controller.document.text.lowercased(), "a hello")
+    }
+
+    @MainActor
     func testEmojiDrawerScrollsAcrossCategoriesAndUpdatesTheFooter() throws {
         let picker = KeyboardEmojiPicker(
             frame: CGRect(x: 0, y: 0, width: 380, height: 254),
@@ -518,10 +556,21 @@ final class KeyboardSwipeTests: XCTestCase {
     }
 }
 
+private final class TestDictation: KeyboardDictating {
+    var retried: Completion?
+    func begin(sampleRate: Double, refused: @escaping (KeyboardDictationFailure) -> Void) {}
+    func push(_ samples: [Int16]) {}
+    func finish(_ completion: @escaping Completion) {}
+    func retry(_ completion: @escaping Completion) { retried = completion }
+    func cancel() {}
+}
+
 @MainActor
 private final class TestKeyboardController: KeyboardViewController {
     let document = TestKeyboardDocument()
     var fullAccess = false
+    var testDictation: TestDictation?
+    override var dictation: KeyboardDictating? { testDictation }
     override var hasFullAccess: Bool { fullAccess }
     override var textDocumentProxy: any UITextDocumentProxy { document }
 
