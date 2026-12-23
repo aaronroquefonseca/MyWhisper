@@ -45,6 +45,11 @@ struct KeyboardMicPreviewState {
         target = .none
     }
 
+    mutating func finish() {
+        phase = .processing
+        target = .none
+    }
+
     mutating func reset() { self = Self() }
 }
 
@@ -90,6 +95,9 @@ final class KeyboardMicPreview: UIView {
     private let fullAccess: Bool
     /// Says why there's no mic, on a tap or hold that can't record.
     private let onUnavailable: () -> Void
+
+    var isDictating: Bool { state.phase != .idle }
+    var isRecording: Bool { state.phase == .held || state.phase == .locked }
 
     init(frame: CGRect, dockedLeading: Bool, fullAccess: Bool, onUnavailable: @escaping () -> Void, onDock: @escaping (Bool) -> Void) {
         self.dockedLeading = dockedLeading
@@ -141,7 +149,7 @@ final class KeyboardMicPreview: UIView {
         button.onUp = { [weak self] point in self?.release(at: point) }
         button.onCancel = { [weak self] in self?.reset() }
         button.onActivate = { [weak self] in self?.activate() }
-        // Every keyboard rebuild makes a new preview: start docked, don't animate in from .zero.
+        // Keyboard rebuilds make a new preview unless one is dictating: start docked, don't animate in from .zero.
         UIView.performWithoutAnimation {
             render()
             layoutIfNeeded()
@@ -190,7 +198,7 @@ final class KeyboardMicPreview: UIView {
 
     override func willMove(toSuperview newSuperview: UIView?) {
         super.willMove(toSuperview: newSuperview)
-        // A keyboard rebuild replaces this view: stop the mic rather than leave it running unseen.
+        // Never leave the mic running unseen.
         if newSuperview == nil { reset() }
     }
 
@@ -210,6 +218,15 @@ final class KeyboardMicPreview: UIView {
         } completion: { _ in
             completion?()
         }
+    }
+
+    /// Ends listening as a release would, for when the mic is about to be covered.
+    func finishRecording() {
+        guard isRecording else { return }
+        holdTask?.cancel()
+        touchStart = nil
+        state.finish()
+        completeTransition()
     }
 
     func reset() {

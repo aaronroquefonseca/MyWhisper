@@ -494,7 +494,6 @@ class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func predictionTapped(_ button: UIButton) {
-        microphonePreview?.reset()
         guard let replacement = button.title(for: .normal) else { return }
         if let swipe = validSwipe {
             guard replacement != swipe.word, swipe.alternatives.contains(replacement) else { return }
@@ -572,7 +571,11 @@ class KeyboardViewController: UIInputViewController {
         clearSuggestions()
         swipeGesture.isEnabled = settings.usesSwipeTyping
         clearSwipeTrail(animated: false)
-        rowsView.clear()
+        // A dictation in progress survives the rebuild: its view stays in the window, where the web mic runs.
+        let dictating = microphonePreview.flatMap { $0.isDictating ? $0 : nil }
+        rowsView.clear(keeping: dictating)
+        // The emoji pages have no strip; it comes back with the letters.
+        dictating?.alpha = emojiMode ? 0 : 1
         predictionButtons.removeAll(keepingCapacity: true)
         predictionDividers.removeAll(keepingCapacity: true)
         letterKeys.removeAll(keepingCapacity: true)
@@ -681,8 +684,15 @@ class KeyboardViewController: UIInputViewController {
             let x = micDockedLeading ? pad + toolbarWidth - microphoneWidth : pad
             addSideButton(frame: CGRect(x: x, y: 0, width: microphoneWidth, height: height))
         }
+        let toolbar = CGRect(x: pad, y: 0, width: toolbarWidth, height: height)
+        if let dictating = microphonePreview, dictating.superview === rowsView {
+            dictating.frame = toolbar
+            rowsView.bringSubviewToFront(dictating)
+            coverStrip(dictating.isRecording, animated: false)
+            return
+        }
         let preview = KeyboardMicPreview(
-            frame: CGRect(x: pad, y: 0, width: toolbarWidth, height: height),
+            frame: toolbar,
             dockedLeading: micDockedLeading,
             fullAccess: hasFullAccess,
             onUnavailable: { [weak self] in
@@ -705,16 +715,17 @@ class KeyboardViewController: UIInputViewController {
         preview.onText = { [weak self] text in self?.insertDictation(text) }
         preview.onDictationError = { [weak self] message in self?.showNotice(message) }
         // The pill is translucent: suggestions under it would show through the bars.
-        preview.onActive = { [weak self] active in
-            guard let self else { return }
-            let covered = (self.predictionButtons as [UIView]) + self.predictionDividers + [self.stripNotice].compactMap { $0 }
-            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.12, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                covered.forEach { $0.alpha = active ? 0 : 1 }
-            }
-        }
+        preview.onActive = { [weak self] active in self?.coverStrip(active, animated: true) }
         rowsView.addSubview(preview)
         microphonePreview = preview
+    }
+
+    private func coverStrip(_ covered: Bool, animated: Bool) {
+        let views = (predictionButtons as [UIView]) + predictionDividers + [stripNotice].compactMap { $0 }
+        UIView.animate(withDuration: !animated || UIAccessibility.isReduceMotionEnabled ? 0 : 0.12, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            views.forEach { $0.alpha = covered ? 0 : 1 }
+        }
     }
 
     /// Returns whether the button changed sides.
@@ -1225,7 +1236,6 @@ class KeyboardViewController: UIInputViewController {
             }
             return
         }
-        microphonePreview?.reset()
         pendingSwipe?.cancel()
         let startsWord = text.first.map { $0.isLetter || $0.isNumber } == true
         let separator = startsWord && validSwipe != nil ? " " : ""
@@ -1383,7 +1393,6 @@ class KeyboardViewController: UIInputViewController {
             updateEmojiSearch(String(query.dropLast(KeyboardTextEditing.trailingWordDeletionCount(in: query))))
             return
         }
-        microphonePreview?.reset()
         let proxy = textDocumentProxy
         if proxy.selectedText?.isEmpty == false {
             performDelete()
@@ -1411,7 +1420,6 @@ class KeyboardViewController: UIInputViewController {
             updateEmojiSearch(String(query.dropLast()))
             return
         }
-        microphonePreview?.reset()
         pendingSwipe?.cancel()
         let proxy = textDocumentProxy
         if let swipe = validSwipe {
@@ -1451,7 +1459,6 @@ class KeyboardViewController: UIInputViewController {
             updateEmojiSearch(query + " ")
             return
         }
-        microphonePreview?.reset()
         pendingSwipe?.cancel()
         lastSwipe = nil
         playClick()
@@ -1494,6 +1501,12 @@ class KeyboardViewController: UIInputViewController {
         guard !trimmed.isEmpty else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         let spaced = before.last.map { !$0.isWhitespace } ?? false
+        // The text can land while typing: the last word is no longer the one to undo, swap or space.
+        pendingSwipe?.cancel()
+        lastSwipe = nil
+        pendingUndo = nil
+        suggestionInsert = nil
+        lastSpaceAt = nil
         textDocumentProxy.insertText((spaced ? " " : "") + trimmed)
     }
 
@@ -2090,7 +2103,6 @@ class KeyboardViewController: UIInputViewController {
     }
 
     func insertSwipeCandidates(_ words: [String]) {
-        microphonePreview?.reset()
         let proxy = textDocumentProxy
         let before = proxy.documentContextBeforeInput ?? ""
         let needsSpace = before.last.map { $0.isLetter || $0.isNumber || ",;:!?.".contains($0) } == true
@@ -2136,7 +2148,8 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - Emoji picker
 
     @objc private func openEmojiPicker() {
-        microphonePreview?.reset()
+        // The emoji page covers the mic: stop listening and transcribe what was said.
+        microphonePreview?.finishRecording()
         playClick()
         predictionTask?.cancel()
         emojiMode = true

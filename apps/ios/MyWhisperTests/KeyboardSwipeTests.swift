@@ -250,6 +250,9 @@ final class KeyboardSwipeTests: XCTestCase {
         controller.textDidChange(nil)
         try XCTUnwrap(key(".")).sendActions(for: .touchUpInside)
         XCTAssertEqual(controller.document.text, "Hello.")
+        XCTAssertNotNil(key("a"), "the capital waits for the space, as in hello.com")
+        controller.document.text = "Hello. "
+        controller.textDidChange(nil)
         XCTAssertNotNil(key("A"))
 
         controller.document.keyboardType = .URL
@@ -355,6 +358,51 @@ final class KeyboardSwipeTests: XCTestCase {
         letter.sendActions(for: .touchUpInside)
         XCTAssertEqual(controller.document.text.lowercased(), "a")
         XCTAssertTrue(controller.hasDictationKey)
+    }
+
+    @MainActor
+    func testTypingAndSwitchingPagesKeepTheDictation() throws {
+        let controller = TestKeyboardController()
+        controller.fullAccess = true
+        controller.loadViewIfNeeded()
+        let input = try XCTUnwrap(controller.inputView)
+        input.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        controller.viewWillAppear(false)
+        defer { controller.viewDidDisappear(false) }
+        let area = try XCTUnwrap(input.subviews.first { $0 is KeyboardKeyArea })
+        func preview() throws -> KeyboardMicPreview {
+            let previews = area.subviews.compactMap { $0 as? KeyboardMicPreview }
+            XCTAssertEqual(previews.count, 1)
+            return try XCTUnwrap(previews.first)
+        }
+        func tap(_ label: String) throws {
+            let button = area.subviews.compactMap { $0 as? UIButton }.first {
+                $0.title(for: .normal)?.lowercased() == label || $0.accessibilityLabel == label
+            }
+            try XCTUnwrap(button, label).sendActions(for: .touchUpInside)
+        }
+
+        let mic = try preview()
+        let button = try XCTUnwrap(mic.subviews.first { $0.accessibilityLabel == "MyWhisper dictation preview" })
+        _ = button.accessibilityActivate()
+        XCTAssertTrue(mic.isRecording)
+        try tap("a")
+        try tap("Delete")
+        try tap("123")
+        try tap("4")
+        try tap("Space")
+        XCTAssertTrue(try preview() === mic)
+        XCTAssertTrue(mic.isRecording)
+        mic.onText?("hello")
+        XCTAssertEqual(controller.document.text, "4 hello")
+
+        // The emoji page covers the mic: listening ends, the text still arrives.
+        try tap("Emoji")
+        XCTAssertTrue(try preview() === mic)
+        XCTAssertFalse(mic.isRecording)
+        XCTAssertTrue(mic.isDictating)
+        mic.reset()
+        XCTAssertFalse(mic.isDictating)
     }
 
     @MainActor
@@ -473,6 +521,8 @@ final class KeyboardSwipeTests: XCTestCase {
 @MainActor
 private final class TestKeyboardController: KeyboardViewController {
     let document = TestKeyboardDocument()
+    var fullAccess = false
+    override var hasFullAccess: Bool { fullAccess }
     override var textDocumentProxy: any UITextDocumentProxy { document }
 
     init() {
