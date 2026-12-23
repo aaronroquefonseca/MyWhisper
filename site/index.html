@@ -44,7 +44,13 @@
     <a href="#sync">Sync</a>
     <a href="#transcription">Transcription</a>
     <a href="#features">Features</a>
-    <a class="lang" href="es/" lang="es" hreflang="es">Español</a>
+    <details class="lang">
+      <summary aria-label="Language: English"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>English</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+      <ul>
+        <li><a href="./" lang="en" hreflang="en" aria-current="page">English</a></li>
+        <li><a href="es/" lang="es" hreflang="es">Español</a></li>
+      </ul>
+    </details>
     <a class="button small" href="#download">Download</a>
   </nav>
 </header>
@@ -185,6 +191,11 @@
   </div>
 </template>
 <script>
+  // The language menu closes like a menu: on Escape or a press elsewhere.
+  (function (menu) {
+    document.addEventListener('click', function (e) { if (!menu.contains(e.target)) menu.open = false; });
+    menu.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.firstElementChild.focus(); } });
+  })(document.querySelector('.lang'));
   // Visitors on a phone see their own download first.
   document.querySelectorAll('[data-os]').forEach(function (tile) { if (navigator.userAgent.includes(tile.dataset.os)) tile.parentNode.prepend(tile); });
 </script>

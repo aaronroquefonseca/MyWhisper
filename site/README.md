@@ -2,7 +2,11 @@
 
 Static page in English (`index.html`) and Spanish (`es/index.html`): plain HTML, CSS
 and a little JavaScript, no build step. Both share every other file. Change text in
-both pages; text inside the live scenes is in `TEXT` at the top of `scenes.js`. All paths are
+both pages; text inside the live scenes is in `TEXT` at the top of `scenes.js`.
+
+To add a language, copy `es/` and translate it, then add its line to the language menu
+and the `hreflang` links of every page, its strings to `TEXT`, its keyboard rows
+(`gboard` in `scenes.js`, `mw-keyboard.js`) and its page to the publish step. All paths are
 relative, so the page works at
 `https://aaronroquefonseca.github.io/MyWhisper/`.
 
