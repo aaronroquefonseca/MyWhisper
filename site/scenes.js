@@ -10,20 +10,20 @@
       mine: 'Leaving the office now', theirs: 'We are at the table by the window. How far are you?', hint: 'Message',
       dictated: 'Ten minutes away. Please order me a coffee!', swiped: 'See you at home',
       pause: 'Pause animation', play: 'Play animation',
-      idle: 'Tap or hold the microphone to try it.', tap: 'Recording. Tap ✓ to insert or X to discard.',
+      idle: 'Tap or hold the microphone. Change how it looks with the controls below.', tap: 'Recording. Tap ✓ to insert or X to discard.',
       hold: 'Slide up to lock, down to cancel. Release to insert.', locked: 'Locked. Recording hands free. Tap ✓ to insert.',
       work: 'Transcribing…', done: 'Text inserted. Try again.', cancel: 'Recording discarded. Try again.',
-      button: 'Try the floating microphone button', insert: 'Insert', discard: 'Discard'
+      tag: 'Try it', button: 'Try the floating microphone button', insert: 'Insert', discard: 'Discard'
     },
     es: {
       mailTitle: 'Responder a Maya', mailHello: 'Hola, Maya:', mail: 'El jueves por la tarde me viene bien. ¿Me puedes pasar el último borrador antes de la reunión?',
       mine: 'Salgo ahora de la oficina', theirs: 'Estamos en la mesa de la ventana. ¿Cuánto te queda?', hint: 'Mensaje',
       dictated: 'En diez minutos estoy ahí. Pídeme un café, porfa.', swiped: 'Nos vemos en casa',
       pause: 'Pausar animación', play: 'Reproducir animación',
-      idle: 'Prueba a tocar el micrófono o a mantenerlo pulsado.', tap: 'Grabando. Toca ✓ para insertar o X para descartar.',
+      idle: 'Toca el botón o mantenlo pulsado. Cambia su aspecto con los ajustes de abajo.', tap: 'Grabando. Toca ✓ para insertar o X para descartar.',
       hold: 'Desliza hacia arriba para dejarlo grabando o hacia abajo para cancelar. Suelta para insertar.', locked: 'Grabando sin mantener pulsado. Toca ✓ para insertar.',
       work: 'Transcribiendo…', done: 'Texto insertado. Vuelve a probar.', cancel: 'Grabación descartada. Vuelve a probar.',
-      button: 'Probar el botón flotante del micrófono', insert: 'Insertar', discard: 'Descartar'
+      tag: 'Pruébalo', button: 'Probar el botón flotante del micrófono', insert: 'Insertar', discard: 'Descartar'
     }
   }[document.documentElement.lang];
   var spanish = document.documentElement.lang === 'es';
@@ -88,22 +88,47 @@
   function tryButton(el, button, chat) {
     var stage = el.closest('.stage'), status = stage.querySelector('.status');
     var main = document.createElement('button'), discard = document.createElement('button');
+    var tag = document.createElement('span'), tune = stage.querySelector('.tune');
     var mode = 'auto', timer = 0, startY = 0, turn = 0, handled = false; // handled: a click already dealt with on release
+    var resting = 'full', restTimer = 0, backTimer = 0; // resting: how the button looks when idle
     main.type = discard.type = 'button';
     main.className = 'try-main'; discard.className = 'try-discard';
     main.setAttribute('aria-label', TEXT.button); discard.setAttribute('aria-label', TEXT.discard);
     discard.hidden = true;
+    tag.className = 'try-tag'; tag.textContent = TEXT.tag;
+    main.append(tag);
     button.el.append(main, discard);
     status.textContent = TEXT.idle;
 
     function to(next) {
       mode = next;
+      tag.hidden = next !== 'idle';
       discard.hidden = next !== 'tap' && next !== 'locked';
       main.setAttribute('aria-label', discard.hidden ? TEXT.button : TEXT.insert);
       status.textContent = TEXT[next];
     }
+    // Like the app: back to full size to record, and the chosen idle look 2 s after the last use.
+    function full(motion) { clearTimeout(restTimer); button.shrink('full'); return motion; }
+    function rest(ms) {
+      clearTimeout(restTimer);
+      if (resting !== 'full') restTimer = setTimeout(function () { button.shrink(resting); }, ms || 2000);
+    }
+    // Left alone, the demo starts playing by itself again, with the look the visitor chose.
+    function back() {
+      clearTimeout(backTimer);
+      if (reduced) return;
+      backTimer = setTimeout(function () {
+        if (mode === 'press' || mode === 'hold' || mode === 'work') return back();
+        if (recording()) { drop(); return back(); }
+        to('idle'); mode = 'auto';
+        advance();
+      }, 10000);
+    }
+    ['pointerdown', 'pointerup', 'keydown', 'input'].forEach(function (type) { stage.addEventListener(type, back); });
+
     function begin() {
       turn++; // ends the animation, or an earlier try that is still finishing
+      clearTimeout(restTimer);
       button.stop(); button.setState('idle');
       chat.removeAttribute('data-typed');
     }
@@ -113,10 +138,10 @@
       var mine = turn;
       motion.then(function () { return wait(900); }).then(function () {
         if (mine !== turn) return;
-        chat.dataset.typed = ''; button.done(); to('done');
+        chat.dataset.typed = ''; button.done(); to('done'); rest();
       });
     }
-    function drop() { to('cancel'); button.cancel(); }
+    function drop() { to('cancel'); button.cancel(); rest(); }
     function recording() { return mode === 'tap' || mode === 'locked'; }
 
     main.addEventListener('pointerdown', function (e) {
@@ -129,7 +154,7 @@
       timer = setTimeout(function () { to('hold'); button.holdStart(); button.playLevels(MwFloat.SPEECH, 30, true); }, 180);
     });
     main.addEventListener('pointermove', function (e) {
-      if (mode === 'hold') button.holdTo((e.clientY - startY) / (main.offsetHeight / 62));
+      if (mode === 'hold') button.holdTo((e.clientY - startY) / (el.clientWidth / 411.4286));
     });
     main.addEventListener('pointerup', function () {
       clearTimeout(timer);
@@ -139,7 +164,7 @@
       var target = button.el.querySelector('.mw-lock.armed') ? 'locked' : button.el.querySelector('.mw-stop.armed') ? 'cancel' : 'work';
       var motion = button.release();
       to(target);
-      if (target === 'work') finished(motion);
+      if (target === 'work') finished(motion); else if (target === 'cancel') rest();
     });
     main.addEventListener('pointercancel', function () {
       clearTimeout(timer);
@@ -154,17 +179,28 @@
     discard.addEventListener('click', function () { drop(); main.focus({ preventScroll: true }); });
     el.addEventListener('keydown', function (e) { if (e.key === 'Escape' && recording()) { drop(); main.focus({ preventScroll: true }); } });
 
+    tune.addEventListener('input', function (e) {
+      if (e.target.name === 'size') button.el.style.setProperty('--mw-size', [38, 44, 50, 58, 66][e.target.value]);
+      else if (e.target.name === 'opacity') button.el.style.setProperty('--mw-opacity', e.target.value / 100);
+      else resting = e.target.value;
+      if (recording() || mode === 'press' || mode === 'hold' || mode === 'work') return;
+      turn++; // ends the animation
+      button.stop(); button.setState('idle');
+      to('idle');
+      rest(e.target.name === 'idle' ? 500 : 0);
+    });
+
     // The animation, until someone presses the button.
     return function () {
       if (mode !== 'auto') return null;
       var mine = turn;
       function step(run) { return function () { return mine === turn ? run() : null; }; }
       chat.removeAttribute('data-typed');
-      return wait(500).then(step(function () { return button.tap(); }))
+      return wait(500).then(step(function () { return full(button.tap()); }))
         .then(step(function () { button.playLevels(MwFloat.SPEECH, 30); return wait(talkMs); }))
         .then(step(function () { return button.finish(); }))
         .then(step(function () { return wait(700); }))
-        .then(step(function () { chat.dataset.typed = ''; return button.done(); }));
+        .then(step(function () { chat.dataset.typed = ''; rest(); return button.done(); }));
     };
   }
 

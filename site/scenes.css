@@ -32,7 +32,12 @@
 /* The demo's buttons, over the drawn ones: 6 dp larger than the button, and 48 dp for the X. */
 .try-main, .try-discard { position: absolute; border: 0; padding: 0; background: none; cursor: pointer; border-radius: calc(18 * var(--su)); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .try-main { inset: calc(-6 * var(--su)); }
-.try-discard { right: calc(120 * var(--su)); top: 0; width: calc(52 * var(--su)); height: calc(52 * var(--su)); }
+.try-discard { right: calc(120 * var(--su) + var(--inset)); top: var(--inset); width: calc(52 * var(--su)); height: calc(52 * var(--su)); }
+.try-tag { position: absolute; right: calc(6 * var(--su) + var(--inset)); bottom: calc(100% + 6 * var(--su)); padding: calc(6 * var(--su)) calc(12 * var(--su)); border-radius: calc(12 * var(--su)); background: var(--cyan); color: var(--ink); font: 700 calc(15 * var(--su))/1.2 'Schibsted Grotesk', system-ui, sans-serif; white-space: nowrap; animation: try-nudge 1.1s ease-in-out infinite alternate; }
+.try-tag[hidden] { display: none; }
+.try-tag::after { content: ''; position: absolute; right: calc(24 * var(--su)); bottom: calc(-4 * var(--su)); width: calc(10 * var(--su)); height: calc(10 * var(--su)); rotate: 45deg; background: inherit; }
+@keyframes try-nudge { to { translate: 0 calc(-4 * var(--su)); } }
+@media (prefers-reduced-motion: reduce) { .try-tag { animation: none; } }
 .try-main:focus-visible, .try-discard:focus-visible { outline: 3px solid var(--cyan); outline-offset: 0; }
 .an-head svg { width: calc(22 * var(--su)); fill: currentColor; }
 .an-head i { width: calc(36 * var(--su)); height: calc(36 * var(--su)); border-radius: 50%; background: #6b57a8; color: #fff; display: grid; place-items: center; font-style: normal; font-weight: 500; }

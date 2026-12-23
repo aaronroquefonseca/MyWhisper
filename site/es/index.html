@@ -81,12 +81,16 @@
       <p>Toca el botón flotante del micrófono que aparece junto a tu teclado habitual. Cuando termines de hablar, toca ✓ para insertar el texto.</p>
       <ul class="points">
         <li><h3>Mantén pulsado el botón</h3><p>Habla y suelta el botón para insertar el texto. Desliza el dedo hacia arriba para seguir grabando sin mantenerlo pulsado o hacia abajo para cancelar.</p></li>
-        <li><h3>Coloca el botón donde quieras</h3><p>Arrástralo por la pantalla. Entre dictados puede reducirse a un punto que puedes tocar igual que el botón.</p></li>
-        <li><h3>Cambia de campo de texto</h3><p>Puedes pasar de un campo a otro sin dejar de dictar. Cuando termina de transcribir, MyWhisper inserta el texto donde esté el cursor.</p></li>
+        <li><h3>Personaliza el botón</h3><p>Elige el tamaño, la forma y la opacidad. También puedes hacer que se reduzca a un punto entre dictados.</p></li>
+        <li><h3>Muévelo u ocúltalo</h3><p>Arrástralo adonde quieras y MyWhisper recordará su posición. También puedes ocultarlo entre 5 y 60 minutos.</p></li>
       </ul>
     </article>
     <div class="tile stage">
-      <div class="try"><h3>Prueba el botón flotante de Android</h3><p class="status" role="status"></p><p class="note">La demo usa texto de ejemplo y no activa el micrófono.</p></div>
+      <div class="try"><h3>Prueba el botón flotante de Android</h3><p class="status" role="status"></p><div class="tune">
+        <label>Tamaño<input type="range" name="size" min="0" max="4" value="2"></label>
+        <label>Opacidad<input type="range" name="opacity" min="30" max="100" value="65"></label>
+        <fieldset><legend>Cuando está inactivo</legend><label><input type="radio" name="idle" value="full" checked><span>Sin cambios</span></label><label><input type="radio" name="idle" value="small"><span>Más pequeño</span></label><label><input type="radio" name="idle" value="dot"><span>Punto</span></label></fieldset>
+      </div><p class="note">La demo usa texto de ejemplo y no activa el micrófono.</p></div>
       <div class="phone" data-scene="android"></div>
     </div>
     <article class="tile about iphone-about">

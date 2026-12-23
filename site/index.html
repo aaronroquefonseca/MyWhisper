@@ -81,12 +81,16 @@
       <p>Tap the floating microphone beside your usual keyboard. Speak, then tap the checkmark to insert the text.</p>
       <ul class="points">
         <li><h3>Hold to talk</h3><p>Release to insert the text. Slide up to keep recording hands free or down to cancel.</p></li>
-        <li><h3>Make room</h3><p>Drag the button where you want it. It can shrink to a dot between dictations and still respond to taps.</p></li>
-        <li><h3>Switch text fields</h3><p>Keep talking as you switch fields. MyWhisper inserts the text wherever the cursor is when transcription finishes.</p></li>
+        <li><h3>Customize the button</h3><p>Choose the size, shape and opacity. You can also make the button shrink to a dot between dictations.</p></li>
+        <li><h3>Move or hide it</h3><p>Drag the button anywhere and MyWhisper remembers its position. You can also hide it for 5 to 60 minutes.</p></li>
       </ul>
     </article>
     <div class="tile stage">
-      <div class="try"><h3>Try the Android button</h3><p class="status" role="status"></p><p class="note">This demo uses sample text and leaves your microphone off.</p></div>
+      <div class="try"><h3>Try the Android button</h3><p class="status" role="status"></p><div class="tune">
+        <label>Size<input type="range" name="size" min="0" max="4" value="2"></label>
+        <label>Opacity<input type="range" name="opacity" min="30" max="100" value="65"></label>
+        <fieldset><legend>When idle</legend><label><input type="radio" name="idle" value="full" checked><span>Keep size</span></label><label><input type="radio" name="idle" value="small"><span>Smaller</span></label><label><input type="radio" name="idle" value="dot"><span>Dot</span></label></fieldset>
+      </div><p class="note">This demo uses sample text and leaves your microphone off.</p></div>
       <div class="phone" data-scene="android"></div>
     </div>
     <article class="tile about iphone-about">
