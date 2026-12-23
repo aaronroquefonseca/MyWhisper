@@ -8,7 +8,8 @@ First deployment: select **GitHub Actions** in the repository's
 **Settings → Pages → Source**, then run the **Website** workflow on `main`
 (see the [cutover order](../docs/MONOREPO.md#cutover)). Subsequent changes
 under `site/` on `main` publish automatically. The workflow uploads only this
-directory.
+directory, and adds the commit to every CSS and JS address so browsers never mix
+cached files from two versions.
 
 ## Design rules
 
