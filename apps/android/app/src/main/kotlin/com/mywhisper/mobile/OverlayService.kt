@@ -104,6 +104,14 @@ class OverlayService : Service(), Dictation.Listener {
      */
     @Volatile private var foregrounded = false
     @Volatile private var boundEditor: android.view.accessibility.AccessibilityNodeInfo? = null
+    /** [practiceMode] when the recording started: leaving the practice page must not make it a real dictation. */
+    @Volatile private var practiceTake = false
+    /** The button is not visible over the lock screen, so a locked phone must not keep recording. */
+    private val screenOff = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (dictation.current == Dictation.State.RECORDING) dictation.cancel()
+        }
+    }
     private var wm: WindowManager? = null
     private var holder: ViewGroup? = null
     private var haloView: View? = null
@@ -144,7 +152,7 @@ class OverlayService : Service(), Dictation.Listener {
                 return
             }
             endRetry()
-            deliver(text, field)
+            deliver(text, field, practice = false)
         }
     }
     private val retryExpired = Runnable {
@@ -671,16 +679,17 @@ class OverlayService : Service(), Dictation.Listener {
 
     /**
      * Fold/unfold with separate screen settings (#113): rebuild for the new screen when idle.
-     * Mid-dictation only keep the button on-screen (a rebuild would cancel the recording);
+     * Mid-dictation, rotation included, only keep the button on-screen (a rebuild would cancel the recording);
      * the rebuild follows once dictation is idle (see [onState]).
      */
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         FoldScreens.observe(this)
         mainHandler.post {
-            if (holder == null || builtScreen == FoldScreens.active(this)) return@post
-            if (FloatState.displayState(dictation.current, pendingDelivery.get()) == Dictation.State.IDLE) applyVisibility()
-            else params?.let { lp ->
+            if (holder == null) return@post
+            if (FloatState.displayState(dictation.current, pendingDelivery.get()) == Dictation.State.IDLE) {
+                if (builtScreen != FoldScreens.active(this)) applyVisibility()
+            } else params?.let { lp ->
                 val b = safeBubbleBounds(lp.width, lp.height)
                 val (cx, cy) = FloatState.clampBubble(lp.x, lp.y, b.minX, b.minY, b.maxX, b.maxY)
                 lp.x = cx
@@ -714,8 +723,9 @@ class OverlayService : Service(), Dictation.Listener {
                     showToast(getString(R.string.err_mic_revoked), Toast.LENGTH_LONG)
                     return@Dictation null
                 }
-                // Bind the utterance to the field it was started in; delivery refuses any other.
+                // Bind the utterance to the field it was started in; delivery prefers it.
                 boundEditor = MyWhisperAccessibility.focusedEditor()
+                practiceTake = practiceMode
                 mainHandler.post { endRetry() }
                 try {
                     // Promote synchronously from the user's visible bubble gesture,
@@ -740,10 +750,10 @@ class OverlayService : Service(), Dictation.Listener {
             // On-device decode (selected local model) in its Settings
             // chain slot; miss or throw → next entry. Pack-gated: null
             // without the pack.
-            localTranscribe = { pcm -> if (practiceMode) null else LocalStt.transcribeIfEnabled(this, pcm) },
-            remotesAroundLocal = { if (practiceMode) true to false else LocalStt.remotesAroundLocal() },
+            localTranscribe = { pcm -> if (practiceTake) null else LocalStt.transcribeIfEnabled(this, pcm) },
+            remotesAroundLocal = { if (practiceTake) true to false else LocalStt.remotesAroundLocal() },
             finishTranscription = { utterance, afterLocal ->
-                if (practiceMode) practiceResult(utterance) else CoreBridge.finishUtterance(utterance, afterLocal)
+                if (practiceTake) practiceResult(utterance) else CoreBridge.finishUtterance(utterance, afterLocal)
             },
             // Shutdown releases the native recognizer (no resident ORT
             // session across service restarts in one process).
@@ -762,6 +772,7 @@ class OverlayService : Service(), Dictation.Listener {
             }
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     private fun readMode(): String {
@@ -2189,7 +2200,8 @@ class OverlayService : Service(), Dictation.Listener {
         android.util.Log.i("MwFloat", "onResult len=${text.length}")
         // Snapshot before Dictation goes IDLE: a new recording may rebind while delivery is queued.
         val bound = boundEditor
-        if (!practiceMode) {
+        val practice = practiceTake
+        if (!practice) {
             // The core saved history before returning the text.
             historyChanged.value++
             when (CoreBridge.lastCleanup) {
@@ -2204,7 +2216,7 @@ class OverlayService : Service(), Dictation.Listener {
                 }
             }
         }
-        deliver(text, bound)
+        deliver(text, bound, practice)
     }
 
     /** Practice dictation: drop the audio, pretend to work, return the next example. */
@@ -2279,8 +2291,8 @@ class OverlayService : Service(), Dictation.Listener {
         }
     }
 
-    /** Commit runs here (not in onResult) to keep the result text. */
-    fun deliver(text: String, bound: android.view.accessibility.AccessibilityNodeInfo?) {
+    /** Commit runs here (not in onResult) to keep the result text. A [practice] example only ever goes to [bound]. */
+    private fun deliver(text: String, bound: android.view.accessibility.AccessibilityNodeInfo?, practice: Boolean) {
         pendingDelivery.incrementAndGet()
         bgWorkers.execute {
             try {
@@ -2293,7 +2305,8 @@ class OverlayService : Service(), Dictation.Listener {
                     android.util.Log.i("MwFloat", "deliver drop-empty")
                     return@execute
                 }
-                val result = MyWhisperAccessibility.commit(t, bound)
+                val result = if (practice) MyWhisperAccessibility.commit(t, bound)
+                    else MyWhisperAccessibility.commitOrFollow(t, bound)
                 android.util.Log.i("MwFloat", "deliver commit result=$result")
                 if (result != MyWhisperAccessibility.Commit.OK) {
                     // a11y off is a configuration failure, not a missing
@@ -2301,7 +2314,7 @@ class OverlayService : Service(), Dictation.Listener {
                     val a11yOff = !MyWhisperAccessibility.isOn(this)
                     android.util.Log.i("MwFloat", "deliver fail a11yOff=$a11yOff")
                     if (a11yOff) showToast(getString(R.string.float_need_a11y), Toast.LENGTH_LONG)
-                    else mainHandler.post { offerRetry(t) }
+                    else if (!practice) mainHandler.post { offerRetry(t) }
                 }
             } finally {
                 pendingDelivery.decrementAndGet()
@@ -2335,6 +2348,7 @@ class OverlayService : Service(), Dictation.Listener {
 
     override fun onDestroy() {
         endRetry()
+        try { unregisterReceiver(screenOff) } catch (_: Exception) { }
         mainHandler.removeCallbacks(snoozeEnd)
         foregrounded = false
         NotifPolicy.UnifiedState.floatActive = false

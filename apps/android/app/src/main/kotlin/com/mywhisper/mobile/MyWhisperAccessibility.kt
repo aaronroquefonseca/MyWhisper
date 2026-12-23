@@ -186,6 +186,21 @@ class MyWhisperAccessibility : AccessibilityService() {
             s?.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?.takeIf { it.refresh() && it.isFocused && it.isEditable }
 
+        /** Nothing was inserted or attempted, so another field can still take the text. */
+        fun canFollow(result: Commit, wasBound: Boolean): Boolean =
+            result == Commit.MOVED || (result == Commit.FAILED && !wasBound)
+
+        /**
+         * [commit], except that a different field selected by now gets the text instead of losing it.
+         * Never a password field, and never after an insert into [bound] was attempted (it could duplicate).
+         */
+        fun commitOrFollow(text: String, bound: AccessibilityNodeInfo?): Commit {
+            val result = commit(text, bound)
+            if (!canFollow(result, bound != null)) return result
+            val field = focusedEditor()?.takeIf { !it.isPassword } ?: return result
+            return commit(text, field)
+        }
+
         /**
          * Insert [text] at the app's own cursor in [bound], which must
          * still hold input focus. Returns MOVED when focus left it or

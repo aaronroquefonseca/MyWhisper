@@ -219,6 +219,14 @@ class MyWhisperAccessibilityCommitTest {
     }
 
     @Test
+    fun otherField_takesTheTextOnlyWhenNoInsertWasTried() {
+        val c = MyWhisperAccessibility.Commit.entries.associateWith { MyWhisperAccessibility.canFollow(it, wasBound = true) }
+        assertEquals(listOf(MyWhisperAccessibility.Commit.MOVED), c.filterValues { it }.keys.toList())
+        assertTrue(MyWhisperAccessibility.canFollow(MyWhisperAccessibility.Commit.FAILED, wasBound = false))
+        assertFalse(MyWhisperAccessibility.canFollow(MyWhisperAccessibility.Commit.OK, wasBound = false))
+    }
+
+    @Test
     fun waitingDictation_goesOnlyToAPickedTextField() {
         val clicked = AccessibilityEvent.TYPE_VIEW_CLICKED
         val focused = AccessibilityEvent.TYPE_VIEW_FOCUSED
