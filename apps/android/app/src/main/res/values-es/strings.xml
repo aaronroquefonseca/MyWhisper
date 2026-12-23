@@ -119,7 +119,6 @@
     <string name="float_need_a11y">Activa el servicio de dictado de MyWhisper — Ajustes → Botón flotante</string>
     <string name="a11y_desc">MyWhisper detecta cuándo hay un campo de texto activo para mostrar el botón flotante e insertar lo que dictas. No guarda el contenido de la pantalla.</string>
     <string name="setup_theme">Tema</string>
-    <string name="setup_prefs">Preferencias</string>
     <string name="setup_behavior_label">Comportamiento</string>
     <string name="drag_reorder">Arrastra para reordenar</string>
     <string name="sync_name_default">generado</string>
