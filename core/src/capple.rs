@@ -216,6 +216,24 @@ pub unsafe extern "C" fn mywhisper_get_settings() -> *mut c_char {
     string_to_c(&settings_get_rs())
 }
 
+/// Real request to one provider entry (see `provider_test::run`). Blocks.
+/// # Safety
+/// Pointer args must be valid NUL-terminated UTF-8 strings or NULL
+/// (fails closed with an error envelope).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mywhisper_test_provider(
+    kind: *const c_char,
+    entry: *const c_char,
+) -> *mut c_char {
+    let out = match (unsafe { cstr_to_string(kind) }, unsafe {
+        cstr_to_string(entry)
+    }) {
+        (Ok(kind), Ok(entry)) => string_result(crate::provider_test::run(&kind, &entry)),
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    string_to_c(&out)
+}
+
 /// Envelope (`data: null` on success).
 /// # Safety
 /// Pointer args must be valid for reads (NUL-terminated UTF-8 for
