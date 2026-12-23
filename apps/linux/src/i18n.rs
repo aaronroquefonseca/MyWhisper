@@ -138,6 +138,9 @@ pub(crate) fn backend_text(text: &'static str) -> &'static str {
         "NVIDIA GPU only, offline + live streaming; self-contained Python 3.12" => {
             "backend.caption.31"
         }
+        "Recommended for this machine: CUDA (NVIDIA detected)" => "backend.caption.32",
+        "Recommended for this machine: Vulkan" => "backend.caption.33",
+        "No GPU runtimes detected: CPU is the safe choice" => "backend.caption.34",
         _ => return text,
     };
     tr(tag)
@@ -219,7 +222,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Manage language models and their connections. Choose how they are used in each feature’s settings.",
             "Gestiona los modelos de lenguaje y sus conexiones. Elige cómo se usan en los ajustes de cada función.",
         ),
-        "settings.cleanup" => ("Text cleanup", "Edición de texto"),
+        "settings.cleanup" => ("Text cleanup", "Limpieza de texto"),
         "settings.cleanup.sub" => (
             "Polish dictations after transcription.",
             "Mejora los dictados después de transcribirlos.",
@@ -249,7 +252,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Cloud provider · your API key",
             "Proveedor en la nube · tu clave API",
         ),
-        "group.selfhosted" => ("Self-hosted", "Autohospedado"),
+        "group.selfhosted" => ("Your own server", "Servidor propio"),
         "group.vad" => ("Voice activity", "Actividad de voz"),
         "group.provider" => ("Provider", "Proveedor"),
         "group.cloudfallback" => ("Cloud fallback (BYOK)", "Respaldo en la nube (BYOK)"),
@@ -302,7 +305,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.engine" => ("Engine", "Motor"),
         "opt.whisperlocal" => ("Whisper (local)", "Whisper (local)"),
         "opt.parakeetlocal" => ("Parakeet (local)", "Parakeet (local)"),
-        "opt.selfhostedserver" => ("Self-hosted server", "Servidor propio"),
+        "opt.selfhostedserver" => ("Your own server", "Servidor propio"),
         "stt.models.title" => ("Models", "Modelos"),
         "action.use" => ("Use", "Usar"),
         "action.using" => ("Using", "En uso"),
@@ -311,7 +314,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.retry" => ("Retry", "Reintentar"),
         "stt.dl.failed" => ("Failed: {err}", "Falló: {err}"),
         "stt.sherpa.installed" => ("Installed", "Instalado"),
-        "stt.gpu.title" => ("Runtimes", "Runtimes"),
+        "stt.gpu.title" => ("Engines", "Motores"),
         "stt.gpu.sherpa" => (
             "These models run on the integrated sherpa runtime — server packs above do not apply.",
             "Estos modelos usan el runtime sherpa integrado — los paquetes de servidor no aplican.",
@@ -320,6 +323,17 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.gpu.cpu" => ("CPU", "CPU"),
         "stt.gpu.cuda" => ("CUDA (NVIDIA)", "CUDA (NVIDIA)"),
         "stt.gpu.vulkan" => ("Vulkan (AMD/Intel)", "Vulkan (AMD/Intel)"),
+        "copy.wlcopy" => (
+            "wl-copy (package wl-clipboard)",
+            "wl-copy (paquete wl-clipboard)",
+        ),
+        "stt.gpu.detected" => (
+            "NVIDIA: {gpu} · Vulkan tools: {vulkan}",
+            "NVIDIA: {gpu} · Herramientas de Vulkan: {vulkan}",
+        ),
+        "stt.gpu.none" => ("none", "ninguna"),
+        "opt.yes" => ("yes", "sí"),
+        "opt.no" => ("no", "no"),
         "stt.gpu.recommend" => ("Detected hardware", "Hardware detectado"),
         "stt.sherpa.backend" => ("Sherpa backend", "Motor Sherpa"),
         "stt.sherpa.cpu" => ("CPU", "CPU"),
@@ -406,11 +420,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "cleanup.models.empty" => (
             "Add a language model to use text cleanup.",
-            "Añade un modelo de lenguaje para editar texto.",
+            "Añade un modelo de lenguaje para usar la limpieza de texto.",
         ),
-        "lm.usecleanup" => ("Use for text cleanup", "Usar para editar texto"),
+        "lm.usecleanup" => ("Use for text cleanup", "Usar para la limpieza de texto"),
         "action.managelm" => ("Manage language models", "Gestionar modelos de lenguaje"),
-        "action.cleanupsettings" => ("Text cleanup settings", "Ajustes de edición de texto"),
+        "action.cleanupsettings" => ("Text cleanup settings", "Ajustes de limpieza de texto"),
         "lm.apikey.note" => (
             "Sent as a Bearer token (reverse-proxy setups). Empty means no token.",
             "Se envía como token Bearer (proxies inversos). Vacío significa sin token.",
@@ -470,9 +484,34 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Vacío = predeterminado (whisper 8080, sherpa-online 6006, sherpa-offline 6007). Si se indica, ese puerto para el servidor que se ejecute. Se aplica al próximo arranque.",
         ),
         "row.lanexpose" => ("Expose on local network", "Exponer en la red local"),
+        "home.update.open" => ("View update", "Ver actualización"),
+        "home.older" => ("Show older dictations", "Ver dictados anteriores"),
+        "home.failed.one" => (
+            "One dictation couldn't be transcribed",
+            "No se ha podido transcribir un dictado",
+        ),
+        "home.failed.many" => (
+            "{n} dictations couldn't be transcribed",
+            "No se han podido transcribir {n} dictados",
+        ),
+        "home.failed.body" => (
+            "The recording stays in this computer's memory until you retry the transcription, delete the recording or restart.",
+            "La grabación se conserva en la memoria del ordenador hasta que reintentes la transcripción, borres la grabación o reinicies.",
+        ),
+        "home.failed.retry" => ("Retry", "Reintentar"),
+        "home.failed.retrying" => ("Retrying…", "Reintentando…"),
+        "home.failed.again" => (
+            "Transcription failed again. Check your speech provider and try again.",
+            "La transcripción ha vuelto a fallar. Revisa el proveedor de voz y vuelve a intentarlo.",
+        ),
+        "home.failed.confirm.title" => ("Delete the recording?", "¿Eliminar la grabación?"),
+        "home.failed.confirm.body" => (
+            "The recording hasn't been transcribed. If you delete it, you'll lose what you dictated.",
+            "La grabación aún no se ha transcrito. Si la eliminas, perderás lo que dictaste.",
+        ),
         "home.update" => (
-            "Update available: {version} — run update.sh to install it.",
-            "Actualización disponible: {version} — ejecuta update.sh para instalarla.",
+            "Version {version} is available.",
+            "Ya está disponible la versión {version}.",
         ),
         "stt.lang.locked.tip" => (
             "Single-language model: fixed.",
@@ -480,8 +519,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "row.appupdate" => ("Updates", "Actualizaciones"),
         "sys.update.new" => (
-            "Update available: {version} — run update.sh to install it.",
-            "Actualización disponible: {version} — ejecuta update.sh para instalarla.",
+            "Version {version} is available.",
+            "Ya está disponible la versión {version}.",
         ),
         "sys.update.current" => (
             "You're on the latest version ({version}).",
@@ -570,7 +609,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "opt.hold15m" => ("15 minutes", "15 minutos"),
         "opt.local" => ("Local (on-device)", "Local (en el dispositivo)"),
         "opt.cloud" => ("Cloud provider", "Proveedor en la nube"),
-        "opt.selfhosted" => ("Self-hosted", "Autohospedado"),
+        "opt.selfhosted" => ("Your own server", "Servidor propio"),
         "opt.ollama" => ("Ollama", "Ollama"),
         "opt.localmodel" => ("Local model", "Modelo local"),
         "opt.localmodel.unavailable" => (
@@ -619,10 +658,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Introduce un atajo válido, como Ctrl+Alt+D.",
         ),
         "hotkeys.invalid" => ("Invalid, try again", "Inválido, inténtalo de nuevo"),
-        "hotkeys.unsupported" => (
-            "Unsupported key, try again",
-            "Tecla no soportada, inténtalo de nuevo",
-        ),
+        "hotkeys.unsupported" => ("Key not supported", "Tecla no compatible"),
         "hotkeys.pressnow" => ("Press keys now…", "Pulsa teclas ahora…"),
         "hotkeys.recordhint" => (
             "Click, then press the key combo",
@@ -634,8 +670,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         // Smart timing
         "smart.label" => (
-            "Tap ceiling (ms): shorter taps toggle, longer holds",
-            "Umbral de toque (ms): toques cortos alternan, largos mantienen",
+            "Maximum tap duration (ms)",
+            "Duración máxima de una pulsación corta (ms)",
         ),
         // Home
         "home.greeting" => ("Dictation", "Dictado"),
@@ -694,7 +730,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         // Settings actions
         "action.clearallaudio" => ("Clear all audio", "Borrar todo el audio"),
         "action.clearalltranscripts" => ("Clear all transcripts", "Borrar transcripciones"),
-        "action.clearcache" => ("Clear cache", "Limpiar caché"),
+        "action.clearcache" => (
+            "Delete downloaded models",
+            "Eliminar los modelos descargados",
+        ),
         "action.openfolder" => ("Open folder", "Abrir carpeta"),
         "action.resetdots" => ("Reset app data…", "Restablecer datos…"),
         "action.finish_reset" => ("Finish reset…", "Completar restablecimiento…"),
@@ -872,20 +911,32 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Sin audio del micrófono. Revísalo en Ajustes generales.",
         ),
         "dictation.err.toolong" => (
-            "Recording limit reached. Dictate in shorter parts.",
-            "Límite de grabación alcanzado. Dicta en partes más cortas.",
+            "Recording limit reached. Your audio is saved in Activity.",
+            "Se alcanzó el límite de grabación. Audio guardado en Actividad.",
         ),
         "dictation.err.model" => (
-            "Speech engine not ready. Check Transcription in Settings.",
-            "Motor de voz no disponible. Revisa Transcripción en Ajustes.",
+            "Speech engine not ready. Check Providers in MyWhisper.",
+            "El motor de voz no está listo. Revisa Proveedores en MyWhisper.",
         ),
         "dictation.err.engine" => (
+            "Transcription failed. Recording saved. Retry in Activity.",
+            "Falló la transcripción. Grabación guardada. Reinténtalo en Actividad.",
+        ),
+        "dictation.err.lost" => (
             "Transcription failed. Check the engine or your connection.",
             "La transcripción falló. Revisa el motor o tu conexión.",
         ),
+        "dictation.err.paste" => (
+            "Couldn't paste. The text is on your clipboard. Press Ctrl+V.",
+            "Texto copiado. No se ha podido pegar automáticamente. Pulsa Ctrl+V.",
+        ),
+        "dictation.err.copy" => (
+            "Couldn't copy the text. Find it in MyWhisper under Activity.",
+            "No se pudo copiar. Busca el texto en Actividad de MyWhisper.",
+        ),
         "dictation.err.busy" => (
-            "Still finishing the last dictation. Try again.",
-            "Aún termina el dictado anterior. Inténtalo de nuevo.",
+            "Still transcribing the previous dictation. This one is saved in Activity.",
+            "Aún se transcribe el dictado anterior. Este queda guardado en Actividad.",
         ),
         "lm.applying" => ("Applying…", "Aplicando…"),
         "lm.applied" => ("Model settings applied", "Ajustes del modelo aplicados"),
@@ -1255,6 +1306,18 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "CPU or NVIDIA GPU, offline decode (no live streaming); self-contained Python 3.12",
             "CPU o GPU NVIDIA, decodificación offline (sin streaming); Python 3.12 incluido",
         ),
+        "backend.caption.32" => (
+            "Recommended for this machine: CUDA (NVIDIA detected)",
+            "Recomendado para este equipo: CUDA (NVIDIA detectada)",
+        ),
+        "backend.caption.33" => (
+            "Recommended for this machine: Vulkan",
+            "Recomendado para este equipo: Vulkan",
+        ),
+        "backend.caption.34" => (
+            "No GPU runtimes detected: CPU is the safe choice",
+            "No se ha detectado una GPU compatible: la CPU es la opción segura",
+        ),
         "backend.caption.31" => (
             "NVIDIA GPU only, offline + live streaming; self-contained Python 3.12",
             "Solo GPU NVIDIA, offline + streaming en directo; Python 3.12 incluido",
@@ -1267,8 +1330,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Este atajo ya existe. Cambia su comportamiento en la lista de arriba.",
         ),
         "hotkeys.keepone" => (
-            "Keep at least one shortcut. To pause dictation shortcuts, turn off Enable shortcuts on the Dictation page.",
-            "Conserva al menos un atajo. Para pausar los atajos de dictado, desactiva Activar atajos en Dictado.",
+            "Keep at least one shortcut. To pause dictation, turn off “Enable shortcuts” in Activity.",
+            "Debes conservar al menos un atajo. Para pausar el dictado, desmarca «Activar atajos» en Actividad.",
         ),
         "engine.keepone" => (
             "Keep at least one configuration. Use its switch to turn it off.",

@@ -4535,13 +4535,14 @@ pub(crate) fn set_press_admission_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver
 }
 
 /// `begin_utterance` for a press registered via `register_press`.
+/// Returns the pill message when nothing is being recorded.
 pub fn begin_utterance_for(
     ticket: PressTicket,
     _stt_param: crate::settings::SttSettings,
     keep_audio: bool,
     data_dir: &Path,
     release_delay_ms: u64,
-) {
+) -> Option<&'static str> {
     // Coordinated admission (order START_LOCK -> LIVE): stale handling,
     // current-Store re-read, ACTIVE increment, owner assignment and
     // generation capture are atomic wrt reconciliation check+stop (same
@@ -4563,7 +4564,7 @@ pub fn begin_utterance_for(
             Ok(snapshot) => snapshot,
             Err(e) => {
                 eprintln!("[stt] press: capture settings unavailable: {e}");
-                return;
+                return Some("dictation.err.lost");
             }
         };
         #[cfg(test)]
@@ -4576,7 +4577,7 @@ pub fn begin_utterance_for(
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         if !press_can_publish(ticket) {
             eprintln!("[stt] press: capture ticket expired before arming");
-            return;
+            return None;
         }
         if let Some(sess) = live_guard.take() {
             eprintln!("[stt] previous utterance never ended; closing it");
@@ -4599,10 +4600,9 @@ pub fn begin_utterance_for(
         Ok(v) => v,
         Err(e) => {
             eprintln!("[stt] press: cannot start: {e}");
-            report_failure("dictation.err.model");
             revoke_owner(owner);
             active_dec();
-            return;
+            return Some("dictation.err.model");
         }
     };
     let (first_name, plan) = plans.remove(0);
@@ -4720,7 +4720,7 @@ pub fn begin_utterance_for(
             settled.store(true, Ordering::Relaxed);
             revoke_owner(owner);
             active_dec();
-            return;
+            return None;
         }
         // Publish the tap with LIVE. An expired worker must never replace
         // a recorder that a newer press has already installed.
@@ -4900,6 +4900,7 @@ pub fn begin_utterance_for(
             }
         }
     }
+    None
 }
 
 /// Streaming pump body: realtime ~200 ms cadence while held, tail
@@ -5069,14 +5070,25 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
     // so revoke the press warmup's ownership on every take, including
     // the release path itself.
     revoke_owner(sess.owner);
+    let vad_gate = sess.vad_enabled.then_some(sess.vad_gate);
     if BUSY.swap(true, Ordering::SeqCst) {
-        eprintln!("[stt] worker busy; dropping overlapping utterance");
-        report_failure("dictation.err.busy");
-        sess.discard_capture();
-        active_dec();
-        if let Some(done) = on_done {
-            done();
+        eprintln!("[stt] worker busy; keeping the overlapping utterance for a retry");
+        sess.cancel.store(true, Ordering::Relaxed);
+        sess.stop.store(true, Ordering::Relaxed);
+        if let Some(socket) = &sess.online_abort {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
         }
+        std::thread::spawn(move || {
+            settle_recorder(&sess.recorder, sess.release_delay_ms);
+            sess.settled.store(true, Ordering::Relaxed);
+            if sess.reset.current() && keep_failed(&sess.recorder, vad_gate) {
+                report_failure("dictation.err.busy");
+            }
+            active_dec();
+            if let Some(done) = on_done {
+                done();
+            }
+        });
         return;
     }
     drop(sess.online_abort.take());
@@ -5086,47 +5098,18 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
     // truncate the recorder AT release (nothing before cut, nothing
     // after kept), disarm, then hand the settled audio to the
     // worker. Pumps/spec wait on the same flag before snapshotting.
-    let t_release = std::time::Instant::now();
     let delay_ms = sess.release_delay_ms;
-    let t_cut = t_release + Duration::from_millis(delay_ms);
-    let cap_ms = RELEASE_FLUSH_MS + delay_ms;
     let settled = sess.settled.clone();
     let recorder = sess.recorder.clone();
     std::thread::spawn(move || {
-        let mut waited = 0u64;
-        loop {
-            let past = recorder
-                .lock()
-                .map(|r| r.overflowed() || r.last_stamp().is_some_and(|t| t > t_cut))
-                .unwrap_or(true);
-            if past || waited >= cap_ms {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-            waited += 10;
-        }
-        recorder
-            .lock()
-            .map(|mut r| r.settle_release(t_cut))
-            .unwrap_or_default();
-        audio::clear_recorder_if(&recorder);
+        settle_recorder(&recorder, delay_ms);
         settled.store(true, Ordering::Relaxed);
         let on_done = Arc::new(Mutex::new(on_done));
         let od = on_done.clone();
+        let captured = recorder.clone();
         if let Err(e) = crate::runtime::submit("stt-worker", move || {
-            // Dictionary hints for STT bias (fresh read; empty disables):
-            // words plus every snippet trigger, like the reference.
             let words = crate::store::Store::open(&sess.data_dir.join("state.db"))
-                .ok()
-                .map(|store| {
-                    let mut hints = store.load_words().unwrap_or_default();
-                    if let Ok(snips) = store.load_snippets() {
-                        for sn in snips {
-                            hints.extend(sn.triggers());
-                        }
-                    }
-                    hints
-                })
+                .map(|store| dictionary_hints(&store))
                 .unwrap_or_default();
             let reset = sess.reset.clone();
             let out = finish_session(sess, &words);
@@ -5144,7 +5127,13 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
                 }
                 Err(e) => {
                     engine_failed();
-                    report_failure(failure_tag(&e));
+                    if reset.current() {
+                        report_failure(if keep_failed(&captured, vad_gate) {
+                            failure_tag(&e)
+                        } else {
+                            "dictation.err.lost"
+                        });
+                    }
                     eprintln!("[stt] transcription failed: {e}");
                 }
             }
@@ -5155,10 +5144,12 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
             }
         }) {
             // Saturated: release the guard and hide the pill now; the
-            // utterance is dropped, but the app survives to dictate again.
+            // recording is kept and the app survives to dictate again.
             BUSY.store(false, Ordering::SeqCst);
             active_dec();
-            report_failure("dictation.err.busy");
+            if keep_failed(&recorder, vad_gate) {
+                report_failure("dictation.err.busy");
+            }
             eprintln!("[stt] release: {e}");
             if let Ok(mut g) = on_done.lock()
                 && let Some(done) = g.take()
@@ -5167,6 +5158,165 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
             }
         }
     });
+}
+
+/// Wait for in-flight slices to land past release (plus the user's
+/// extra listening delay), then cut the recorder there and disarm it.
+fn settle_recorder(recorder: &Arc<Mutex<audio::Recorder>>, delay_ms: u64) {
+    let t_cut = Instant::now() + Duration::from_millis(delay_ms);
+    let cap_ms = RELEASE_FLUSH_MS + delay_ms;
+    let mut waited = 0u64;
+    loop {
+        let past = recorder
+            .lock()
+            .map(|r| r.overflowed() || r.last_stamp().is_some_and(|t| t > t_cut))
+            .unwrap_or(true);
+        if past || waited >= cap_ms {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        waited += 10;
+    }
+    recorder
+        .lock()
+        .map(|mut r| r.settle_release(t_cut))
+        .unwrap_or_default();
+    audio::clear_recorder_if(recorder);
+}
+
+/// Dictionary hints for STT bias (empty disables): words plus every
+/// snippet trigger, like the reference.
+fn dictionary_hints(store: &crate::store::Store) -> Vec<String> {
+    let mut hints = store.load_words().unwrap_or_default();
+    if let Ok(snips) = store.load_snippets() {
+        for sn in snips {
+            hints.extend(sn.triggers());
+        }
+    }
+    hints
+}
+
+/// Keep a recording that produced no text, for Activity's Retry. False
+/// when there was no speech in it or it could not be saved.
+fn keep_failed(recorder: &Mutex<audio::Recorder>, vad_gate: Option<f32>) -> bool {
+    let Ok((pcm, rate)) = recorder.lock().map(|mut r| r.finish()) else {
+        return false;
+    };
+    if rate == 0 {
+        return false;
+    }
+    let f32s = Resampler::resample_all(rate, &pcm);
+    drop(pcm);
+    if f32s.len() < MIN_SAMPLES_16K
+        || vad_gate
+            .is_some_and(|gate| matches!(audio::apply_vad(&f32s, gate), audio::VadResult::Silence))
+    {
+        return false;
+    }
+    crate::failed_audio::keep(&audio::f32_to_i16(&f32s))
+}
+
+/// Transcribe the kept recordings again and store their text. Nothing
+/// is pasted: the window they were dictated into is long gone. Each
+/// recording is deleted once it has text, or marked as failed again.
+pub fn retry_failed() {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    let Ok(_running) = RUNNING.try_lock() else {
+        return;
+    };
+    let failed = crate::failed_audio::list();
+    let opened = crate::paths::AppPaths::create()
+        .map_err(|e| e.to_string())
+        .and_then(|paths| {
+            let store = crate::store::Store::open(&paths.db_file()).map_err(|e| e.to_string())?;
+            Ok((paths.data_dir.clone(), store))
+        });
+    let (data_dir, store) = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
+            eprintln!("[stt] retry: {e}");
+            for f in &failed {
+                crate::failed_audio::mark_failed_again(&f.path);
+            }
+            return;
+        }
+    };
+    let settings = store.load_settings();
+    let words = dictionary_hints(&store);
+    // Same "in use" signal as a dictation: no server is reaped meanwhile.
+    active_inc();
+    for f in &failed {
+        let result = crate::failed_audio::load(&f.path)
+            .map_err(|e| e.to_string())
+            .and_then(|audio| {
+                let secs = audio.len() as f64 / f64::from(audio::ENGINE_RATE);
+                transcribe_again(&settings.stt, &data_dir, &audio, &words).map(|text| (text, secs))
+            });
+        match result {
+            // Deleted or reset while it ran: the text must not come back.
+            Ok(_) if !f.path.exists() => {}
+            Ok((text, secs)) => {
+                if empty_to_none(text).is_none_or(|text| deliver_retry(text, secs)) {
+                    let _ = std::fs::remove_file(&f.path);
+                } else {
+                    crate::failed_audio::mark_failed_again(&f.path);
+                }
+            }
+            Err(e) => {
+                eprintln!("[stt] retry failed: {e}");
+                crate::failed_audio::mark_failed_again(&f.path);
+            }
+        }
+    }
+    active_dec();
+}
+
+/// Store a retried transcript, or copy it when it was not stored (history
+/// off). False when it reached neither.
+fn deliver_retry(raw: String, secs: f64) -> bool {
+    let Some((text, settings, stored)) = store_transcript(raw, secs, None) else {
+        return false;
+    };
+    if stored {
+        return true;
+    }
+    let copy_only = crate::settings::Preferences {
+        auto_paste: false,
+        keep_transcription_in_clipboard: true,
+        ..settings.preferences
+    };
+    crate::clipboard::run_pipeline(&text, &copy_only).is_ok()
+}
+
+/// First provider that transcribes `audio` (16 kHz) with current settings.
+fn transcribe_again(
+    stt: &SttSettings,
+    data_dir: &Path,
+    audio: &[f32],
+    words: &[String],
+) -> Result<String, String> {
+    let net = server_net(stt);
+    // Per recording, so a dictation made meanwhile gets its turn.
+    let _lease = EngineLease::acquire(true)?;
+    let mut last = String::new();
+    for (name, plan) in plans_for(stt, data_dir)? {
+        let result = ensure_servers(
+            &plan,
+            data_dir,
+            stt.gpu_backend,
+            stt.sherpa_backend,
+            &net,
+            None,
+            ActiveDefer::Never,
+            None,
+        )
+        .and_then(|()| transcribe_blocking(&plan, audio, words, &net));
+        match result {
+            Ok(text) => return Ok(text),
+            Err(e) => last = format!("{name}: {e}"),
+        }
+    }
+    Err(last)
 }
 
 /// Blocking finalization for one utterance. `Ok(None)` = nothing to
@@ -5333,7 +5483,11 @@ fn finish_session(
             Err(_) => eprintln!("[stt] spec thread died; full recording"),
         }
     }
-    let (pcm, rate) = sess.recorder.lock().unwrap().finish();
+    // A copy: if every engine fails, the worker keeps the original for a retry.
+    let (pcm, rate) = {
+        let recorder = sess.recorder.lock().unwrap();
+        (recorder.snapshot(), recorder.rate())
+    };
     if rate == 0 || pcm.is_empty() {
         eprintln!("[stt] release: no audio captured (mic unavailable or sim source)");
         report_failure("dictation.err.mic");
@@ -5341,6 +5495,7 @@ fn finish_session(
     }
     eprintln!("[stt] release: {} samples @ {} Hz", pcm.len(), rate);
     let mut f32s = Resampler::resample_all(rate, &pcm);
+    drop(pcm);
     if sess.vad_enabled {
         match audio::apply_vad(&f32s, sess.vad_gate) {
             audio::VadResult::Silence => {
@@ -6652,23 +6807,44 @@ fn restore_protected(cleaned: &str, token: &str, replacements: &[String]) -> Opt
     Some(out)
 }
 
-/// Store history and any opted-in audio, then paste the final
-/// transcript via the configured clipboard pipeline.
-/// Retention: history off pastes without storing; auto-delete purges
-/// old rows first (tombstones survive).
+/// Store the transcript, then paste it via the configured clipboard
+/// pipeline.
 fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>) {
+    let Some((text, settings, stored)) = store_transcript(raw, secs, wav) else {
+        report_failure("dictation.err.lost");
+        return;
+    };
+    if let Err(tag) = crate::clipboard::run_pipeline(&text, &settings.preferences) {
+        // Not stored: there is no Activity entry to point at.
+        report_failure(if tag == "dictation.err.copy" && !stored {
+            "dictation.err.lost"
+        } else {
+            tag
+        });
+    }
+}
+
+/// Clean up a transcript and store history and any opted-in audio.
+/// Retention: history off stores nothing; auto-delete purges old rows
+/// first (tombstones survive). Returns the final text and whether it
+/// was stored.
+fn store_transcript(
+    raw: String,
+    secs: f64,
+    wav: Option<Vec<u8>>,
+) -> Option<(String, crate::settings::AppSettings, bool)> {
     let paths = match crate::paths::AppPaths::create() {
         Ok(p) => p,
         Err(e) => {
             eprintln!("[stt] paths: {e}");
-            return;
+            return None;
         }
     };
     let store = match crate::store::Store::open(&paths.db_file()) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("[stt] store: {e}");
-            return;
+            return None;
         }
     };
     let settings = store.load_settings();
@@ -6691,6 +6867,7 @@ fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>) {
     );
     eprintln!("[stt] final transcript ready");
     crate::retention::apply(&store, &paths.data_dir);
+    let mut stored = false;
     if settings.privacy.history_enabled {
         let words = text.split_whitespace().count() as u32;
         let node = crate::device::DeviceIdentity::load_or_create(&paths.device_key_file())
@@ -6698,6 +6875,7 @@ fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>) {
             .unwrap_or_else(|_| "unknown".to_string());
         match store.add_history(&raw, &text, words, secs.round() as i64, &node) {
             Ok(uuid) => {
+                stored = true;
                 if let Some(wav) = wav {
                     match audio::save_retained_audio(&store, &paths.data_dir, &uuid, &wav) {
                         Ok(true) => eprintln!("[stt] audio kept: {uuid}.wav"),
@@ -6709,9 +6887,9 @@ fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>) {
             Err(e) => eprintln!("[stt] history: {e}"),
         }
     } else {
-        eprintln!("[stt] history disabled: pasting without storing");
+        eprintln!("[stt] history disabled: not stored");
     }
-    crate::clipboard::run_pipeline(&text, &settings.preferences);
+    Some((text, settings, stored))
 }
 
 #[cfg(test)]
@@ -12931,6 +13109,64 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         assert_eq!(fallback_hits.load(Ordering::SeqCst), 1);
     }
 
+    #[test]
+    fn retry_uses_the_first_provider_that_answers() {
+        let _guard = serial();
+        let root = tempfile::tempdir().unwrap();
+        let good = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let good_port = good.local_addr().unwrap().port();
+        canned_http(good, openai_text_reply("second try"));
+        let entry = |name: &str, port: u16| crate::settings::SttChainEntry {
+            id: name.into(),
+            name: name.into(),
+            kind: crate::settings::SttEntryKind::SelfHosted,
+            enabled: true,
+            provider: String::new(),
+            url: format!("http://127.0.0.1:{port}"),
+            model: String::new(),
+            api_key: String::new(),
+            streaming: false,
+        };
+        let mut stt = SttSettings {
+            entries: vec![entry("down", free_port())],
+            ..Default::default()
+        };
+        let audio = [0.1f32; 16_000];
+        let error = transcribe_again(&stt, root.path(), &audio, &[]).unwrap_err();
+        assert!(error.starts_with("down: "), "{error}");
+        stt.entries.push(entry("up", good_port));
+        assert_eq!(
+            transcribe_again(&stt, root.path(), &audio, &[]).unwrap(),
+            "second try"
+        );
+        // The engine is free again for the next dictation.
+        assert!(EngineLease::acquire(false).is_ok());
+    }
+
+    #[test]
+    fn a_failed_run_leaves_the_recording_for_a_retry() {
+        let _guard = serial();
+        let root = tempfile::tempdir().unwrap();
+        drop_servers(root.path());
+        let recorder = Arc::new(Mutex::new(Recorder::default()));
+        {
+            let mut r = recorder.lock().unwrap();
+            r.start(16_000);
+            r.push(&[2_000; 16_000]);
+        }
+        let (release, _) = mpsc::channel();
+        let (_, done_rx) = mpsc::channel();
+        let mut session = stopped_whisper_session(
+            root.path(),
+            recorder.clone(),
+            SpecHandle { release, done_rx },
+            free_port(),
+        );
+        session.spec = None;
+        finish_session(session, &[]).unwrap_err();
+        assert_eq!(recorder.lock().unwrap().len(), 16_000);
+    }
+
     /// Finding R28: capture and engine failures only reached stderr;
     /// the pill hid as if nothing was said.
     #[test]
@@ -12979,7 +13215,10 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             "dictation.err.toolong",
             "dictation.err.model",
             "dictation.err.engine",
+            "dictation.err.lost",
             "dictation.err.busy",
+            "dictation.err.paste",
+            "dictation.err.copy",
         ] {
             let copy = crate::i18n::tr(tag);
             assert_ne!(copy, tag);

@@ -25,7 +25,7 @@ fn have(binary: &str) -> bool {
 /// Dependency strings for the settings UI, per backend.
 pub fn copy_backend_deps(backend: CopyBackend) -> &'static str {
     match backend {
-        CopyBackend::WlCopy => "wl-copy (wl-clipboard package)",
+        CopyBackend::WlCopy => crate::i18n::tr("copy.wlcopy"),
         CopyBackend::Xclip => "xclip (xclip package; X11 selection, no history hiding)",
     }
 }
@@ -280,13 +280,34 @@ fn paste(run: Run, backend: PasteBackend, combo: PasteCombo) -> Result<(), Strin
 /// - auto-paste on + keep on: copy, inject chord, transcription stays.
 /// - auto-paste on + keep off: save previous clipboard, copy,
 ///   inject chord, restore previous (target app already consumed
-///   the paste). Never fails dictation, only reports.
+///   the paste). Returns the pill message when the text did not arrive.
 ///
 /// PRIMARY is never written, so there is nothing to restore there.
-pub fn run_pipeline(text: &str, prefs: &Preferences) {
+pub fn run_pipeline(text: &str, prefs: &Preferences) -> Result<(), &'static str> {
     match deliver_with(&mut exec, text, prefs) {
-        Ok(msg) => eprintln!("[clipboard] {msg}"),
-        Err(e) => eprintln!("[clipboard] {e}"),
+        Ok(msg) => {
+            eprintln!("[clipboard] {msg}");
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("[clipboard] {e}");
+            failure_tag(&e).map_or(Ok(()), Err)
+        }
+    }
+}
+
+const COPY_FAILED: &str = "copy failed";
+const PASTE_FAILED: &str = "paste failed";
+
+/// A failed restore of the previous clipboard is not the user's problem:
+/// their text was pasted.
+fn failure_tag(error: &str) -> Option<&'static str> {
+    if error.starts_with(COPY_FAILED) {
+        Some("dictation.err.copy")
+    } else if error.starts_with(PASTE_FAILED) {
+        Some("dictation.err.paste")
+    } else {
+        None
     }
 }
 
@@ -310,7 +331,7 @@ fn deliver_with(run: Run, text: &str, prefs: &Preferences) -> Result<&'static st
         text.as_bytes(),
         prefs.hide_from_history || borrowed,
     )
-    .map_err(|e| format!("copy failed: {e}"))?;
+    .map_err(|e| format!("{COPY_FAILED}: {e}"))?;
     eprintln!("[clipboard] copied ({} chars)", text.len());
     if !prefs.auto_paste {
         return Ok("kept in clipboard");
@@ -319,7 +340,7 @@ fn deliver_with(run: Run, text: &str, prefs: &Preferences) -> Result<&'static st
     // the injected chord.
     std::thread::sleep(Duration::from_millis(120));
     paste(run, prefs.paste_backend, prefs.paste_combo)
-        .map_err(|e| format!("paste failed: {e} (text stays in clipboard)"))?;
+        .map_err(|e| format!("{PASTE_FAILED}: {e} (text stays in clipboard)"))?;
     eprintln!("[clipboard] pasted via {:?}", prefs.paste_backend);
     if !borrowed {
         return Ok("transcription kept in clipboard");
@@ -454,6 +475,10 @@ mod tests {
         fake.fail = Some("wl-copy");
         let err = fake.deliver(&borrowed(true)).unwrap_err();
         assert!(err.starts_with("copy failed"), "{err}");
+        assert_eq!(failure_tag(&err), Some("dictation.err.copy"));
+        assert_eq!(failure_tag("paste failed: x"), Some("dictation.err.paste"));
+        // The text arrived; only the old clipboard is missing.
+        assert_eq!(failure_tag("restore failed: x"), None);
         assert!(!fake.pasted());
         assert_eq!(fake.bytes, b"old");
     }

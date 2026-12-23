@@ -293,6 +293,8 @@ fn run_headless(
         let gen_show = ugen.clone();
         let gen_hide = ugen.clone();
         let tx_done = tx.clone();
+        // Press that could not record, with its reason.
+        let mut failed_press: Option<(u64, &'static str)> = None;
         gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             // Live preview drain: pump-published partials reach the
             // pill here (option-gated at the pumps; silent otherwise).
@@ -305,7 +307,8 @@ fn run_headless(
                 while let Ok(cmd) = rx.try_recv() {
                     match cmd {
                         PillCmd::Show => {
-                            gen_show.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let press =
+                                gen_show.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                             mywhisper::sound::play(mywhisper::sound::UiSound::Start);
                             *paused.borrow_mut() = mywhisper::media::pause_playing();
                             overlay.show_listening();
@@ -317,17 +320,16 @@ fn run_headless(
                             // Ticket taken here, in GTK event order, so a
                             // release that beats the pooled arm cancels it.
                             let ticket = mywhisper::transcribe::register_press();
+                            let tx_failed = tx_done.clone();
                             if let Err(e) = mywhisper::runtime::submit("press-arm", move || {
-                                let paths = match mywhisper::paths::AppPaths::create() {
-                                    Ok(p) => p,
-                                    Err(e) => {
-                                        eprintln!("[stt] paths: {e}");
-                                        return;
-                                    }
-                                };
-                                let data_dir = paths.data_dir.clone();
-                                match mywhisper::store::Store::open(&paths.db_file()) {
-                                    Ok(store) => {
+                                let failure = match mywhisper::paths::AppPaths::create()
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|paths| {
+                                        mywhisper::store::Store::open(&paths.db_file())
+                                            .map(|store| (paths.data_dir.clone(), store))
+                                            .map_err(|e| e.to_string())
+                                    }) {
+                                    Ok((data_dir, store)) => {
                                         let settings = store.load_settings();
                                         mywhisper::transcribe::begin_utterance_for(
                                             ticket,
@@ -335,15 +337,42 @@ fn run_headless(
                                             settings.privacy.keep_audio_recordings,
                                             &data_dir,
                                             settings.preferences.mic_release_delay_ms,
-                                        );
+                                        )
                                     }
-                                    Err(e) => eprintln!("[stt] store: {e}"),
+                                    Err(e) => {
+                                        eprintln!("[stt] press: {e}");
+                                        Some("dictation.err.lost")
+                                    }
+                                };
+                                if let Some(tag) = failure {
+                                    let _ = tx_failed.send(PillCmd::Failed(press, tag));
                                 }
                             }) {
                                 eprintln!("[stt] press: {e}");
+                                let _ = tx_done.send(PillCmd::Failed(press, "dictation.err.lost"));
                             }
                         }
+                        PillCmd::Failed(press, tag) => {
+                            if gen_hide.load(std::sync::atomic::Ordering::SeqCst) != press {
+                                continue;
+                            }
+                            failed_press = Some((press, tag));
+                            mywhisper::media::resume(
+                                &paused.borrow_mut().drain(..).collect::<Vec<_>>(),
+                            );
+                            let _ = tx_done.send(PillCmd::Done(press, Some(tag)));
+                        }
                         PillCmd::Hide => {
+                            // Nothing was recorded: show the reason again
+                            // instead of pretending to transcribe.
+                            let current = gen_hide.load(std::sync::atomic::Ordering::SeqCst);
+                            if let Some((press, tag)) = failed_press
+                                && press == current
+                            {
+                                mywhisper::transcribe::end_utterance(|| {});
+                                let _ = tx_done.send(PillCmd::Done(press, Some(tag)));
+                                continue;
+                            }
                             mywhisper::sound::play(mywhisper::sound::UiSound::Stop);
                             mywhisper::media::resume(
                                 &paused.borrow_mut().drain(..).collect::<Vec<_>>(),

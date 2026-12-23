@@ -447,6 +447,25 @@ pub fn notify(message: &str) {
     });
 }
 
+/// Opens the page of the newest release.
+pub fn update_button() -> Button {
+    let button = Button::with_label(tr("home.update.open"));
+    button.set_valign(gtk4::Align::Center);
+    button.connect_clicked(|button| {
+        let window = button.root().and_downcast::<gtk4::Window>();
+        gtk4::UriLauncher::new(crate::update::DOWNLOAD_URL).launch(
+            window.as_ref(),
+            gtk4::gio::Cancellable::NONE,
+            |result| {
+                if let Err(e) = result {
+                    eprintln!("[update] open release page: {e}");
+                }
+            },
+        );
+    });
+    button
+}
+
 /// Centered, width-capped content column: the reference look on wide
 /// windows (title included). An `AdwClamp` caps the width but shrinks
 /// on narrow windows instead of forcing a phantom horizontal

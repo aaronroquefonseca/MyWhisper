@@ -71,6 +71,36 @@ fn entry_wpm(entry: &HistoryEntry) -> String {
     }
 }
 
+fn matches_query(entry: &HistoryEntry, query: &str) -> bool {
+    entry.text.to_lowercase().contains(query) || entry.raw_text.to_lowercase().contains(query)
+}
+
+/// The newest `limit` entries matching `query` (all of them when it is
+/// empty), and whether older ones exist.
+fn visible_history(
+    store: &crate::store::Store,
+    include_discarded: bool,
+    query: &str,
+    limit: usize,
+) -> rusqlite::Result<(Vec<HistoryEntry>, bool)> {
+    let query = query.trim().to_lowercase();
+    // A search looks at everything, not only at what is on screen.
+    let read = if query.is_empty() {
+        limit + 1
+    } else {
+        i64::MAX as usize
+    };
+    let mut found: Vec<_> = store
+        .load_history(read, include_discarded)?
+        .into_iter()
+        .filter(|entry| query.is_empty() || matches_query(entry, &query))
+        .take(limit + 1)
+        .collect();
+    let more = found.len() > limit;
+    found.truncate(limit);
+    Ok((found, more))
+}
+
 fn fill_history(
     container: &GtkBox,
     state: &Rc<AppState>,
@@ -79,17 +109,7 @@ fn fill_history(
     query: &str,
 ) {
     clear_box(container);
-    let query = query.trim().to_lowercase();
-    let filtered: Vec<_> = history
-        .iter()
-        .filter(|entry| {
-            query.is_empty()
-                || entry.text.to_lowercase().contains(&query)
-                || entry.raw_text.to_lowercase().contains(&query)
-        })
-        .cloned()
-        .collect();
-    let history = filtered.as_slice();
+    let query = query.trim();
     if history.is_empty() {
         let empty = GtkBox::new(Orientation::Vertical, 8);
         empty.add_css_class("empty-state");
@@ -375,11 +395,118 @@ fn discarded_card(state: &Rc<AppState>, entry: &HistoryEntry) -> GtkBox {
     card
 }
 
-#[derive(Clone, Default)]
+const HISTORY_PAGE: usize = 200;
+
+#[derive(Clone)]
 pub(crate) struct HistoryViewState {
     query: Rc<RefCell<String>>,
     show_discarded: Rc<Cell<bool>>,
     expanded: Rc<RefCell<HashSet<String>>>,
+    limit: Rc<Cell<usize>>,
+}
+
+impl Default for HistoryViewState {
+    fn default() -> Self {
+        Self {
+            query: Default::default(),
+            show_discarded: Default::default(),
+            expanded: Default::default(),
+            limit: Rc::new(Cell::new(HISTORY_PAGE)),
+        }
+    }
+}
+
+/// Dictations that produced no text, with Retry and Delete. Returns the
+/// refresh run by the page's poll: the service does the work.
+fn failed_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
+    let card = GtkBox::new(Orientation::Vertical, 8);
+    card.add_css_class("card");
+    card.set_widget_name("failed-dictations");
+    let title = Label::new(None);
+    title.add_css_class("section-title");
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    card.append(&title);
+    let body = Label::new(None);
+    body.add_css_class("dim");
+    body.set_xalign(0.0);
+    body.set_wrap(true);
+    card.append(&body);
+    let actions = GtkBox::new(Orientation::Horizontal, 6);
+    let retry = Button::with_label(tr("home.failed.retry"));
+    retry.add_css_class("suggested-action");
+    actions.append(&retry);
+    let delete = Button::with_label(tr("action.delete"));
+    super::app::connect_confirmed(
+        &delete,
+        tr("home.failed.confirm.title"),
+        tr("home.failed.confirm.body"),
+        tr("action.delete"),
+        |_| crate::failed_audio::delete_all(),
+    );
+    actions.append(&delete);
+    card.append(&actions);
+    overview.append(&card);
+
+    // The recordings as they were when Retry was pressed.
+    let retrying: Rc<RefCell<Vec<crate::failed_audio::Failed>>> = Default::default();
+    let failed_again = Rc::new(Cell::new(false));
+    let refresh: Rc<dyn Fn()> = Rc::new({
+        let state = state.clone();
+        let retry = retry.clone();
+        let retrying = retrying.clone();
+        let failed_again = failed_again.clone();
+        move || {
+            let failed = crate::failed_audio::list();
+            if !retrying.borrow().is_empty() {
+                // Still listed and untouched: the service has not reached it yet.
+                let waiting = state.service_alive.get()
+                    && failed.iter().any(|f| retrying.borrow().contains(f));
+                if !waiting {
+                    let paths: Vec<_> = retrying.take().into_iter().map(|f| f.path).collect();
+                    failed_again.set(failed.iter().any(|f| paths.contains(&f.path)));
+                }
+            }
+            card.set_visible(!failed.is_empty());
+            if failed.is_empty() {
+                failed_again.set(false);
+                return;
+            }
+            title.set_text(&if failed.len() == 1 {
+                tr("home.failed.one").to_string()
+            } else {
+                trf("home.failed.many", &[("n", &failed.len().to_string())])
+            });
+            body.set_text(tr(if failed_again.get() {
+                "home.failed.again"
+            } else {
+                "home.failed.body"
+            }));
+            let busy = !retrying.borrow().is_empty();
+            retry.set_sensitive(!busy && state.service_alive.get());
+            retry.set_label(tr(if busy {
+                "home.failed.retrying"
+            } else {
+                "home.failed.retry"
+            }));
+        }
+    });
+    retry.connect_clicked({
+        let refresh = refresh.clone();
+        move |_| {
+            // Before sending: a retry can fail within milliseconds.
+            *retrying.borrow_mut() = crate::failed_audio::list();
+            failed_again.set(false);
+            if let Err(e) = crate::hotkey::command::send("retry") {
+                eprintln!("[home] retry: {e}");
+                retrying.borrow_mut().clear();
+                failed_again.set(true);
+            }
+            refresh();
+        }
+    });
+    refresh();
+    refresh
 }
 
 fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
@@ -482,19 +609,23 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
     banner.append(&actions);
     overview.append(&banner);
 
+    let update_row = GtkBox::new(Orientation::Horizontal, 8);
+    update_row.set_visible(false);
     let update_label = Label::new(None);
     update_label.add_css_class("dim");
     update_label.set_xalign(0.0);
     update_label.set_wrap(true);
-    update_label.set_visible(false);
-    overview.append(&update_label);
+    update_label.set_hexpand(true);
+    update_row.append(&update_label);
+    update_row.append(&super::app::update_button());
+    overview.append(&update_row);
     let refresh_banner: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let hk_switch = hk_switch.clone();
         move || {
             if let Some(v) = crate::update::available_update() {
                 update_label.set_text(&trf("home.update", &[("version", &v)]));
-                update_label.set_visible(true);
+                update_row.set_visible(true);
             }
             let settings = state.settings.borrow();
             let enabled = settings.hotkeys.hotkeys_enabled;
@@ -587,21 +718,30 @@ fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState
     history.append(&toggle);
     let list = GtkBox::new(Orientation::Vertical, 8);
     history.append(&list);
+    let older = Button::with_label(tr("home.older"));
+    older.set_halign(gtk4::Align::Center);
+    history.append(&older);
 
     let refresh: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let view = view.clone();
         let list = list.downgrade();
+        let older = older.downgrade();
         move || {
-            let Some(list) = list.upgrade() else { return };
-            match state.store.load_history(200, view.show_discarded.get()) {
-                Ok(history) => fill_history(
-                    &list,
-                    &state,
-                    &history,
-                    &view.expanded,
-                    &view.query.borrow(),
-                ),
+            let (Some(list), Some(older)) = (list.upgrade(), older.upgrade()) else {
+                return;
+            };
+            let query = view.query.borrow();
+            match visible_history(
+                &state.store,
+                view.show_discarded.get(),
+                &query,
+                view.limit.get(),
+            ) {
+                Ok((history, more)) => {
+                    older.set_visible(more);
+                    fill_history(&list, &state, &history, &view.expanded, &query);
+                }
                 Err(e) => {
                     eprintln!("[home] history: {e}");
                     super::app::toast(&list, tr("feedback.savefailed"));
@@ -610,6 +750,14 @@ fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState
         }
     });
     refresh();
+    {
+        let limit = view.limit.clone();
+        let refresh = refresh.clone();
+        older.connect_clicked(move |_| {
+            limit.set(limit.get() + HISTORY_PAGE);
+            refresh();
+        });
+    }
     {
         let query = view.query.clone();
         search.connect_changed(move |search| *query.borrow_mut() = search.text().to_string());
@@ -655,6 +803,7 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
     panes.append(&history);
 
     let refresh_banner = status_card(&overview, state);
+    let refresh_failed = failed_card(&overview, state);
     let jump = Button::with_label(tr("home.history.jump"));
     jump.add_css_class("flat");
     jump.set_halign(gtk4::Align::Start);
@@ -706,10 +855,35 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
             crate::store::read_gen(&state.store),
         );
         refresh_banner();
+        refresh_failed();
         if seen.replace(token) != token {
             refresh();
         }
         gtk4::glib::ControlFlow::Continue
     });
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_history;
+
+    #[test]
+    fn search_reaches_entries_older_than_the_page() {
+        let store = crate::store::Store::open_memory().unwrap();
+        store
+            .add_history("Ábaco", "Ábaco antiguo", 2, 1, "node")
+            .unwrap();
+        for n in 0..5 {
+            store
+                .add_history("raw", &format!("dictation {n}"), 2, 1, "node")
+                .unwrap();
+        }
+        let (page, more) = visible_history(&store, false, "", 3).unwrap();
+        assert_eq!((page.len(), more), (3, true));
+        let (all, more) = visible_history(&store, false, " ", 6).unwrap();
+        assert_eq!((all.len(), more), (6, false));
+        let (found, more) = visible_history(&store, false, "ábaco", 3).unwrap();
+        assert_eq!((found.len(), more), (1, false));
+    }
 }

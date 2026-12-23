@@ -5,6 +5,8 @@
 //! state as the key sources, so Push/Smart need the compositor's
 //! release binds (Sway `--release`, Hyprland `bindr`) and `toggle`
 //! works everywhere.
+//! `retry` transcribes the recordings that failed before (Activity's
+//! Retry button sends it).
 
 use super::{COMMAND_SINK, HotkeyAction, HotkeyEvent};
 use std::os::unix::fs::PermissionsExt;
@@ -14,7 +16,7 @@ use std::path::PathBuf;
 /// Binding index for command events: never collides with a key binding.
 pub(super) const COMMAND_BINDING: usize = usize::MAX;
 
-const ACTIONS: [&str; 4] = ["press", "release", "toggle", "cancel"];
+const ACTIONS: [&str; 5] = ["press", "release", "toggle", "cancel", "retry"];
 
 /// In the per-user runtime dir (0700), so only this user can send.
 fn socket_path() -> Option<PathBuf> {
@@ -71,6 +73,15 @@ pub fn serve() {
 }
 
 fn dispatch(action: &str) {
+    // Not a key press: works with shortcuts turned off.
+    if action == "retry" {
+        if let Err(e) =
+            crate::runtime::spawn_dedicated("stt-retry", crate::transcribe::retry_failed)
+        {
+            eprintln!("[stt] retry: {e}");
+        }
+        return;
+    }
     // Same gate as the key sources: muted hotkeys ignore commands too.
     if !crate::transcribe::hotkeys_listening() {
         return;
