@@ -1226,7 +1226,8 @@ class OverlayService : Service(), Dictation.Listener {
             val keyX = screenKey(KEY_X)
             val keyY = screenKey(KEY_Y)
             val (cx, cy) = FloatState.clampBubble(
-                prefs.getInt(keyX, 60), prefs.getInt(keyY, 400),
+                // Never moved: right edge, in thumb reach and clear of the keyboard and the app's title bar.
+                prefs.getInt(keyX, b.maxX), prefs.getInt(keyY, b.minY + (b.maxY - b.minY) * 45 / 100),
                 b.minX, b.minY, b.maxX, b.maxY,
             )
             it.x = cx

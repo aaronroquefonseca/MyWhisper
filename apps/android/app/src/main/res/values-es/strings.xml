@@ -5,7 +5,7 @@
     <!-- Tabs -->
     <string name="tab_setup">Configuración</string>
     <string name="tab_stt">Transcripción</string>
-    <string name="tab_cleanup">Edición de texto</string>
+    <string name="tab_cleanup">Limpieza de texto</string>
     <string name="tab_dict">Diccionario</string>
     <string name="tab_activity">Actividad</string>
     <string name="tab_history">Historial</string>
@@ -39,7 +39,7 @@
 
     <!-- Setup -->
     <string name="setup_status">Estado</string>
-    <string name="setup_server_only">Los modelos locales son experimentales y están apagados por defecto: activa Local en Transcripción / Edición solo cuando su pack verifique — si no, se usa la cadena del servidor.</string>
+    <string name="setup_server_only">Los modelos que funcionan en el móvil son experimentales y están desactivados por defecto. Descarga un modelo y activa «Local» en «Proveedores».</string>
     <string name="setup_speech_configured">Voz configurada</string>
     <string name="setup_step1">1 · Activa el método de entrada</string>
     <string name="setup_enabled_yes">MyWhisper está activado como método de entrada.</string>
@@ -79,7 +79,7 @@
     <string name="mic_priority_up">Subir %1$s</string>
     <string name="mic_priority_down">Bajar %1$s</string>
     <string name="setup_float">Botón flotante</string>
-    <string name="setup_float_sub">Dicta en cualquier app sin cambiar de teclado. Se muestra con el teclado en pantalla de forma predeterminada; puedes elegir el enfoque del campo de texto en visibilidad.</string>
+    <string name="setup_float_sub">Dicta en cualquier aplicación sin cambiar de teclado. Por defecto, el botón aparece junto con el teclado en pantalla. También puedes hacer que aparezca siempre que haya un campo de texto activo.</string>
     <string name="setup_float_on">El botón flotante está activado.</string>
     <string name="setup_float_off">El botón flotante está desactivado.</string>
     <string name="setup_float_overlay">Permitir mostrar sobre apps</string>
@@ -117,7 +117,7 @@
     <string name="float_tap_field">Toca un campo de texto para insertar tu dictado</string>
     <string name="float_not_inserted">Dictado no insertado. Si el historial está activo, cópialo desde Actividad</string>
     <string name="float_need_a11y">Activa el servicio de dictado de MyWhisper — Ajustes → Botón flotante</string>
-    <string name="a11y_desc">Inserta los dictados de el botón flotante en el campo de texto activo.</string>
+    <string name="a11y_desc">MyWhisper detecta cuándo hay un campo de texto activo para mostrar el botón flotante e insertar lo que dictas. No guarda el contenido de la pantalla.</string>
     <string name="setup_theme">Tema</string>
     <string name="setup_prefs">Preferencias</string>
     <string name="setup_behavior_label">Comportamiento</string>
@@ -127,17 +127,17 @@
     <string name="done">listo</string>
 
     <!-- Transcription -->
-    <string name="stt_chain">Cadena (arriba = se prueba primero)</string>
+    <string name="stt_chain">Proveedores de voz</string>
     <string name="stt_provider_all">Todos</string>
-    <string name="stt_chain_sub">Las entradas se prueban de arriba abajo; gana la primera que funciona. La voz local es experimental y está apagada por defecto — sin su pack verificado la entrada se omite y se usa la cadena del servidor.</string>
+    <string name="stt_chain_sub">MyWhisper prueba los proveedores por orden y usa el primero que funciona. La opción «Local» permite transcribir en este móvil. Es experimental y requiere descargar un modelo.</string>
     <string name="stt_local_summary">local · experimental</string>
     <string name="stt_local_note">No necesita configuración — necesita su pack de modelos.</string>
     <string name="stt_local_why">¿Por qué?</string>
     <string name="stt_local_title">Voz local</string>
-    <string name="stt_local_body">La entrada Local funciona solo en este teléfono; es experimental y está apagada por defecto. Necesita su pack verificado (ver estado en su fila); sin él se omite y el dictado usa la cadena del servidor. El orden decide la prioridad.</string>
+    <string name="stt_local_body">La opción «Local» permite transcribir en este móvil sin conexión a internet. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
     <string name="stt_pack_dest">Carpeta del pack:\n%1$s</string>
     <string name="stt_models_title">Modelos locales</string>
-    <string name="stt_models_sub">Descarga un modelo y elígelo con Usar. La entrada Local transcribe con el modelo elegido; sin sus archivos verificados la entrada se omite y se usa la cadena del servidor.</string>
+    <string name="stt_models_sub">Descarga un modelo y toca «Usar». La opción «Local» usará ese modelo para transcribir tus dictados.</string>
     <string name="stt_using_model">Modelo: %1$s</string>
     <string name="stt_langs_auto">%1$d idiomas · autodetección</string>
     <string name="stt_lang_single">Solo %1$s</string>
@@ -169,7 +169,7 @@
     <string name="llm_wait_offline">Esperando conexión de red…</string>
     <string name="llm_use_metered">Usar datos móviles (%1$s MB)</string>
     <string name="keep_label">Mantener cargado:</string>
-    <string name="keep_immediate">Descargar inmediatamente</string>
+    <string name="keep_immediate">Liberar memoria de inmediato</string>
     <string name="keep_1min">1 minuto</string>
     <string name="keep_10min">10 minutos</string>
     <string name="keep_30min">30 minutos</string>
@@ -187,9 +187,9 @@
     <string name="diag_hide">Ocultar diagnóstico</string>
     <string name="diag_refresh">Actualizar</string>
     <string name="diag_copy">Copiar</string>
-    <string name="local_selected_needs_download">Elegido %1$s — descárgalo para usarlo en el teléfono; hasta verificarlo se usa la cadena del servidor.</string>
+    <string name="local_selected_needs_download">Has seleccionado %1$s. Descárgalo para usarlo en este móvil. Mientras tanto, MyWhisper usará los demás proveedores.</string>
     <string name="local_deleted_active">Eliminado %1$s — cambiado a %2$s.</string>
-    <string name="local_deleted_active_none">Eliminado %1$s — no queda modelo local; se usa la cadena del servidor.</string>
+    <string name="local_deleted_active_none">Se ha eliminado %1$s. Ya no quedan modelos en este móvil, así que MyWhisper usará los demás proveedores.</string>
     <string name="llm_no_pin">Aún no hay SHA fijado para este modelo — descarga desactivada hasta fijar un hash.</string>
     <string name="llm_pack_dest">Archivo del modelo:\n%1$s</string>
     <string name="stt_add">Añadir servicio</string>
@@ -231,10 +231,10 @@
     <string name="cleanup_models_sub">Si el primer modelo activado falla o no responde, se prueba el siguiente. La limpieza local es experimental y está apagada por defecto — sin su archivo verificado la entrada se omite.</string>
     <string name="cleanup_local_summary">Local · experimental</string>
     <string name="cleanup_local_title">Modelo de lenguaje local</string>
-    <string name="cleanup_local_body">La limpieza local funciona solo en este teléfono; es experimental y está apagada por defecto. Necesita su archivo verificado (ver estado en su fila); sin él la entrada se omite y la cadena sigue con Ollama / nube.</string>
+    <string name="cleanup_local_body">Con la opción «Local», la limpieza de texto se hace en este móvil. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
     <string name="cleanup_add">Añadir modelo</string>
     <string name="llm_kind">Tipo</string>
-    <string name="llm_local_note">Local es experimental y empieza apagado — actívalo en la lista cuando su archivo verifique.</string>
+    <string name="llm_local_note">La opción «Local» es experimental y está desactivada por defecto. Cuando hayas descargado un modelo, actívala en la lista de proveedores.</string>
     <string name="llm_url">URL</string>
     <string name="llm_url_cloud">URL (vacío = valor del proveedor)</string>
     <string name="llm_keepalive">Keep-alive (vacío, -1, 0, 5m…)</string>
@@ -389,7 +389,7 @@
     <string name="local_state_enabled">activado</string>
     <string name="local_state_disabled">desactivado</string>
     <string name="llm_local_models_title">Modelos locales</string>
-    <string name="llm_local_models_sub">Descarga un modelo y elígelo con Usar. La entrada Local limpia con el modelo elegido; sin su archivo verificado la entrada se omite y la cadena sigue.</string>
+    <string name="llm_local_models_sub">Descarga un modelo y toca «Usar». La opción «Local» usará ese modelo para la limpieza de texto.</string>
     <string name="llm_selftest_run">Ejecutar prueba</string>
     <string name="llm_selftest_unavailable">La prueba local no está disponible en esta versión — aún no hay puente de prueba local.</string>
     <string name="llm_selftest_running">Probando modelo local…</string>
@@ -398,7 +398,7 @@
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Probar</string>
     <string name="provider_test_testing">Probando…</string>
-    <string name="provider_test_pass">OK · %1$d ms · %2$s</string>
+    <string name="provider_test_pass">Funciona · %1$d ms · %2$s</string>
     <string name="provider_test_need_url">Introduce primero la URL del servidor.</string>
     <string name="provider_test_need_model">Introduce primero el modelo.</string>
     <string name="provider_test_need_pack">Descarga y verifica primero el pack local.</string>
@@ -517,17 +517,17 @@
     <string name="ux_notifications_hidden">Ocultas. El dictado y la sincronización siguen funcionando.</string>
     <string name="ux_float_controls_channel">Controles del botón flotante</string>
     <string name="ux_background_status_help">Novedades de grabación y sincronización.</string>
-    <string name="ux_float_controls_help">Reanuda el botón flotante después de posponerlo.</string>
+    <string name="ux_float_controls_help">Te permite volver a mostrar el botón flotante después de pausarlo.</string>
     <string name="ux_quiet_notifications_title">Opcional: menos notificaciones</string>
-    <string name="ux_quiet_notifications_help">¿Quieres un acceso para reanudar después de posponer? Permite las notificaciones y mantén Controles del botón flotante activado. Para reducir avisos, puedes desactivar Estado del dictado y la sincronización.</string>
+    <string name="ux_quiet_notifications_help">Para recuperar el botón enseguida tras pausarlo, permite las notificaciones y deja activados los «Controles del botón flotante». Si quieres recibir menos notificaciones, desactiva «Estado del dictado y la sincronización».</string>
     <string name="ux_notification_choices">Elegir notificaciones</string>
     <string name="ux_status_options_help">Las opciones siguientes afectan solo a las notificaciones de estado visibles. Mantén activada Estado del servicio en segundo plano para verlas.</string>
     <string name="ux_read_prompt">Leer instrucciones completas</string>
-    <string name="ux_notifications_intro">Mantén un acceso para reanudar el botón flotante después de posponerlo, u oculta los avisos permanentes para reducir distracciones.</string>
+    <string name="ux_notifications_intro">Elige si quieres tener un acceso directo para recuperar el botón durante la pausa u ocultar las notificaciones permanentes.</string>
     <string name="ux_resume_shortcut_title">Reanudar desde una notificación</string>
     <string name="ux_resume_shortcut_help">Opcional: permite las notificaciones para recuperar el botón flotante sin abrir MyWhisper.</string>
-    <string name="ux_snooze_reminder_title">Recordatorio al posponer</string>
-    <string name="ux_snooze_reminder_help">En los ajustes de Android, mantén Controles del botón flotante activado para reanudarlo después de posponer.</string>
+    <string name="ux_snooze_reminder_title">Recordatorio durante la pausa</string>
+    <string name="ux_snooze_reminder_help">Deja activados los «Controles del botón flotante» en los ajustes de Android para poder volver a mostrar el botón.</string>
     <string name="ux_hide_updates_title">Ocultar avisos permanentes</string>
     <string name="ux_hide_updates_help">Opcional: desactiva Estado del dictado y la sincronización en los ajustes de Android. El botón flotante y la sincronización siguen funcionando.</string>
     <string name="ux_black_theme_help">Usa negro en lugar de gris en el modo oscuro. También funciona con el tema del sistema.</string>
@@ -605,11 +605,11 @@
     <string name="issue_cleanup_title">La limpieza de texto no funciona</string>
     <string name="issue_cleanup_body">Tus palabras se escribieron tal cual se oyeron porque ninguno de tus proveedores de limpieza respondió.</string>
     <string name="issue_no_provider">Aún no hay ningún proveedor de voz configurado, así que no se pudo transcribir nada.</string>
-    <string name="issue_sign_in">Tu proveedor de voz rechazó la petición. Puede que falte la clave de API o que sea incorrecta.</string>
-    <string name="issue_unreachable">MyWhisper no pudo conectar con tu proveedor de voz. Revisa tu conexión a internet o la dirección del servidor.</string>
+    <string name="issue_sign_in">El proveedor de voz ha rechazado la solicitud. Puede que falte la clave de API o que sea incorrecta.</string>
+    <string name="issue_unreachable">No se ha podido conectar con el proveedor de voz. Comprueba la conexión a internet o la dirección del servidor.</string>
     <string name="issue_missing_address">A uno de tus proveedores de voz le falta la dirección del servidor.</string>
     <string name="issue_microphone">MyWhisper no pudo usar el micrófono.</string>
-    <string name="issue_other">Algo falló al convertir tu voz en texto.</string>
+    <string name="issue_other">No se ha podido transcribir la grabación.</string>
     <string name="issue_fix_mic">Abrir permisos de la app</string>
     <string name="issue_fix_cleanup">Revisar proveedores de limpieza</string>
     <string name="issue_fix_speech">Revisar proveedores de voz</string>
@@ -651,7 +651,7 @@
     <string name="onb_mic_always">Cuando Android pregunte, elige «Mientras se usa la app». «Solo esta vez» hace que el botón deje de funcionar al salir de MyWhisper.</string>
     <string name="onb_try_float_off">El botón flotante está desactivado.</string>
     <string name="onb_try_turn_on">Activar</string>
-    <string name="err_configure_stt">Configura primero un proveedor de transcripción</string>
+    <string name="err_configure_stt">Añade un proveedor de voz para empezar a dictar.</string>
     <string name="local_need_build">Esta compilación no puede descargar el motor del dispositivo. Instala una versión oficial de MyWhisper para usar modelos en el dispositivo.</string>
     <string name="diag_intro">Detalles técnicos de la app y el dispositivo. Compártelos cuando informes de un problema.</string>
     <string name="diag_share">Compartir</string>
@@ -703,14 +703,14 @@
     </string-array>
     <string name="guide_restricted_then">Después vuelve para activar el dictado</string>
     <string name="action_delete_named">Eliminar «%1$s»</string>
-    <string name="provider_test_slow">Ha tardado más de un minuto en responder.</string>
-    <string name="provider_test_empty">Ha respondido, pero sin texto.</string>
-    <string name="provider_test_sign_in">No funciona: falta la clave de API o no es correcta.</string>
-    <string name="provider_test_unreachable">No funciona: MyWhisper no ha podido conectar. Revisa la conexión o la dirección.</string>
-    <string name="provider_test_model">No funciona: no reconoce este modelo o la dirección no es correcta.</string>
-    <string name="provider_test_failed">No funciona: el proveedor ha devuelto un error.</string>
-    <string name="issue_model">Tu proveedor de voz no reconoce el modelo elegido o su dirección no es correcta.</string>
+    <string name="provider_test_slow">El proveedor ha tardado más de un minuto en responder.</string>
+    <string name="provider_test_empty">El proveedor ha respondido, pero no ha devuelto ningún texto.</string>
+    <string name="provider_test_sign_in">La prueba ha fallado. Falta la clave de API o es incorrecta.</string>
+    <string name="provider_test_unreachable">No se ha podido conectar con el proveedor. Comprueba la conexión o la dirección del servidor.</string>
+    <string name="provider_test_model">El proveedor no reconoce este modelo o la dirección del servidor es incorrecta.</string>
+    <string name="provider_test_failed">La prueba ha fallado. El proveedor ha devuelto un error.</string>
+    <string name="issue_model">El proveedor de voz no reconoce el modelo elegido o la dirección del servidor es incorrecta.</string>
     <string name="float_set_up">Configurar</string>
-    <string name="float_retry_copied">Texto copiado. Pégalo donde lo necesites.</string>
-    <string name="onb_later">Hacerlo más tarde</string>
+    <string name="float_retry_copied">Texto copiado. Pégalo donde quieras.</string>
+    <string name="onb_later">Configurar más tarde</string>
 </resources>

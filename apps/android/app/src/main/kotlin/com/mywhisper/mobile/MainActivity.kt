@@ -5841,7 +5841,7 @@ class MainActivity : ComponentActivity() {
                 DictationIssueCard(
                     title = getString(if (cleanup) R.string.issue_cleanup_title else R.string.issue_speech_title),
                     body = getString(if (cleanup) R.string.issue_cleanup_body else issueText(cause)),
-                    detail = issueDetail,
+                    detail = issueDetail.takeIf { cause != DictationIssue.Cause.NO_PROVIDER },
                     fixLabel = getString(if (!cleanup && cause == DictationIssue.Cause.MICROPHONE) R.string.issue_fix_mic
                         else if (cleanup) R.string.issue_fix_cleanup else R.string.issue_fix_speech),
                     onFix = {
