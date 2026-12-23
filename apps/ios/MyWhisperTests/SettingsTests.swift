@@ -138,6 +138,24 @@ final class SettingsTests: XCTestCase {
 
     // MARK: - Cleanup schema golden (desktop serde shape)
 
+    func testProviderTestNamesTheLikelyCause() {
+        func outcome(_ error: String) -> ProviderTest.Outcome {
+            ProviderTest.outcome(.failure(CoreError.coreError(error)), latencyMs: 5)
+        }
+        let works = ProviderTest.outcome(.success(" Testing,  one "), latencyMs: 5)
+        XCTAssertTrue(works.passed)
+        XCTAssertNil(works.problem)
+        XCTAssertEqual(works.excerpt, "Testing, one")
+        XCTAssertFalse(ProviderTest.outcome(.success(" "), latencyMs: 5).passed)
+        XCTAssertEqual(outcome("server 401: bad key").problem, "Test failed. The API key is missing or incorrect.")
+        XCTAssertEqual(outcome("server 404: The model `x` does not exist").problem,
+                       "The provider doesn't recognize this model, or the server address is incorrect.")
+        XCTAssertEqual(outcome("request: connection refused").problem,
+                       "Couldn't reach the provider. Check your connection or the server address.")
+        XCTAssertEqual(outcome("server 500: boom").problem, "Test failed. The provider returned an error.")
+        XCTAssertEqual(outcome("server 500: boom").excerpt, "server 500: boom")
+    }
+
     func testCleanupSchemaKeysExact() {
         XCTAssertEqual(Set(CleanupChain.toDict(cleanupEntry(id: "x", kind: .ollama)).keys), CleanupChain.schemaKeys)
     }

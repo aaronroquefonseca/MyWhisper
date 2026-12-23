@@ -76,6 +76,9 @@ class KeyboardViewController: UIInputViewController {
     private var suggestion: Suggestion?
     private var scheduledSuggestion: SuggestionInput?
     private var transfer: KeyboardPreferences?
+    /// A failed dictation offered in the strip for a while; typing and rebuilds don't lose it.
+    private var failure: KeyboardDictationFailure?
+    private var failureTask: Task<Void, Never>?
     private var visible = false
     private var replacingText = false
     private var lastShiftTap: TimeInterval?
@@ -262,6 +265,7 @@ class KeyboardViewController: UIInputViewController {
             KeyboardPreferences.changedNotification, nil
         )
         microphonePreview?.reset()
+        clearFailure()
         setStripNoticeVisible(false)
         transfer = nil
         cursorDrag = nil
@@ -494,7 +498,6 @@ class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func predictionTapped(_ button: UIButton) {
-        microphonePreview?.reset()
         guard let replacement = button.title(for: .normal) else { return }
         if let swipe = validSwipe {
             guard replacement != swipe.word, swipe.alternatives.contains(replacement) else { return }
@@ -572,7 +575,11 @@ class KeyboardViewController: UIInputViewController {
         clearSuggestions()
         swipeGesture.isEnabled = settings.usesSwipeTyping
         clearSwipeTrail(animated: false)
-        rowsView.clear()
+        // A dictation in progress survives the rebuild: its view stays in the window, where the web mic runs.
+        let dictating = microphonePreview.flatMap { $0.isDictating ? $0 : nil }
+        rowsView.clear(keeping: dictating)
+        // The emoji pages have no strip; it comes back with the letters.
+        dictating?.alpha = emojiMode ? 0 : 1
         predictionButtons.removeAll(keepingCapacity: true)
         predictionDividers.removeAll(keepingCapacity: true)
         letterKeys.removeAll(keepingCapacity: true)
@@ -631,14 +638,12 @@ class KeyboardViewController: UIInputViewController {
         case .symbols:
             addLettersRow(keys: "1234567890", y: y, h: keyHeight, width: width, pad: pad)
             addLettersRow(keys: "-/:;()\(Self.currency)&@\"", y: y + step, h: keyHeight, width: width, pad: pad)
-            addLettersRow(keys: ".,?!'", y: y + 2 * step, h: keyHeight, width: width, pad: pad,
-                          left: pageKey("#+="), right: deleteKey(), keyWeight: 1.55)
+            addPunctuationRow(y: y + 2 * step, h: keyHeight, width: width, pad: pad, left: pageKey("#+="))
         case .more:
             addLettersRow(keys: "[]{}#%^*+=", y: y, h: keyHeight, width: width, pad: pad)
             let currencies = ["€", "£", "$", "¥"].filter { $0 != Self.currency }.prefix(3).joined()
             addLettersRow(keys: "_\\|~<>\(currencies)•", y: y + step, h: keyHeight, width: width, pad: pad)
-            addLettersRow(keys: ".,?!'", y: y + 2 * step, h: keyHeight, width: width, pad: pad,
-                          left: pageKey("123"), right: deleteKey(), keyWeight: 1.55)
+            addPunctuationRow(y: y + 2 * step, h: keyHeight, width: width, pad: pad, left: pageKey("123"))
         }
         addBottomRow(y: y + 3 * step, h: keyHeight, width: width, pad: pad)
     }
@@ -674,7 +679,7 @@ class KeyboardViewController: UIInputViewController {
         notice.titleLabel?.adjustsFontSizeToFitWidth = true
         notice.setTitleColor(accentColor, for: .normal)
         notice.setTitleColor(labelColor, for: .disabled)
-        notice.addTarget(self, action: #selector(applyTransferredPreferences), for: .touchUpInside)
+        notice.addTarget(self, action: #selector(stripNoticeTapped), for: .touchUpInside)
         notice.isHidden = true
         rowsView.addSubview(notice)
         stripNotice = notice
@@ -683,8 +688,15 @@ class KeyboardViewController: UIInputViewController {
             let x = micDockedLeading ? pad + toolbarWidth - microphoneWidth : pad
             addSideButton(frame: CGRect(x: x, y: 0, width: microphoneWidth, height: height))
         }
+        let toolbar = CGRect(x: pad, y: 0, width: toolbarWidth, height: height)
+        if let dictating = microphonePreview, dictating.superview === rowsView {
+            dictating.frame = toolbar
+            rowsView.bringSubviewToFront(dictating)
+            coverStrip(dictating.isRecording, animated: false)
+            return
+        }
         let preview = KeyboardMicPreview(
-            frame: CGRect(x: pad, y: 0, width: toolbarWidth, height: height),
+            frame: toolbar,
             dockedLeading: micDockedLeading,
             fullAccess: hasFullAccess,
             onUnavailable: { [weak self] in
@@ -705,18 +717,23 @@ class KeyboardViewController: UIInputViewController {
         preview.haptic = { [weak self] hold in self?.playHaptic(hold: hold) }
         preview.dictation = hasFullAccess ? dictation : nil
         preview.onText = { [weak self] text in self?.insertDictation(text) }
-        preview.onDictationError = { [weak self] message in self?.showNotice(message) }
+        preview.onDictationError = { [weak self] failure in self?.showFailure(failure) }
         // The pill is translucent: suggestions under it would show through the bars.
         preview.onActive = { [weak self] active in
-            guard let self else { return }
-            let covered = (self.predictionButtons as [UIView]) + self.predictionDividers + [self.stripNotice].compactMap { $0 }
-            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.12, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                covered.forEach { $0.alpha = active ? 0 : 1 }
-            }
+            // A new dictation replaces the failed one.
+            if active { self?.clearFailure() }
+            self?.coverStrip(active, animated: true)
         }
         rowsView.addSubview(preview)
         microphonePreview = preview
+    }
+
+    private func coverStrip(_ covered: Bool, animated: Bool) {
+        let views = (predictionButtons as [UIView]) + predictionDividers + [stripNotice].compactMap { $0 }
+        UIView.animate(withDuration: !animated || UIAccessibility.isReduceMotionEnabled ? 0 : 0.12, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            views.forEach { $0.alpha = covered ? 0 : 1 }
+        }
     }
 
     /// Returns whether the button changed sides.
@@ -844,6 +861,7 @@ class KeyboardViewController: UIInputViewController {
 
     /// A short message in place of the suggestions.
     private func showNotice(_ message: String) {
+        clearFailure()
         guard let stripNotice, transfer == nil else { return }
         stripNotice.setTitle(message, for: .normal)
         stripNotice.isEnabled = false
@@ -851,8 +869,40 @@ class KeyboardViewController: UIInputViewController {
         UIAccessibility.post(notification: .announcement, argument: message)
         Task { @MainActor [weak self, weak stripNotice] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, let stripNotice, self.stripNotice === stripNotice, self.transfer == nil else { return }
+            guard let self, let stripNotice, self.stripNotice === stripNotice,
+                  self.transfer == nil, self.failure == nil else { return }
             self.setStripNoticeVisible(false)
+        }
+    }
+
+    /// Longer than a notice: tapping it sends the recording again or opens the setting that is missing.
+    private func showFailure(_ failure: KeyboardDictationFailure) {
+        guard failure.fix != .none else { return showNotice(failure.message) }
+        clearFailure()
+        self.failure = failure
+        updateTransferAction()
+        UIAccessibility.post(notification: .announcement, argument: failure.message)
+        failureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.clearFailure()
+        }
+    }
+
+    private func clearFailure() {
+        failureTask?.cancel()
+        guard failure != nil else { return }
+        failure = nil
+        updateTransferAction()
+    }
+
+    @objc private func stripNoticeTapped() {
+        guard transfer == nil, let failure else { return applyTransferredPreferences() }
+        clearFailure()
+        switch failure.fix {
+        case .retry: microphonePreview?.retry()
+        case .open(let destination): openMyWhisper(destination, otherwise: failure.message)
+        case .none: break
         }
     }
 
@@ -889,12 +939,16 @@ class KeyboardViewController: UIInputViewController {
             stripNotice.setTitle("Apply preferences", for: .normal)
             stripNotice.isEnabled = true
             setStripNoticeVisible(true)
+        } else if let failure {
+            stripNotice.setTitle(failure.message, for: .normal)
+            stripNotice.isEnabled = true
+            setStripNoticeVisible(true)
         } else if stripNotice.isEnabled {
             setStripNoticeVisible(false)
         }
     }
 
-    @objc private func applyTransferredPreferences() {
+    private func applyTransferredPreferences() {
         updateTransferAction()
         guard let transfer else { return }
         transfer.saveLocally()
@@ -939,6 +993,13 @@ class KeyboardViewController: UIInputViewController {
         }
         if let right { buttons.append((right, 1.35)) }
         placeRow(buttons, y: y, height: h, width: width, pad: pad, inset: inset)
+    }
+
+    /// Spanish needs the opening marks too; its seven keys take about the room of the usual five.
+    private func addPunctuationRow(y: CGFloat, h: CGFloat, width: CGFloat, pad: CGFloat, left: KeyboardKeyButton) {
+        let spanish = language == .spanish
+        addLettersRow(keys: spanish ? ".,¿?¡!'" : ".,?!'", y: y, h: h, width: width, pad: pad,
+                      left: left, right: deleteKey(), keyWeight: spanish ? 1.05 : 1.55)
     }
 
     private var fieldShortcuts: [String] {
@@ -1220,7 +1281,6 @@ class KeyboardViewController: UIInputViewController {
             }
             return
         }
-        microphonePreview?.reset()
         pendingSwipe?.cancel()
         let startsWord = text.first.map { $0.isLetter || $0.isNumber } == true
         let separator = startsWord && validSwipe != nil ? " " : ""
@@ -1378,7 +1438,6 @@ class KeyboardViewController: UIInputViewController {
             updateEmojiSearch(String(query.dropLast(KeyboardTextEditing.trailingWordDeletionCount(in: query))))
             return
         }
-        microphonePreview?.reset()
         let proxy = textDocumentProxy
         if proxy.selectedText?.isEmpty == false {
             performDelete()
@@ -1406,7 +1465,6 @@ class KeyboardViewController: UIInputViewController {
             updateEmojiSearch(String(query.dropLast()))
             return
         }
-        microphonePreview?.reset()
         pendingSwipe?.cancel()
         let proxy = textDocumentProxy
         if let swipe = validSwipe {
@@ -1446,7 +1504,6 @@ class KeyboardViewController: UIInputViewController {
             updateEmojiSearch(query + " ")
             return
         }
-        microphonePreview?.reset()
         pendingSwipe?.cancel()
         lastSwipe = nil
         playClick()
@@ -1489,6 +1546,12 @@ class KeyboardViewController: UIInputViewController {
         guard !trimmed.isEmpty else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         let spaced = before.last.map { !$0.isWhitespace } ?? false
+        // The text can land while typing: the last word is no longer the one to undo, swap or space.
+        pendingSwipe?.cancel()
+        lastSwipe = nil
+        pendingUndo = nil
+        suggestionInsert = nil
+        lastSpaceAt = nil
         textDocumentProxy.insertText((spaced ? " " : "") + trimmed)
     }
 
@@ -2085,7 +2148,12 @@ class KeyboardViewController: UIInputViewController {
     }
 
     func insertSwipeCandidates(_ words: [String]) {
-        microphonePreview?.reset()
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput ?? ""
+        let needsSpace = before.last.map { $0.isLetter || $0.isNumber || ",;:!?.".contains($0) } == true
+        let separator = needsSpace && proxy.selectedText?.isEmpty != false ? " " : ""
+        // The capital waits for the space after "."; a swipe types that space itself.
+        if !separator.isEmpty, shift == .off { updateAutomaticShift(before: before + separator) }
         let cased = words.map { word in
             switch shift {
             case .off: return word
@@ -2094,10 +2162,6 @@ class KeyboardViewController: UIInputViewController {
             }
         }
         guard let word = cased.first else { return }
-        let proxy = textDocumentProxy
-        let before = proxy.documentContextBeforeInput ?? ""
-        let needsSpace = before.last.map { $0.isLetter || $0.isNumber || ",;:!?.".contains($0) } == true
-        let separator = needsSpace && proxy.selectedText?.isEmpty != false ? " " : ""
         let prefix = String(before.suffix(24)) + separator
         let document = proxy.documentIdentifier
         let after = String((proxy.documentContextAfterInput ?? "").prefix(24))
@@ -2129,7 +2193,8 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - Emoji picker
 
     @objc private func openEmojiPicker() {
-        microphonePreview?.reset()
+        // The emoji page covers the mic: stop listening and transcribe what was said.
+        microphonePreview?.finishRecording()
         playClick()
         predictionTask?.cancel()
         emojiMode = true

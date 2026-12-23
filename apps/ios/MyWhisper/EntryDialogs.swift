@@ -100,7 +100,7 @@ struct SttEntryForm: View {
                     Section {
                         if let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
                         ProviderTestButton(blockedReason: ProviderTest.blockedReason(kind: kind.rawValue, url: url, model: model)) {
-                            await ProviderTest.speech(url: url, model: model, apiKey: apiKey)
+                            await ProviderTest.speech(draft)
                         }
                     }
                 }
@@ -123,7 +123,8 @@ struct SttEntryForm: View {
         }
     }
 
-    private func save() {
+    /// The form as an entry, to test or save.
+    private var draft: SttChainEntry {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName: String
         if trimmedName.isEmpty == false {
@@ -135,12 +136,15 @@ struct SttEntryForm: View {
         } else {
             resolvedName = "Local"
         }
-        let result = SttChainEntry(
+        return SttChainEntry(
             id: entry?.id ?? "stt-\(UUID().uuidString)", name: resolvedName, kind: kind,
             enabled: enabled, provider: provider, url: url.trimmingCharacters(in: .whitespaces),
             model: model.trimmingCharacters(in: .whitespaces), apiKey: apiKey.trimmingCharacters(in: .whitespaces), streaming: streaming
         )
-        onSave(result)
+    }
+
+    private func save() {
+        onSave(draft)
         dismiss()
     }
 }
@@ -287,7 +291,7 @@ struct LlmEntryForm: View {
                         if let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
                         let kindName = CleanupChain.capitalizedKind(kind)
                         ProviderTestButton(blockedReason: ProviderTest.blockedReason(kind: kindName, url: url, model: model)) {
-                            await ProviderTest.cleanup(kind: kindName, url: url, model: model, apiKey: apiKey)
+                            await ProviderTest.cleanup(draft)
                         }
                     }
                 }
@@ -310,7 +314,8 @@ struct LlmEntryForm: View {
         }
     }
 
-    private func save() {
+    /// The form as an entry, to test or save.
+    private var draft: Cleanup.Entry {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName: String
         if trimmedName.isEmpty == false {
@@ -322,13 +327,16 @@ struct LlmEntryForm: View {
         } else {
             resolvedName = "Local"
         }
-        let result = Cleanup.Entry(
+        return Cleanup.Entry(
             id: entry?.id ?? "lm-\(UUID().uuidString)", name: resolvedName, kind: kind,
             enabled: enabled, url: url.trimmingCharacters(in: .whitespaces), model: model.trimmingCharacters(in: .whitespaces),
             provider: provider, apiKey: apiKey.trimmingCharacters(in: .whitespaces),
             keepAlive: keepAlive, thinking: thinking
         )
-        onSave(result)
+    }
+
+    private func save() {
+        onSave(draft)
         dismiss()
     }
 }

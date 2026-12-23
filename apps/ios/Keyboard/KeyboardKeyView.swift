@@ -18,11 +18,11 @@ final class KeyboardKeyArea: UIView {
         addSubview(button)
     }
 
-    func clear() {
+    func clear(keeping kept: UIView? = nil) {
         keys.removeAll(keepingCapacity: true)
         keyFrames.removeAll(keepingCapacity: true)
         typingBounds = .null
-        subviews.forEach { $0.removeFromSuperview() }
+        subviews.forEach { if $0 !== kept { $0.removeFromSuperview() } }
     }
 
     func nearestKey(at point: CGPoint) -> KeyboardKeyButton? {

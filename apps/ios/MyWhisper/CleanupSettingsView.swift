@@ -358,7 +358,7 @@ private struct CleanupRow: View {
             onDelete: onDelete,
             testBlockedReason: ProviderTest.blockedReason(kind: CleanupChain.capitalizedKind(entry.kind), url: entry.url, model: entry.model),
             test: entry.kind == .local ? nil : {
-                await ProviderTest.cleanup(kind: CleanupChain.capitalizedKind(entry.kind), url: entry.url, model: entry.model, apiKey: entry.apiKey)
+                await ProviderTest.cleanup(entry)
             }
         ) {
             if CleanupChain.isSkippedLocal(entry) {

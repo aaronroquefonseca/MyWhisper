@@ -439,7 +439,7 @@ private struct SttRow: View {
             onEdit: onEdit,
             onDelete: onDelete,
             testBlockedReason: ProviderTest.blockedReason(kind: entry.kind.rawValue, url: entry.url, model: entry.model),
-            test: entry.isLocal ? nil : { await ProviderTest.speech(url: entry.url, model: entry.model, apiKey: entry.apiKey) }
+            test: entry.isLocal ? nil : { await ProviderTest.speech(entry) }
         ) {
             if entry.isLocal {
                 Button("Why skipped?") { onWhy(localSkippedCopy) }

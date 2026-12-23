@@ -113,7 +113,7 @@ pub fn utterance_start_rs(sample_rate: u32) -> String {
     with_engine(
         |e| {
             e.start_utterance(sample_rate);
-            ok_json(serde_json::Value::Null)
+            ok_json(serde_json::json!({"hasProvider": e.has_server_provider()}))
         },
         || err_json("engine not open"),
     )
@@ -249,7 +249,8 @@ pub unsafe extern "C" fn mywhisper_put_settings(json: *const c_char) -> *mut c_c
     string_to_c(&out)
 }
 
-/// Envelope (`data: null`). Rate in Hz (16000 typical).
+/// Envelope (`data: {hasProvider}`: whether a finish would have a server
+/// to try). Rate in Hz (16000 typical).
 /// # Safety
 /// Pointer args must be valid for reads (NUL-terminated UTF-8 for
 /// strings; `len` samples for PCM) or NULL (fails closed with an
@@ -792,6 +793,36 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(raw).unwrap();
         assert_eq!(v.pointer("/ok"), Some(&serde_json::Value::Bool(true)));
         v.pointer("/data").cloned().unwrap()
+    }
+
+    #[test]
+    fn start_says_whether_a_server_can_transcribe() {
+        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        open_test_engine();
+        let entry = |kind: &str, enabled: bool| {
+            serde_json::json!({"id": kind, "name": kind, "kind": kind, "enabled": enabled,
+                "provider": "OpenAI", "url": "", "model": "m", "api_key": "k", "streaming": false})
+        };
+        for (entries, expected) in [
+            (serde_json::json!([]), false),
+            (
+                serde_json::json!([entry("Local", true), entry("Cloud", false)]),
+                false,
+            ),
+            (
+                serde_json::json!([entry("Local", true), entry("Cloud", true)]),
+                true,
+            ),
+        ] {
+            let mut settings: serde_json::Value = serde_json::from_str(&settings_get_rs()).unwrap();
+            settings["stt"]["entries"] = entries;
+            data_of(&settings_put_rs(&settings.to_string()));
+            assert_eq!(
+                data_of(&utterance_start_rs(16_000))["hasProvider"],
+                expected
+            );
+            data_of(&utterance_cancel_rs());
+        }
     }
 
     #[test]

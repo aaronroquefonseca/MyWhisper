@@ -85,7 +85,7 @@ struct SetupChecklistView: View {
                     Text("In Settings, tap Keyboards and turn on MyWhisper Keyboard.")
                     Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent)
                 } else if !state.micGranted {
-                    Text("Microphone access lets the keyboard record your voice while you hold its mic button.")
+                    Text("Microphone access lets the keyboard record your voice when you use the microphone button.")
                     Button("Allow microphone", action: flow.requestMic).buttonStyle(.borderedProminent)
                 } else if !state.fullAccess {
                     Text("Turn on Allow Full Access in Settings › Keyboards so the keyboard can use the microphone and your speech provider. Then open the MyWhisper keyboard once.")

@@ -4,10 +4,39 @@ import WebKit
 /// Turns the audio of one hold into text. Implemented in the keyboard target only, where the
 /// speech core is linked; calls arrive on the main thread, the completion too.
 protocol KeyboardDictating: AnyObject {
-    func begin(sampleRate: Double)
+    typealias Completion = (Result<String, KeyboardDictationFailure>) -> Void
+    /// `refused` says early that nothing can be transcribed, before the user talks for nothing.
+    func begin(sampleRate: Double, refused: @escaping (KeyboardDictationFailure) -> Void)
     func push(_ samples: [Int16])
-    func finish(_ completion: @escaping (Result<String, Error>) -> Void)
+    func finish(_ completion: @escaping Completion)
+    /// Sends the last failed recording again.
+    func retry(_ completion: @escaping Completion)
     func cancel()
+}
+
+/// Why a dictation gave no text, and what tapping the message does about it.
+struct KeyboardDictationFailure: Error, Equatable {
+    enum Fix: Equatable { case retry, open(String), none }
+    let message: String
+    let fix: Fix
+
+    private init(_ english: String, _ spanish: String, _ fix: Fix) {
+        message = Locale.current.language.languageCode?.identifier == "es" ? spanish : english
+        self.fix = fix
+    }
+
+    static let setUp = Self("Open MyWhisper to set up dictation", "Abre MyWhisper para activar el dictado", .open("setup"))
+    static let micBusy = Self("Microphone unavailable. Try again", "Micrófono no disponible. Reinténtalo", .none)
+
+    init(_ cause: DictationIssue.Cause) {
+        switch cause {
+        case .noProvider:
+            self.init("Add a speech provider in MyWhisper", "Añade un proveedor de voz en MyWhisper", .open("providers"))
+        case .signIn: self.init("API key rejected. Tap to retry", "Clave de API rechazada. Reintentar", .retry)
+        case .unreachable: self.init("Couldn't connect. Tap to retry", "No se pudo conectar. Reintentar", .retry)
+        case .other: self.init("Couldn't transcribe. Tap to retry", "No se pudo transcribir. Reintentar", .retry)
+        }
+    }
 }
 
 /// The Android floating mic's Smart mode, adapted to the keyboard toolbar.
@@ -45,6 +74,11 @@ struct KeyboardMicPreviewState {
         target = .none
     }
 
+    mutating func finish() {
+        phase = .processing
+        target = .none
+    }
+
     mutating func reset() { self = Self() }
 }
 
@@ -76,7 +110,9 @@ final class KeyboardMicPreview: UIView {
     /// Transcribes what the web mic hears. Nil: the key only previews levels.
     var dictation: KeyboardDictating?
     var onText: ((String) -> Void)?
-    var onDictationError: ((String) -> Void)?
+    var onDictationError: ((KeyboardDictationFailure) -> Void)?
+    /// Changes when a dictation ends or is cancelled, so its late result can't land in the next one.
+    private var request = 0
     /// Audio reaches `dictation` from the first sample until the web mic confirms it stopped.
     private var capturing = false
     /// `dictation` holds an utterance from this hold that must be finished or cancelled.
@@ -90,6 +126,9 @@ final class KeyboardMicPreview: UIView {
     private let fullAccess: Bool
     /// Says why there's no mic, on a tap or hold that can't record.
     private let onUnavailable: () -> Void
+
+    var isDictating: Bool { state.phase != .idle }
+    var isRecording: Bool { state.phase == .held || state.phase == .locked }
 
     init(frame: CGRect, dockedLeading: Bool, fullAccess: Bool, onUnavailable: @escaping () -> Void, onDock: @escaping (Bool) -> Void) {
         self.dockedLeading = dockedLeading
@@ -141,7 +180,7 @@ final class KeyboardMicPreview: UIView {
         button.onUp = { [weak self] point in self?.release(at: point) }
         button.onCancel = { [weak self] in self?.reset() }
         button.onActivate = { [weak self] in self?.activate() }
-        // Every keyboard rebuild makes a new preview: start docked, don't animate in from .zero.
+        // Keyboard rebuilds make a new preview unless one is dictating: start docked, don't animate in from .zero.
         UIView.performWithoutAnimation {
             render()
             layoutIfNeeded()
@@ -190,7 +229,7 @@ final class KeyboardMicPreview: UIView {
 
     override func willMove(toSuperview newSuperview: UIView?) {
         super.willMove(toSuperview: newSuperview)
-        // A keyboard rebuild replaces this view: stop the mic rather than leave it running unseen.
+        // Never leave the mic running unseen.
         if newSuperview == nil { reset() }
     }
 
@@ -212,8 +251,18 @@ final class KeyboardMicPreview: UIView {
         }
     }
 
+    /// Ends listening as a release would, for when the mic is about to be covered.
+    func finishRecording() {
+        guard isRecording else { return }
+        holdTask?.cancel()
+        touchStart = nil
+        state.finish()
+        completeTransition()
+    }
+
     func reset() {
         guard state.phase != .idle || touchStart != nil || dragging else { return }
+        request += 1
         holdTask?.cancel()
         finishTask?.cancel()
         touchStart = nil
@@ -434,18 +483,23 @@ final class KeyboardMicPreview: UIView {
             guard let self, self.capturing, let dictation = self.dictation else { return }
             if !self.utteranceOpen {
                 self.utteranceOpen = true
-                dictation.begin(sampleRate: rate)
+                let request = self.request
+                dictation.begin(sampleRate: rate) { [weak self] failure in
+                    guard let self, self.request == request else { return }
+                    self.reset()
+                    self.onDictationError?(failure)
+                }
             }
             dictation.push(samples)
         }
-        webMic.onFailure = { [weak self] in
-            // WebKit refused the mic: say so, and later holds say it straight away.
+        webMic.onFailure = { [weak self] refused in
+            // Say why; after a refusal later holds say it straight away.
             guard let self, self.webMicActive else { return }
             self.webMicActive = false
             self.capturing = false
             self.cancelDictation()
             self.reset()
-            self.onUnavailable()
+            if refused { self.onUnavailable() } else { self.onDictationError?(.micBusy) }
         }
         webMic.start(in: self)
     }
@@ -456,26 +510,33 @@ final class KeyboardMicPreview: UIView {
             return
         }
         utteranceOpen = false
-        dictation.finish { [weak self] result in
-            // A press while processing cancelled it: drop the late transcript.
-            guard let self, self.state.phase == .processing else { return }
-            switch result {
-            case .success(let text): self.onText?(text)
-            case .failure(let error): self.onDictationError?(KeyboardMicPreview.message(for: error))
-            }
-            self.reset()
+        let request = self.request
+        dictation.finish { [weak self] in self?.finished($0, request: request) }
+    }
+
+    /// Sends the last failed recording again, with the button showing the usual dots.
+    func retry() {
+        guard state.phase == .idle, let dictation else { return }
+        state.finish()
+        render()
+        let request = self.request
+        dictation.retry { [weak self] in self?.finished($0, request: request) }
+    }
+
+    private func finished(_ result: Result<String, KeyboardDictationFailure>, request: Int) {
+        // A press while processing cancelled it: drop the late transcript.
+        guard self.request == request, state.phase == .processing else { return }
+        switch result {
+        case .success(let text): onText?(text)
+        case .failure(let failure): onDictationError?(failure)
         }
+        reset()
     }
 
     private func cancelDictation() {
         guard utteranceOpen else { return }
         utteranceOpen = false
         dictation?.cancel()
-    }
-
-    private static func message(for error: Error) -> String {
-        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        return text.count > 80 ? String(text.prefix(79)) + "…" : text
     }
 
     private lazy var idleImage = mark.image
@@ -699,12 +760,13 @@ final class KeyboardBarsView: UIView {
 final class KeyboardWebMic: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
     static let shared = KeyboardWebMic()
 
-    /// Set once WebKit refuses the mic; the keyboard then uses MyWhisper's session instead.
+    /// Set once WebKit refuses the mic for lack of permission. A mic another app holds can work next time.
     private(set) var failed = false
     var onLevel: ((Float) -> Void)?
     /// 16-bit mono samples at the given rate, from start until the page confirms the stop.
     var onPcm: (([Int16], Double) -> Void)?
-    var onFailure: (() -> Void)?
+    /// `true` when permission is what's missing.
+    var onFailure: ((Bool) -> Void)?
     private var stopped: (() -> Void)?
     private var stopCount = 0
     private var webView: WKWebView?
@@ -797,10 +859,11 @@ final class KeyboardWebMic: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNa
         case "ended":
             stopEnded()
         case "failed":
-            guard wanted, body["reason"] as? String != "heartbeat" else { return }
-            failed = true
+            let reason = body["reason"] as? String
+            guard wanted, reason != "heartbeat" else { return }
+            failed = reason == "NotAllowedError"
             stop()
-            onFailure?()
+            onFailure?(failed)
         default:
             break
         }

@@ -67,10 +67,10 @@ final class KeyboardSwipeTests: XCTestCase {
     }
 
     func testSentenceBoundariesHandlePunctuationQuotesAndNewlines() {
-        for boundary in ["", "  ", "Done.", "Done. ", "Really?” ", "Done!\n  ", "¿Listo?"] {
+        for boundary in ["", "  ", "Done. ", "Really?” ", "Done!\n  ", "¿Listo? ", "¿", "Done. ¿", "Done.\n¡"] {
             XCTAssertTrue(KeyboardTextEditing.startsSentence(after: boundary), boundary)
         }
-        for continuation in ["Hello", "Hello ", "3.14", "él dijo “hola", "note: "] {
+        for continuation in ["Hello", "Hello ", "3.14", "él dijo “hola", "note: ", "Done.", "google.", "¿Listo?", "Hola, ¿"] {
             XCTAssertFalse(KeyboardTextEditing.startsSentence(after: continuation), continuation)
         }
     }
@@ -250,6 +250,9 @@ final class KeyboardSwipeTests: XCTestCase {
         controller.textDidChange(nil)
         try XCTUnwrap(key(".")).sendActions(for: .touchUpInside)
         XCTAssertEqual(controller.document.text, "Hello.")
+        XCTAssertNotNil(key("a"), "the capital waits for the space, as in hello.com")
+        controller.document.text = "Hello. "
+        controller.textDidChange(nil)
         XCTAssertNotNil(key("A"))
 
         controller.document.keyboardType = .URL
@@ -358,6 +361,89 @@ final class KeyboardSwipeTests: XCTestCase {
     }
 
     @MainActor
+    func testTypingAndSwitchingPagesKeepTheDictation() throws {
+        let controller = TestKeyboardController()
+        controller.fullAccess = true
+        controller.loadViewIfNeeded()
+        let input = try XCTUnwrap(controller.inputView)
+        input.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        controller.viewWillAppear(false)
+        defer { controller.viewDidDisappear(false) }
+        let area = try XCTUnwrap(input.subviews.first { $0 is KeyboardKeyArea })
+        func preview() throws -> KeyboardMicPreview {
+            let previews = area.subviews.compactMap { $0 as? KeyboardMicPreview }
+            XCTAssertEqual(previews.count, 1)
+            return try XCTUnwrap(previews.first)
+        }
+        func tap(_ label: String) throws {
+            let button = area.subviews.compactMap { $0 as? UIButton }.first {
+                $0.title(for: .normal)?.lowercased() == label || $0.accessibilityLabel == label
+            }
+            try XCTUnwrap(button, label).sendActions(for: .touchUpInside)
+        }
+
+        let mic = try preview()
+        let button = try XCTUnwrap(mic.subviews.first { $0.accessibilityLabel == "MyWhisper dictation preview" })
+        _ = button.accessibilityActivate()
+        XCTAssertTrue(mic.isRecording)
+        try tap("a")
+        try tap("Delete")
+        try tap("123")
+        try tap("4")
+        try tap("Space")
+        XCTAssertTrue(try preview() === mic)
+        XCTAssertTrue(mic.isRecording)
+        mic.onText?("hello")
+        XCTAssertEqual(controller.document.text, "4 hello")
+
+        // The emoji page covers the mic: listening ends, the text still arrives.
+        try tap("Emoji")
+        XCTAssertTrue(try preview() === mic)
+        XCTAssertFalse(mic.isRecording)
+        XCTAssertTrue(mic.isDictating)
+        mic.reset()
+        XCTAssertFalse(mic.isDictating)
+    }
+
+    @MainActor
+    func testFailedDictationStaysInTheStripAndRetries() throws {
+        let controller = TestKeyboardController()
+        let dictation = TestDictation()
+        controller.fullAccess = true
+        controller.testDictation = dictation
+        controller.loadViewIfNeeded()
+        let input = try XCTUnwrap(controller.inputView)
+        input.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        controller.viewWillAppear(false)
+        defer { controller.viewDidDisappear(false) }
+        let area = try XCTUnwrap(input.subviews.first { $0 is KeyboardKeyArea })
+        func button(_ title: String) -> UIButton? {
+            area.subviews.compactMap { $0 as? UIButton }.first { $0.title(for: .normal)?.lowercased() == title.lowercased() && !$0.isHidden }
+        }
+        func mic() throws -> KeyboardMicPreview {
+            try XCTUnwrap(area.subviews.compactMap { $0 as? KeyboardMicPreview }.first)
+        }
+
+        let failure = KeyboardDictationFailure(.unreachable)
+        XCTAssertEqual(failure.fix, .retry)
+        try mic().onDictationError?(failure)
+        try XCTUnwrap(button("a")).sendActions(for: .touchUpInside)
+        try XCTUnwrap(button("123")).sendActions(for: .touchUpInside)
+        try XCTUnwrap(button(failure.message), "typing and page switches keep the offer").sendActions(for: .touchUpInside)
+        XCTAssertNil(button(failure.message))
+        XCTAssertTrue(try mic().isDictating)
+        let first = try XCTUnwrap(dictation.retried)
+        first(.failure(failure))
+        XCTAssertFalse(try mic().isDictating)
+
+        try XCTUnwrap(button(failure.message), "a second failure offers it again").sendActions(for: .touchUpInside)
+        first(.success("late"))
+        XCTAssertEqual(controller.document.text.lowercased(), "a", "an earlier result can't land in this one")
+        try XCTUnwrap(dictation.retried)(.success("hello"))
+        XCTAssertEqual(controller.document.text.lowercased(), "a hello")
+    }
+
+    @MainActor
     func testEmojiDrawerScrollsAcrossCategoriesAndUpdatesTheFooter() throws {
         let picker = KeyboardEmojiPicker(
             frame: CGRect(x: 0, y: 0, width: 380, height: 254),
@@ -451,6 +537,8 @@ final class KeyboardSwipeTests: XCTestCase {
         let punctuation = try XCTUnwrap(area.subviews.compactMap { $0 as? UIButton }.first { $0.title(for: .normal) == "." })
         punctuation.sendActions(for: .touchUpInside)
         XCTAssertEqual(controller.document.text, "Held there.")
+        controller.insertSwipeCandidates(["now"])
+        XCTAssertEqual(controller.document.text, "Held there. Now", "the swipe's own space starts the sentence")
         controller.document.text = "Held there"
         controller.deleteWord()
         XCTAssertEqual(controller.document.text, "Held ")
@@ -468,9 +556,22 @@ final class KeyboardSwipeTests: XCTestCase {
     }
 }
 
+private final class TestDictation: KeyboardDictating {
+    var retried: Completion?
+    func begin(sampleRate: Double, refused: @escaping (KeyboardDictationFailure) -> Void) {}
+    func push(_ samples: [Int16]) {}
+    func finish(_ completion: @escaping Completion) {}
+    func retry(_ completion: @escaping Completion) { retried = completion }
+    func cancel() {}
+}
+
 @MainActor
 private final class TestKeyboardController: KeyboardViewController {
     let document = TestKeyboardDocument()
+    var fullAccess = false
+    var testDictation: TestDictation?
+    override var dictation: KeyboardDictating? { testDictation }
+    override var hasFullAccess: Bool { fullAccess }
     override var textDocumentProxy: any UITextDocumentProxy { document }
 
     init() {

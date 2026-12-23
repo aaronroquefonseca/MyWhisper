@@ -196,7 +196,7 @@ struct OnboardingView: View {
         step(String(localized: "Set up the keyboard")) {
             stepIcon("keyboard")
         } details: {
-            Text("Add the keyboard and allow the microphone. MyWhisper only listens while you hold its mic button.")
+            Text("Add the keyboard and allow microphone access. Hold the microphone button while you speak, or tap once to start dictating and again to finish.")
             SetupChecklistView(flow: flow, includesSpeech: false, state: $setup)
                 .foregroundStyle(.primary)
         }

@@ -203,7 +203,11 @@ struct ContentView: View {
     /// Links from the keyboard, which can't show settings itself.
     private func openLink(_ url: URL) {
         guard url.scheme == "mywhisper" else { return }
-        if url.host == "keyboard-settings" { openSettings(.keyboard) }
+        switch url.host {
+        case "keyboard-settings": openSettings(.keyboard)
+        case "providers": openSpeechProviders()
+        default: break
+        }
     }
 
     private func selectDebugTab() {

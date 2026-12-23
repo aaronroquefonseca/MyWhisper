@@ -22,12 +22,14 @@ extension View {
 }
 
 struct WhisperSectionHeading: View {
-    let title: String
+    let title: Text
 
-    init(_ title: String) { self.title = title }
+    init(_ title: LocalizedStringKey) { self.title = Text(title) }
+    /// For text that is already in the user's language.
+    init(verbatim title: String) { self.title = Text(verbatim: title) }
 
     var body: some View {
-        Text(title)
+        title
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -56,7 +58,7 @@ struct WhisperDestinationLabel: View {
 
 struct WhisperAddLabel: View {
     @Environment(\.colorScheme) private var colorScheme
-    let title: String
+    let title: LocalizedStringKey
 
     var body: some View {
         Label(title, systemImage: "plus")
@@ -70,7 +72,7 @@ struct WhisperAddLabel: View {
 
 struct WhisperSearchField: View {
     @Binding var text: String
-    let prompt: String
+    let prompt: LocalizedStringKey
 
     var body: some View {
         HStack(spacing: 10) {
@@ -156,16 +158,7 @@ struct WhisperProviderRow<ExtraActions: View>: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let outcome {
-                Group {
-                    if outcome.passed {
-                        Label("Works · \(outcome.latencyMs) ms · \(outcome.excerpt)", systemImage: "checkmark.circle.fill")
-                    } else {
-                        Label("Failed · \(outcome.latencyMs) ms · \(outcome.excerpt)", systemImage: "xmark.octagon.fill")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(outcome.passed ? Color.green : WhisperColors.error)
-                .textSelection(.enabled)
+                ProviderTestResult(outcome: outcome)
             } else if let testBlockedReason, test != nil {
                 Text(testBlockedReason).font(.caption).foregroundStyle(.secondary)
             }
