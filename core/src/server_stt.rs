@@ -1891,6 +1891,48 @@ mod tests {
         }
     }
 
+    /// Read one whole request. Closing a socket with unread upload bytes
+    /// resets the connection and can hide the reply from the client.
+    fn drain_request(sock: &mut std::net::TcpStream) {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        loop {
+            let n = sock.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let head_end = buf
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map(|p| p + 4)
+            .unwrap_or(buf.len());
+        let headers = String::from_utf8_lossy(&buf[..head_end.min(buf.len())]);
+        let len: usize = headers
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    v.trim().parse().ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        while buf.len().saturating_sub(head_end) < len {
+            let n = sock.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
     /// Single-shot stub: consumes one request (headers + body per
     /// `Content-Length`), counts the hit, replies `body`. Deadline-bound
     /// accept so a client that never connects cannot wedge the join.
@@ -1901,7 +1943,7 @@ mod tests {
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
         std::thread::JoinHandle<()>,
     ) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         use std::sync::atomic::Ordering;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -1931,42 +1973,7 @@ mod tests {
             counted.fetch_add(1, Ordering::SeqCst);
             sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))
                 .unwrap();
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 4096];
-            loop {
-                let n = sock.read(&mut tmp).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let head_end = buf
-                .windows(4)
-                .position(|w| w == b"\r\n\r\n")
-                .map(|p| p + 4)
-                .unwrap_or(buf.len());
-            let headers = String::from_utf8_lossy(&buf[..head_end.min(buf.len())]);
-            let len: usize = headers
-                .lines()
-                .find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    if k.trim().eq_ignore_ascii_case("content-length") {
-                        v.trim().parse().ok()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0);
-            while buf.len().saturating_sub(head_end) < len {
-                let n = sock.read(&mut tmp).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-            }
+            drain_request(&mut sock);
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -2089,52 +2096,14 @@ mod tests {
     fn oversized_response_is_rejected_from_headers_without_reading_body() {
         let _guard = status_test_lock();
         reset_status_state();
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
             sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))
                 .unwrap();
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 4096];
-            loop {
-                let n = sock.read(&mut tmp).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            // Drain the whole request body first: closing while the
-            // client is still uploading can RST its send (flake), and
-            // the point under test is the reply, not the upload.
-            let head_end = buf
-                .windows(4)
-                .position(|w| w == b"\r\n\r\n")
-                .map(|p| p + 4)
-                .unwrap_or(buf.len());
-            let headers = String::from_utf8_lossy(&buf[..head_end.min(buf.len())]);
-            let len: usize = headers
-                .lines()
-                .find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    if k.trim().eq_ignore_ascii_case("content-length") {
-                        v.trim().parse().ok()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0);
-            while buf.len().saturating_sub(head_end) < len {
-                let n = sock.read(&mut tmp).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-            }
+            drain_request(&mut sock);
             // Claim 2 MiB; the client must reject from the header alone.
             let _ = sock.write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2097152\r\nConnection: close\r\n\r\n",
@@ -2175,25 +2144,14 @@ mod tests {
         // abort, which is the legitimate outcome, not a stall.
         let _guard = status_test_lock();
         reset_status_state();
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
             sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))
                 .unwrap();
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 4096];
-            loop {
-                let n = sock.read(&mut tmp).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
+            drain_request(&mut sock);
             let _ = sock.write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
             );
