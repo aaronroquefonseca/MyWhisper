@@ -197,6 +197,8 @@ class MyWhisperAccessibility : AccessibilityService() {
         fun commitOrFollow(text: String, bound: AccessibilityNodeInfo?): Commit {
             val result = commit(text, bound)
             if (!canFollow(result, bound != null)) return result
+            // A field tapped a moment ago may not own the input connection yet. Runs on the delivery worker.
+            Thread.sleep(INSERT_SETTLE_MS)
             val field = focusedEditor()?.takeIf { !it.isPassword } ?: return result
             return commit(text, field)
         }
