@@ -128,7 +128,7 @@
     <string name="stt_chain">Speech providers</string>
     <string name="stt_provider_all">All</string>    <string name="stt_chain_sub">MyWhisper tries each provider from top to bottom and uses the first one that works. “Local” transcribes on this phone. It\'s experimental and requires a downloaded model.</string>
     <string name="stt_local_summary">on-device · experimental</string>
-    <string name="stt_local_note">Needs no configuration — needs its model pack.</string>
+    <string name="stt_local_note">There\'s nothing to set up here. You\'ll need to download a model.</string>
     <string name="stt_local_why">Why?</string>
     <string name="stt_local_title">On-device speech</string>
     <string name="stt_local_body">“Local” transcribes on this phone without an internet connection. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
@@ -185,7 +185,6 @@
     <string name="llm_no_pin">This model isn\'t available to download yet.</string>
     <string name="llm_pack_dest">Model file:\n%1$s</string>
     <string name="stt_add">Add speech provider</string>
-    <string name="stt_selfhosted_compat">Self-hosted means any OpenAI-compatible speech endpoint, including the server bundled with MyWhisper desktop (same transcriptions protocol).</string>
     <string name="stt_capture">Capture</string>
     <string name="stt_language">Language</string>
     <string name="stt_vad">Trim silence</string>
@@ -193,19 +192,15 @@
     <string name="stt_delay_sub">Keeps recording briefly after release so final sounds aren\'t cut.</string>
     <string name="stt_delay_off">Off</string>
     <string name="stt_save_capture">Save capture</string>
-    <string name="stt_apikey_note">Bearer token for reverse-proxy setups. Empty means no token.</string>
-    <string name="stt_name">Name</string>
+    <string name="stt_name">Name shown in the list</string>
     <string name="stt_provider">Provider</string>
-    <string name="stt_url_server">Server URL (http(s) or ws(s))</string>
-    <string name="stt_url_cloud">Base URL (blank = vendor default)</string>
+    <string name="stt_url_server">Server address</string>
     <string name="stt_model">Model</string>
     <string name="stt_apikey">API key</string>
     <string name="stt_apikey_show">Show API key</string>
     <string name="stt_apikey_hide">Hide API key</string>
-    <string name="stt_streaming">Streaming (ws servers)</string>
-    <string name="stt_streaming_note">http(s) URLs always use request/response; ws(s) URLs use the sherpa-onnx streaming protocol.</string>
-    <string name="stt_enabled">Enabled</string>
-    <string name="stt_dialog_title">Speech service</string>
+    <string name="stt_streaming">Send audio as you speak</string>
+    <string name="stt_streaming_note">Only works with server addresses that start with ws:// or wss://.</string>
 
     <!-- Cleanup -->
     <string name="cleanup_enable">Clean up dictations</string>
@@ -221,12 +216,8 @@
     <string name="cleanup_local_title">Local language model</string>
     <string name="cleanup_local_body">“Local” cleans up text on this phone. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
     <string name="cleanup_add">Add cleanup provider</string>
-    <string name="llm_kind">Kind</string>
-    <string name="llm_local_note">“Local” is experimental and off by default. Once you\'ve downloaded a model, turn it on in the provider list.</string>
-    <string name="llm_url">URL</string>
-    <string name="llm_url_cloud">URL (blank = vendor default)</string>
-    <string name="llm_keepalive">Keep-alive (blank, -1, 0, 5m…)</string>
-    <string name="llm_thinking">Thinking</string>
+    <string name="llm_keepalive">Keep model in memory</string>
+    <string name="llm_thinking">Think before replying (slower)</string>
     <string name="llm_thinking_default">Default</string>
     <string name="llm_thinking_on">On</string>
     <string name="llm_thinking_off">Off</string>
@@ -367,9 +358,8 @@
     <string name="notif_pref_sync_ongoing">Pinned sync status</string>
     <string name="notif_pref_sync_ongoing_sub">Keep the sync notification pinned while sync runs.</string>
     <string name="local_need_full">This phone\'s processor can\'t run models on the device. Use a cloud provider or your own server.</string>
-    <string name="local_singleton_blocked">Only one Local entry is allowed — it already exists. Close this and use the existing Local entry.</string>
-    <string name="local_name_locked">Local entries always use the name “Local”.</string>
-    <string name="local_show_existing">Show existing</string>
+    <string name="local_singleton_blocked">“Local” is already in your provider list. Use it there.</string>
+    <string name="local_show_existing">Back to providers</string>
     <string name="local_arm64_note">The first download also includes the engine that runs models on your phone (about 17 MB, downloaded once). It uses the graphics chip when that\'s faster and the processor otherwise.</string>
     <string name="local_state_enabled">enabled</string>
     <string name="local_state_disabled">disabled</string>
@@ -389,8 +379,8 @@
     <string name="provider_test_need_pack">Download and verify the on-device pack first.</string>
     <string name="provider_test_bad_url">URL must start with http(s):// or ws(s)://.</string>
     <string name="provider_test_bad_base">Base URL must start with http(s)://.</string>
-    <string name="provider_test_server_url_required">Server URL is required.</string>
-    <string name="provider_test_model_required">Model is required.</string>
+    <string name="provider_test_server_url_required">Enter your server\'s address.</string>
+    <string name="provider_test_model_required">Enter a model name.</string>
 
     <!-- Background model downloads (own mw-downloads channel) -->
     <string name="download_channel">Model downloads</string>
@@ -487,7 +477,7 @@
     <string name="task_library_sync">Sync your library</string>
     <string name="task_sync_description">Share dictionary, snippets, and saved data between devices</string>
     <string name="task_service_failed">Could not update the floating button. Check permissions.</string>
-    <string name="task_api_key_required">Add an API key for the default cloud endpoint.</string>
+    <string name="task_api_key_required">This provider requires an API key.</string>
     <string name="material_notification_title">Allow notifications?</string>
     <string name="material_notifications_optional">This permission is shared by the app. Dictation and sync can still run if you decline.</string>
     <string name="material_not_now">Not now</string>
@@ -702,4 +692,25 @@
     <string name="cleanup_instructions">Instructions for the AI</string>
     <string name="stt_vad_gate_label">Minimum speech volume</string>
     <string name="stt_vad_gate_help">A higher setting filters out more background noise but may cut off quiet speech.</string>
+    <string name="form_title_add_stt">Add speech provider</string>
+    <string name="form_title_add_llm">Add cleanup provider</string>
+    <string name="form_title_edit">Edit provider</string>
+    <string name="form_kind">Provider type</string>
+    <string name="kind_cloud">Cloud provider</string>
+    <string name="kind_server">Your own server</string>
+    <string name="kind_local">On this phone</string>
+    <string name="form_kind_server_help">Use MyWhisper on your computer or your own server if it supports OpenAI\'s transcription API.</string>
+    <string name="form_kind_server_llm_help">Use a server you run yourself. Works with Ollama.</string>
+    <string name="form_get_key">Create API key on %1$s</string>
+    <string name="form_key_optional">API key (optional)</string>
+    <string name="form_key_optional_help">Only needed if your server requires one.</string>
+    <string name="stt_model_help">Enter the model name exactly as the provider writes it.</string>
+    <string name="form_model_default">The suggested model is already filled in. Change it if you prefer another one.</string>
+    <string name="form_advanced_sub">Provider name and web address</string>
+    <string name="form_url_cloud">Provider address (blank for default)</string>
+    <string name="form_discard_title">Discard changes?</string>
+    <string name="form_discard_body">If you leave now, you\'ll lose your unsaved changes.</string>
+    <string name="form_discard_confirm">Discard changes</string>
+    <string name="form_discard_keep">Keep editing</string>
+    <string name="llm_keepalive_help">How long the server keeps the model in memory after use (5m for 5 minutes, -1 for always, 0 to unload immediately). Leave blank to let the server decide.</string>
 </resources>
