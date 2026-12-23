@@ -5689,9 +5689,10 @@ fn scrolled_section(content: &GtkBox) -> gtk4::ScrolledWindow {
 pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 0);
     let header_slot = GtkBox::new(Orientation::Vertical, 0);
-    header_slot.add_css_class("providers-header");
     header_slot.set_vexpand(false);
-    let heading = super::app::centered_column(&header_slot, 760);
+    // Same clamp and padding as the scrolled sections, so tabs line up with the cards.
+    let heading = super::app::centered_column(&header_slot, 800);
+    heading.add_css_class("providers-header");
     super::app::page_heading(&heading, tr("nav.providers"), "");
 
     let stack = Stack::new();
@@ -5707,8 +5708,7 @@ pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
         stack.add_named(&scrolled_section(&widget), Some(id));
     }
 
-    let tabs = GtkBox::new(Orientation::Horizontal, 0);
-    tabs.add_css_class("linked");
+    let tabs = GtkBox::new(Orientation::Horizontal, 8);
     tabs.add_css_class("provider-tabs");
     tabs.set_homogeneous(true);
     tabs.set_halign(gtk4::Align::Start);
