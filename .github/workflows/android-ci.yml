@@ -88,6 +88,10 @@ jobs:
           key: robolectric-sdks-${{ hashFiles('.github/scripts/fetch-robolectric-sdks.sh') }}
       - name: Fetch and verify Robolectric SDK jars
         run: bash ../../.github/scripts/fetch-robolectric-sdks.sh "$HOME/.cache/mywhisper/robolectric"
+      - name: Store listing links resolve
+        run: |
+          broken=$(find fastlane -xtype l)
+          test -z "$broken" || { echo "Broken links: $broken" >&2; exit 1; }
       - name: Lint (errors fail), unit tests, unsigned debug APK
         # One APK; the on-device AI runtime is a separate download (job
         # below). No emulator. assembleDebug is unsigned (release signing
