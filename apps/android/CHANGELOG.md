@@ -6,6 +6,7 @@ All notable changes to the Android app are documented here. Tags: `android-vX.Y.
 
 ### Added
 - Foldables: an optional "Different settings for cover and inner screen" switch in Floating button settings. When on, Grab point, size, Extra small, When idle, Start reduced in search fields and position are saved separately for each screen and follow you when you fold or unfold. Off by default.
+- Rotating the screen or leaving the text field no longer throws away a dictation in progress. If a different field is selected when the text is ready, the dictation goes there (never into a password field). If none is, you get 5 seconds to tap one. Locking the phone still cancels a recording.
 
 ### Fixed
 - Cancelling the floating button while it is processing now stops right away. The cancelled dictation is no longer saved to History, pasted, or sent to a fallback provider, and the next dictation no longer waits for the slow request.

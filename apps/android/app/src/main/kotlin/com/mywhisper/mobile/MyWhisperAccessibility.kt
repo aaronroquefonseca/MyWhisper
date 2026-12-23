@@ -24,6 +24,14 @@ class MyWhisperAccessibility : AccessibilityService() {
         @Volatile var live: MyWhisperAccessibility? = null
             private set
 
+        /** Set only while a dictation waits for the user to pick a field; called on the main thread. */
+        @Volatile var onFieldPicked: (() -> Unit)? = null
+
+        /** Tapping or focusing a text field picks it; password fields never receive a waiting dictation. */
+        fun isFieldPick(eventType: Int, editable: Boolean, password: Boolean): Boolean =
+            (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) &&
+                editable && !password
+
         fun isOn(ctx: android.content.Context): Boolean {
             val expected = "${ctx.packageName}/${MyWhisperAccessibility::class.java.name}"
             return try {
@@ -178,6 +186,23 @@ class MyWhisperAccessibility : AccessibilityService() {
             s?.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?.takeIf { it.refresh() && it.isFocused && it.isEditable }
 
+        /** Nothing was inserted or attempted, so another field can still take the text. */
+        fun canFollow(result: Commit, wasBound: Boolean): Boolean =
+            result == Commit.MOVED || (result == Commit.FAILED && !wasBound)
+
+        /**
+         * [commit], except that a different field selected by now gets the text instead of losing it.
+         * Never a password field, and never after an insert into [bound] was attempted (it could duplicate).
+         */
+        fun commitOrFollow(text: String, bound: AccessibilityNodeInfo?): Commit {
+            val result = commit(text, bound)
+            if (!canFollow(result, bound != null)) return result
+            // A field tapped a moment ago may not own the input connection yet. Runs on the delivery worker.
+            Thread.sleep(INSERT_SETTLE_MS)
+            val field = focusedEditor()?.takeIf { !it.isPassword } ?: return result
+            return commit(text, field)
+        }
+
         /**
          * Insert [text] at the app's own cursor in [bound], which must
          * still hold input focus. Returns MOVED when focus left it or
@@ -315,6 +340,10 @@ class MyWhisperAccessibility : AccessibilityService() {
         // field is focused (and our IME is not the active one —
         // that half lives in the IME via FloatState).
         val e = event ?: return
+        onFieldPicked?.let { picked ->
+            val node = try { e.source } catch (_: Exception) { null }
+            if (node != null && isFieldPick(e.eventType, node.isEditable, node.isPassword)) picked()
+        }
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 focusHandler.removeCallbacks(contentFocusCheck)

@@ -42,6 +42,8 @@ object FloatState {
      * a11y-off session used to show it permanently (owner repro: pill
      * visible on the launcher, every tap answered "no editable field
      * focused"). Setup carries the enable-service CTA instead.
+     * A [dictating] bubble stays when its field goes away (screen rotated,
+     * focus lost): hiding it would throw the dictation away.
      */
     fun shouldShowBubble(
         floatEnabled: Boolean,
@@ -49,8 +51,9 @@ object FloatState {
         hasTextFocus: Boolean,
         followKeyboard: Boolean = false,
         keyboardVisible: Boolean = false,
+        dictating: Boolean = false,
     ): Boolean =
-        floatEnabled && a11yOn && (if (followKeyboard) keyboardVisible else hasTextFocus)
+        floatEnabled && a11yOn && (dictating || (if (followKeyboard) keyboardVisible else hasTextFocus))
 
     /**
      * Edge snap: nearest horizontal safe bound. Ties go right (most
