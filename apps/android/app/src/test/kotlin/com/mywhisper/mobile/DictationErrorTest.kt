@@ -34,8 +34,15 @@ class DictationErrorTest {
     }
 
     @Test
+    fun unknownModelIsItsOwnCause() {
+        assertEquals(DictationIssue.Cause.MODEL, DictationIssue.causeOf("Server: server 404 Not Found: no such model"))
+        assertEquals(DictationIssue.Cause.SIGN_IN, DictationIssue.causeOf("Server: server 401 Unauthorized: "))
+        assertEquals(DictationIssue.Cause.OTHER, DictationIssue.causeOf("Server: server 500: oops"))
+    }
+
+    @Test
     fun cleanupOutcome_fromNotes() {
-        assertEquals(DictationIssue.Cleanup.UNCONFIGURED, DictationIssue.cleanupOutcome(listOf("no enabled cleanup entries")))
+        assertEquals(DictationIssue.Cleanup.OK, DictationIssue.cleanupOutcome(listOf("no enabled cleanup entries")))
         assertEquals(DictationIssue.Cleanup.FAILED, DictationIssue.cleanupOutcome(listOf("Ollama: request: refused")))
         assertEquals(DictationIssue.Cleanup.OK, DictationIssue.cleanupOutcome(listOf("Ollama: ok")))
         assertEquals(DictationIssue.Cleanup.OK, DictationIssue.cleanupOutcome(listOf("cleanup disabled")))

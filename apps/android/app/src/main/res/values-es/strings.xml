@@ -399,13 +399,11 @@
     <string name="provider_test_run">Probar</string>
     <string name="provider_test_testing">Probando…</string>
     <string name="provider_test_pass">OK · %1$d ms · %2$s</string>
-    <string name="provider_test_fail">FALLO · %1$d ms · %2$s</string>
     <string name="provider_test_need_url">Introduce primero la URL del servidor.</string>
     <string name="provider_test_need_model">Introduce primero el modelo.</string>
     <string name="provider_test_need_pack">Descarga y verifica primero el pack local.</string>
     <string name="provider_test_bad_url">La URL debe empezar por http(s):// o ws(s)://.</string>
     <string name="provider_test_bad_base">La URL base debe empezar por http(s)://.</string>
-    <string name="provider_test_looks_good">Correcto — guarda y dicta para verificar contra el servidor.</string>
     <string name="provider_test_server_url_required">La URL del servidor es obligatoria.</string>
     <string name="provider_test_model_required">El modelo es obligatorio.</string>
 
@@ -654,9 +652,6 @@
     <string name="onb_try_float_off">El botón flotante está desactivado.</string>
     <string name="onb_try_turn_on">Activar</string>
     <string name="err_configure_stt">Configura primero un proveedor de transcripción</string>
-    <string name="err_all_stt_failed">Fallaron todos los proveedores de transcripción</string>
-    <string name="err_cleanup_unconfigured">Sin limpieza: configura un proveedor de limpieza</string>
-    <string name="issue_cleanup_setup_body">La limpieza de texto está activada, pero no hay ningún proveedor de limpieza configurado, así que tus palabras se escribieron tal cual se oyeron.</string>
     <string name="local_need_build">Esta compilación no puede descargar el motor del dispositivo. Instala una versión oficial de MyWhisper para usar modelos en el dispositivo.</string>
     <string name="diag_intro">Detalles técnicos de la app y el dispositivo. Compártelos cuando informes de un problema.</string>
     <string name="diag_share">Compartir</string>
@@ -707,4 +702,15 @@
         <item>Permitir ajustes restringidos</item>
     </string-array>
     <string name="guide_restricted_then">Después vuelve para activar el dictado</string>
+    <string name="action_delete_named">Eliminar «%1$s»</string>
+    <string name="provider_test_slow">Ha tardado más de un minuto en responder.</string>
+    <string name="provider_test_empty">Ha respondido, pero sin texto.</string>
+    <string name="provider_test_sign_in">No funciona: falta la clave de API o no es correcta.</string>
+    <string name="provider_test_unreachable">No funciona: MyWhisper no ha podido conectar. Revisa la conexión o la dirección.</string>
+    <string name="provider_test_model">No funciona: no reconoce este modelo o la dirección no es correcta.</string>
+    <string name="provider_test_failed">No funciona: el proveedor ha devuelto un error.</string>
+    <string name="issue_model">Tu proveedor de voz no reconoce el modelo elegido o su dirección no es correcta.</string>
+    <string name="float_set_up">Configurar</string>
+    <string name="float_retry_copied">Texto copiado. Pégalo donde lo necesites.</string>
+    <string name="onb_later">Hacerlo más tarde</string>
 </resources>

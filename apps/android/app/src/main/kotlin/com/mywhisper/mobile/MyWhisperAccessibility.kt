@@ -97,14 +97,17 @@ class MyWhisperAccessibility : AccessibilityService() {
         fun withoutHint(existing: String, hint: String?): String =
             if (hint != null && hint.isNotEmpty() && existing == hint) "" else existing
 
+        private const val CLOSING_PUNCTUATION = ".,;:!?…)»”"
+        private const val OPENING_PUNCTUATION = "¿¡(«“"
+
         /**
          * Pure paste payload: the exact bytes to put on the clipboard
          * for ACTION_PASTE. End-appends (cursor at the end, or a
          * stale/invalid selection — e.g. node recycled between read
-         * and paste) join with at most one leading space, only between
-         * two word chars ("REF"+"X" -> " X", so the app yields
-         * "REF X"); already-spaced sides never double up, punctuation
-         * pastes directly. Mid-text inserts and selection replaces
+         * and paste) join with at most one leading space, after a word
+         * or closing punctuation ("REF."+"X" -> " X", so the app yields
+         * "REF. X"); already-spaced sides never double up, and inserted
+         * closing punctuation pastes directly. Mid-text inserts and selection replaces
          * stay byte-exact (no leading space: the cursor context, not
          * the field tail, owns the join). Empty field or empty insert
          * passes through untouched.
@@ -116,10 +119,9 @@ class MyWhisperAccessibility : AccessibilityService() {
                 selStart < 0 || selEnd < 0 || selStart > selEnd || selStart > n || selEnd > n
             if (!atEnd) return insert
             if (existing.last().isWhitespace() || insert.first().isWhitespace()) return insert
-            if (existing.last().isLetterOrDigit() && insert.first().isLetterOrDigit()) {
-                return " $insert"
-            }
-            return insert
+            val closes = existing.last().isLetterOrDigit() || existing.last() in CLOSING_PUNCTUATION
+            val opens = insert.first().isLetterOrDigit() || insert.first() in OPENING_PUNCTUATION
+            return if (closes && opens) " $insert" else insert
         }
 
         /**

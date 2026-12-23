@@ -37,6 +37,9 @@ class OverlayService : Service(), Dictation.Listener {
         const val ACTION_STOP = "com.mywhisper.mobile.float.STOP"
         const val ACTION_UNSNOOZE = "com.mywhisper.mobile.float.UNSNOOZE"
         const val ACTION_REFRESH = "com.mywhisper.mobile.float.REFRESH_NOTIF"
+        /** Activity card: send the kept audio of the failed dictation again, or forget it. */
+        const val ACTION_RETRY = "com.mywhisper.mobile.float.RETRY"
+        const val ACTION_DROP_FAILED = "com.mywhisper.mobile.float.DROP_FAILED"
         // Shared row: same channel + ID as SyncService (see
         // NotifPolicy.UNIFIED_*); one visible row, two FGS owners.
         private const val CHANNEL = "mw-status"
@@ -63,6 +66,9 @@ class OverlayService : Service(), Dictation.Listener {
         /** Bumped after a dictation is saved, so an open Activity tab refreshes. */
         val historyChanged = kotlinx.coroutines.flow.MutableStateFlow(0)
 
+        /** The audio of a failed dictation is still here, so it can be sent again. */
+        val canRetry = kotlinx.coroutines.flow.MutableStateFlow(false)
+
         fun start(ctx: Context) {
             // Behavior controls may refresh while disabled. Do not create a
             // service unless the persisted setting currently enables it.
@@ -87,9 +93,11 @@ class OverlayService : Service(), Dictation.Listener {
         }
 
         /** Rebuild the foreground notification from current state + prefs (no restart). */
-        fun refreshNotif(ctx: Context) {
+        fun refreshNotif(ctx: Context) = send(ctx, ACTION_REFRESH)
+
+        fun send(ctx: Context, action: String) {
             try {
-                ctx.startService(Intent(ctx, OverlayService::class.java).setAction(ACTION_REFRESH))
+                ctx.startService(Intent(ctx, OverlayService::class.java).setAction(action))
             } catch (_: Exception) {
             }
         }
@@ -106,6 +114,8 @@ class OverlayService : Service(), Dictation.Listener {
     @Volatile private var boundEditor: android.view.accessibility.AccessibilityNodeInfo? = null
     /** [practiceMode] when the recording started: leaving the practice page must not make it a real dictation. */
     @Volatile private var practiceTake = false
+    /** This run is a retry started from the app, where there is no text field: copy the text. */
+    @Volatile private var copyResult = false
     /** The button is not visible over the lock screen, so a locked phone must not keep recording. */
     private val screenOff = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -157,7 +167,7 @@ class OverlayService : Service(), Dictation.Listener {
     }
     private val retryExpired = Runnable {
         endRetry()
-        showToast(getString(R.string.float_not_inserted), Toast.LENGTH_LONG)
+        showToast(appString(R.string.float_not_inserted), Toast.LENGTH_LONG)
     }
     private val shrinkIdle = Runnable {
         shrinkScheduled = false
@@ -348,10 +358,10 @@ class OverlayService : Service(), Dictation.Listener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         getSystemService(NotificationManager::class.java)?.notify(AppNotificationChannels.SNOOZE_NOTIFICATION_ID,
             NotificationCompat.Builder(this, AppNotificationChannels.FLOAT_CONTROLS).setSmallIcon(R.drawable.ic_stat_sync)
-                .setContentTitle(getString(R.string.float_snoozed, minutes))
-                .setContentText(getString(R.string.float_resume)).setContentIntent(resume)
+                .setContentTitle(appString(R.string.float_snoozed, minutes))
+                .setContentText(appString(R.string.float_resume)).setContentIntent(resume)
                 .setSilent(true).setOnlyAlertOnce(true).setTimeoutAfter(remaining)
-                .addAction(R.drawable.ic_mic, getString(R.string.float_resume), resume).build())
+                .addAction(R.drawable.ic_mic, appString(R.string.float_resume), resume).build())
     }
 
     private fun showLockTarget() {
@@ -376,7 +386,7 @@ class OverlayService : Service(), Dictation.Listener {
             imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             setPadding(dp(6), dp(6), dp(6), dp(6))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xCC262626.toInt()) }
-            contentDescription = getString(R.string.float_lock)
+            contentDescription = appString(R.string.float_lock)
         }
         val root = FrameLayout(this)
         // Both segments share a single canvas spanning the entire hold gesture.
@@ -498,12 +508,12 @@ class OverlayService : Service(), Dictation.Listener {
         if (snoozeTarget != null) return
         val target = android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_float_snooze)
-            contentDescription = getString(R.string.float_snooze_target)
+            contentDescription = appString(R.string.float_snooze_target)
             imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             setPadding(dp(18), dp(18), dp(18), dp(18))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
+                setColor(0xCC262626.toInt())
                 setStroke(dp(2), Color.WHITE)
             }
             alpha = 0f
@@ -717,15 +727,22 @@ class OverlayService : Service(), Dictation.Listener {
             mode = { readMode() },
             releaseDelayMs = { readLong("stt", "release_delay_ms", 0L) },
             startCapture = { onPcm, onError, onLevel ->
+                hideNotice()
+                if (!practiceMode && !anySttProvider()) {
+                    // Say it before the user talks, not after.
+                    showNotice(appString(R.string.err_configure_stt), appString(R.string.float_set_up)) { openProviders() }
+                    return@Dictation null
+                }
                 if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     // e.g. an "Only this time" grant expired: say so instead of silently doing nothing.
                     recordIssue(DictationIssue.SPEECH, "microphone permission missing")
-                    showToast(getString(R.string.err_mic_revoked), Toast.LENGTH_LONG)
+                    showToast(appString(R.string.err_mic_revoked), Toast.LENGTH_LONG)
                     return@Dictation null
                 }
                 // Bind the utterance to the field it was started in; delivery prefers it.
                 boundEditor = MyWhisperAccessibility.focusedEditor()
                 practiceTake = practiceMode
+                copyResult = false
                 mainHandler.post { endRetry() }
                 try {
                     // Promote synchronously from the user's visible bubble gesture,
@@ -743,7 +760,7 @@ class OverlayService : Service(), Dictation.Listener {
                         null
                     }
                 } catch (e: Exception) {
-                    onError(e.message ?: getString(R.string.setup_mic_denied))
+                    onError(e.message ?: appString(R.string.setup_mic_denied))
                     null
                 }
             },
@@ -822,6 +839,15 @@ class OverlayService : Service(), Dictation.Listener {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_RETRY -> {
+                if (::dictation.isInitialized) retryFailed(copy = true)
+                return START_STICKY
+            }
+            ACTION_DROP_FAILED -> {
+                if (::dictation.isInitialized) dictation.dropFailed()
+                canRetry.value = false
+                return START_STICKY
+            }
             ACTION_REFRESH -> {
                 // Prefs toggle: rebuild from live state, no restart —
                 // but never promote a stopped service. Self-terminate
@@ -853,7 +879,7 @@ class OverlayService : Service(), Dictation.Listener {
                     FloatState.recordOverlayDenial()
                     Toast.makeText(
                         this,
-                        getString(
+                        appString(
                             if (revokedBefore) R.string.float_overlay_recovery
                             else R.string.float_need_overlay,
                         ),
@@ -960,18 +986,18 @@ class OverlayService : Service(), Dictation.Listener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val text = when (spec.chrome) {
-            NotifPolicy.UnifiedChrome.FLOAT_RECORDING -> getString(R.string.float_notif_rec_text)
-            NotifPolicy.UnifiedChrome.FLOAT_WORKING -> getString(R.string.ime_working)
-            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> getString(R.string.float_notif_text)
-            NotifPolicy.UnifiedChrome.SYNCING -> getString(R.string.notif_sync_working_text)
-            NotifPolicy.UnifiedChrome.SYNC_IDLE -> getString(R.string.notif_sync_text)
+            NotifPolicy.UnifiedChrome.FLOAT_RECORDING -> appString(R.string.float_notif_rec_text)
+            NotifPolicy.UnifiedChrome.FLOAT_WORKING -> appString(R.string.ime_working)
+            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> appString(R.string.float_notif_text)
+            NotifPolicy.UnifiedChrome.SYNCING -> appString(R.string.notif_sync_working_text)
+            NotifPolicy.UnifiedChrome.SYNC_IDLE -> appString(R.string.notif_sync_text)
         }
         val title = when (spec.chrome) {
             NotifPolicy.UnifiedChrome.FLOAT_RECORDING,
             NotifPolicy.UnifiedChrome.FLOAT_WORKING,
-            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> getString(R.string.float_notif_title)
+            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> appString(R.string.float_notif_title)
             NotifPolicy.UnifiedChrome.SYNCING,
-            NotifPolicy.UnifiedChrome.SYNC_IDLE -> getString(R.string.notif_sync_title)
+            NotifPolicy.UnifiedChrome.SYNC_IDLE -> appString(R.string.notif_sync_title)
         }
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle(title)
@@ -983,9 +1009,9 @@ class OverlayService : Service(), Dictation.Listener {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.notif_stop), stopIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, appString(R.string.notif_stop), stopIntent)
         if (spec.showSyncNow) {
-            b.addAction(android.R.drawable.ic_popup_sync, getString(R.string.notif_sync_now), nowIntent)
+            b.addAction(android.R.drawable.ic_popup_sync, appString(R.string.notif_sync_now), nowIntent)
         }
         if (spec.showProgress) b.setProgress(0, 0, true) else b.setProgress(0, 0, false)
         return b.build()
@@ -1221,7 +1247,7 @@ class OverlayService : Service(), Dictation.Listener {
         // Optional full-width grip, aligned with the squircle sides.
         if (grab) {
             val grip = FrameLayout(this).apply {
-                contentDescription = getString(R.string.float_drag_handle)
+                contentDescription = appString(R.string.float_drag_handle)
                 background = null
                 layoutParams = android.widget.LinearLayout.LayoutParams(gripTouch, dp(12)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -1255,7 +1281,7 @@ class OverlayService : Service(), Dictation.Listener {
         }
         val mic = ImageButton(this).apply {
             setImageResource(R.drawable.ic_mic)
-            contentDescription = getString(R.string.ime_mic)
+            contentDescription = appString(R.string.ime_mic)
             // Small white mic centered in the squircle.
             setPadding(dp(11), dp(11), dp(11), dp(11))
             elevation = 0f
@@ -1294,7 +1320,7 @@ class OverlayService : Service(), Dictation.Listener {
         val stop = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
             imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-            contentDescription = getString(R.string.float_stop)
+            contentDescription = appString(R.string.float_stop)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(0xCC262626.toInt())
@@ -1336,7 +1362,7 @@ class OverlayService : Service(), Dictation.Listener {
             // here as SecurityException: same recovery as a cold denial.
             FloatState.recordOverlayDenial()
             openOverlaySettings()
-            Toast.makeText(this, getString(R.string.float_overlay_recovery), Toast.LENGTH_LONG).show()
+            Toast.makeText(this, appString(R.string.float_overlay_recovery), Toast.LENGTH_LONG).show()
             android.util.Log.i("MwFloat", "addView denied: ${e.message}")
             teardownFloat()
             stopSelf()
@@ -1714,6 +1740,7 @@ class OverlayService : Service(), Dictation.Listener {
         holdReturning = false
         resetHoldTravel()
         hideSnoozeTarget()
+        hideNotice()
         // Any hide drops the utterance (focus lost mid-press included).
         moved = false
         gripCancelled = false
@@ -1791,10 +1818,10 @@ class OverlayService : Service(), Dictation.Listener {
         dragHandle?.visibility = if (state == Dictation.State.RECORDING) View.INVISIBLE else View.VISIBLE
         if (stateChanged) {
             if (processing) {
-                micBtn?.contentDescription = getString(R.string.float_cancel_processing)
+                micBtn?.contentDescription = appString(R.string.float_cancel_processing)
                 (micBtn?.drawable as? android.graphics.drawable.Animatable)?.start()
             } else {
-                micBtn?.contentDescription = getString(R.string.ime_mic)
+                micBtn?.contentDescription = appString(R.string.ime_mic)
             }
         }
         cancelGuide?.visibility = if (state == Dictation.State.RECORDING && !toggleRecording) {
@@ -1851,7 +1878,7 @@ class OverlayService : Service(), Dictation.Listener {
         val primary = vizPrimary ?: return
         vizBuiltToggle = toggleRecording
         primary.setImageResource(if (toggleRecording) R.drawable.ic_float_finish else R.drawable.ic_stat_sync)
-        primary.contentDescription = getString(if (toggleRecording) R.string.float_finish else R.string.ime_mic)
+        primary.contentDescription = appString(if (toggleRecording) R.string.float_finish else R.string.ime_mic)
         val padding = dp(if (toggleRecording) 14 else 10)
         primary.setPadding(padding, padding, padding, padding)
         primary.isClickable = toggleRecording
@@ -1935,7 +1962,7 @@ class OverlayService : Service(), Dictation.Listener {
         }
         val cancel = control(R.drawable.ic_float_cancel, false).apply {
             alpha = 0f
-            contentDescription = getString(R.string.float_stop)
+            contentDescription = appString(R.string.float_stop)
             setOnClickListener { tick(); dictation.cancel() }
         }
         val primary = control(R.drawable.ic_stat_sync, true).apply {
@@ -2205,18 +2232,121 @@ class OverlayService : Service(), Dictation.Listener {
             // The core saved history before returning the text.
             historyChanged.value++
             when (CoreBridge.lastCleanup) {
-                DictationIssue.Cleanup.OK -> recordIssue(null, null)
+                // An older failed dictation keeps its card for as long as it can be retried.
+                DictationIssue.Cleanup.OK -> if (!dictation.hasFailed) recordIssue(null, null)
                 DictationIssue.Cleanup.FAILED -> {
-                    recordIssue(DictationIssue.CLEANUP, null)
-                    showToast(getString(R.string.issue_cleanup_toast), Toast.LENGTH_SHORT)
-                }
-                DictationIssue.Cleanup.UNCONFIGURED -> {
-                    recordIssue(DictationIssue.CLEANUP_SETUP, null)
-                    showToast(getString(R.string.err_cleanup_unconfigured), Toast.LENGTH_SHORT)
+                    if (!dictation.hasFailed) recordIssue(DictationIssue.CLEANUP, null)
+                    showToast(appString(R.string.issue_cleanup_toast), Toast.LENGTH_SHORT)
                 }
             }
         }
-        deliver(text, bound, practice)
+        canRetry.value = dictation.hasFailed
+        if (copyResult) copyRetried(text.trim()) else deliver(text, bound, practice)
+    }
+
+    /** Send the kept audio again; [copy] when asked from the app, where no text field is waiting. */
+    private fun retryFailed(copy: Boolean) {
+        hideNotice()
+        if (dictation.current != Dictation.State.IDLE) return
+        endRetry()
+        boundEditor = if (copy) null else MyWhisperAccessibility.focusedEditor()
+        practiceTake = false
+        copyResult = copy
+        if (!dictation.retry()) canRetry.value = false
+    }
+
+    private fun copyRetried(text: String) {
+        mainHandler.post {
+            try {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("MyWhisper", text))
+            } catch (_: Exception) {
+            }
+        }
+        // Android 13+ already shows its own clipboard confirmation.
+        if (Build.VERSION.SDK_INT < 33) showToast(appString(R.string.float_retry_copied), Toast.LENGTH_LONG)
+    }
+
+    private fun openProviders() {
+        try {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(MainActivity.EXTRA_DL_TARGET, MainActivity.DL_TARGET_STT))
+        } catch (_: Exception) {
+        }
+    }
+
+    private var noticeView: View? = null
+    private val noticeHide = Runnable { hideNotice() }
+
+    /** Message with one action next to the button, for problems the user can fix right away. */
+    private fun showNotice(text: String, action: String, onAction: () -> Unit) {
+        hideNotice()
+        val lp = params
+        if (holder == null || lp == null) return showToast(text, Toast.LENGTH_LONG)
+        val row = android.widget.LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(4), 0)
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0xE61D1B20.toInt()) }
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val (screenW, screenH) = screenSize()
+        fun label(value: String) = android.widget.TextView(this).apply {
+            this.text = value
+            setTextColor(Color.WHITE)
+            textSize = 14f
+        }
+        row.addView(label(text).apply { setPadding(0, dp(10), 0, dp(10)) },
+            android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(label(action).apply {
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            setPadding(dp(16), 0, dp(12), 0)
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = "android.widget.Button"
+                }
+            }
+            setOnClickListener { hideNotice(); onAction() }
+        })
+        row.addView(ImageButton(this).apply {
+            setImageResource(R.drawable.ic_float_cancel)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            background = null
+            setPadding(dp(15), dp(15), dp(15), dp(15))
+            contentDescription = appString(R.string.action_close)
+            setOnClickListener { hideNotice() }
+        }, android.widget.LinearLayout.LayoutParams(dp(48), dp(48)))
+        val width = minOf(screenW - dp(32), dp(360))
+        row.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(screenH, View.MeasureSpec.AT_MOST))
+        val gap = dp(8)
+        val above = arrowHintAbove(lp.y, row.measuredHeight, gap)
+        val notice = WindowManager.LayoutParams(width, row.measuredHeight,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = moveHintX(lp.x + lp.width / 2, width, dp(16), screenW - dp(16))
+            y = if (above) lp.y - row.measuredHeight - gap else lp.y + lp.height + gap
+        }
+        try {
+            wm?.addView(row, notice)
+            noticeView = row
+            val shownMs = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+                .getRecommendedTimeoutMillis(NOTICE_MS, android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT or
+                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS)
+            mainHandler.postDelayed(noticeHide, shownMs.toLong())
+        } catch (_: Exception) {
+            showToast(text, Toast.LENGTH_LONG)
+        }
+    }
+
+    private fun hideNotice() {
+        mainHandler.removeCallbacks(noticeHide)
+        noticeView?.let { try { wm?.removeView(it) } catch (_: Exception) { } }
+        noticeView = null
     }
 
     /** Practice dictation: drop the audio, pretend to work, return the next example. */
@@ -2246,17 +2376,26 @@ class OverlayService : Service(), Dictation.Listener {
             e?.optString("kind") == "Local" && e.optBoolean("enabled", true)
         })
     } catch (_: Exception) {
-        false
+        true // Unreadable settings must never block a dictation.
     }
 
     override fun onTranscriptionError(msg: String) {
         if (!shouldSurfaceError(msg)) return onError(msg)
         micBtn?.post { refreshChrome(Dictation.State.IDLE) }
         android.util.Log.w("MwFloat", onErrorLogMessage(msg))
-        // Short copy on the bubble; the raw cause goes to logcat and the Activity card.
+        // Plain reason next to the button; the raw cause goes to logcat and the Activity card.
         recordIssue(DictationIssue.SPEECH, msg)
-        showToast(getString(if (DictationIssue.needsProviderSetup(msg, anySttProvider())) R.string.err_configure_stt
-            else R.string.err_all_stt_failed), Toast.LENGTH_LONG)
+        canRetry.value = dictation.hasFailed
+        val setUp = DictationIssue.needsProviderSetup(msg, anySttProvider())
+        val text = appString(if (setUp) R.string.err_configure_stt else issueText(DictationIssue.causeOf(msg)))
+        mainHandler.post {
+            when {
+                setUp -> showNotice(text, appString(R.string.float_set_up)) { openProviders() }
+                // The app's own card shows the reason and Retry.
+                copyResult || !dictation.hasFailed -> showToast(text, Toast.LENGTH_LONG)
+                else -> showNotice(text, appString(R.string.action_retry)) { retryFailed(copy = false) }
+            }
+        }
     }
 
     /** Last dictation problem for the Activity tab; null clears it after a clean run. */
@@ -2313,7 +2452,7 @@ class OverlayService : Service(), Dictation.Listener {
                     // field: say which one so the fix is obvious.
                     val a11yOff = !MyWhisperAccessibility.isOn(this)
                     android.util.Log.i("MwFloat", "deliver fail a11yOff=$a11yOff")
-                    if (a11yOff) showToast(getString(R.string.float_need_a11y), Toast.LENGTH_LONG)
+                    if (a11yOff) showToast(appString(R.string.float_need_a11y), Toast.LENGTH_LONG)
                     else if (!practice) mainHandler.post { offerRetry(t) }
                 }
             } finally {
@@ -2336,7 +2475,7 @@ class OverlayService : Service(), Dictation.Listener {
             mainHandler.postDelayed(retryExpired, INSERT_RETRY_MS)
         }
         mainHandler.postDelayed(retryExpired, INSERT_RETRY_MS)
-        showToast(getString(R.string.float_tap_field), Toast.LENGTH_LONG)
+        showToast(appString(R.string.float_tap_field), Toast.LENGTH_LONG)
     }
 
     private fun endRetry() {
@@ -2348,6 +2487,7 @@ class OverlayService : Service(), Dictation.Listener {
 
     override fun onDestroy() {
         endRetry()
+        canRetry.value = false
         try { unregisterReceiver(screenOff) } catch (_: Exception) { }
         mainHandler.removeCallbacks(snoozeEnd)
         foregrounded = false
@@ -2376,6 +2516,9 @@ internal fun shouldSurfaceError(msg: String): Boolean =
 /** How long a dictation with no field waits for the user to tap one. */
 internal const val INSERT_RETRY_MS = 5000L
 internal const val INSERT_SETTLE_MS = 300L
+
+/** How long a failed dictation offers Retry next to the button (the Activity card keeps offering it). */
+private const val NOTICE_MS = 10_000
 
 /** Logcat line for bubble failures (unit-testable; toast truncates). */
 internal fun onErrorLogMessage(msg: String): String = "onError: $msg"

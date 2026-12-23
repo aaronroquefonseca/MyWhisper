@@ -124,19 +124,22 @@ internal object DictationIssue {
     const val PREF_DETAIL = "dictation_issue_detail"
     const val SPEECH = "speech"
     const val CLEANUP = "cleanup"
-    /** Cleanup is on but no cleanup provider is enabled. */
-    const val CLEANUP_SETUP = "cleanup_setup"
+
+    /** Kind of the problem to show, null when there is none. */
+    fun storedKind(prefs: android.content.SharedPreferences): String? =
+        prefs.getString(PREF_KIND, null)?.takeIf { it == SPEECH || it == CLEANUP }
 
     /** How text cleanup went for one dictation. */
-    enum class Cleanup { OK, FAILED, UNCONFIGURED }
+    enum class Cleanup { OK, FAILED }
 
-    /** Cleanup outcome from the core's per-entry notes. Pure for unit tests. */
+    /**
+     * Cleanup outcome from the core's per-entry notes. Cleanup is on by
+     * default, so having no provider counts as off, not as a problem.
+     * Pure for unit tests.
+     */
     @JvmStatic
-    fun cleanupOutcome(notes: List<String>): Cleanup = when {
-        "no enabled cleanup entries" in notes -> Cleanup.UNCONFIGURED
-        cleanupAllFailed(notes) -> Cleanup.FAILED
-        else -> Cleanup.OK
-    }
+    fun cleanupOutcome(notes: List<String>): Cleanup =
+        if (cleanupAllFailed(notes)) Cleanup.FAILED else Cleanup.OK
 
     /**
      * Short bubble copy for a failed transcription: "set one up first" only
@@ -148,7 +151,7 @@ internal object DictationIssue {
         causeOf(msg) == Cause.NO_PROVIDER && !anyProviderEnabled
 
     /** Plain-language category for a speech failure. Pure for unit tests. */
-    enum class Cause { NO_PROVIDER, SIGN_IN, UNREACHABLE, MISSING_ADDRESS, MICROPHONE, OTHER }
+    enum class Cause { NO_PROVIDER, SIGN_IN, UNREACHABLE, MISSING_ADDRESS, MODEL, MICROPHONE, OTHER }
 
     @JvmStatic
     fun causeOf(msg: String): Cause {
@@ -157,6 +160,7 @@ internal object DictationIssue {
             "no server stt configured" in m || "no server is configured" in m -> Cause.NO_PROVIDER
             "has no url" in m -> Cause.MISSING_ADDRESS
             "401" in m || "403" in m || "unauthorized" in m || "api key" in m || "forbidden" in m -> Cause.SIGN_IN
+            "server 404" in m || ("model" in m && ("not found" in m || "does not exist" in m)) -> Cause.MODEL
             "connect" in m || "timed out" in m || "timeout" in m || "dns" in m || "unreachable" in m ||
                 "request:" in m -> Cause.UNREACHABLE
             "microphone" in m || "record_audio" in m || ("audio" in m && "permission" in m) -> Cause.MICROPHONE
@@ -177,6 +181,27 @@ internal object DictationIssue {
         }
         return attempts.isNotEmpty() && attempts.none { it.endsWith(": ok") }
     }
+}
+
+/** Plain sentence for a speech failure, on the Activity card and next to the button. */
+internal fun issueText(cause: DictationIssue.Cause): Int = when (cause) {
+    DictationIssue.Cause.NO_PROVIDER -> R.string.issue_no_provider
+    DictationIssue.Cause.SIGN_IN -> R.string.issue_sign_in
+    DictationIssue.Cause.UNREACHABLE -> R.string.issue_unreachable
+    DictationIssue.Cause.MISSING_ADDRESS -> R.string.issue_missing_address
+    DictationIssue.Cause.MODEL -> R.string.issue_model
+    DictationIssue.Cause.MICROPHONE -> R.string.issue_microphone
+    DictationIssue.Cause.OTHER -> R.string.issue_other
+}
+
+/** Bottom bar label: one line, growing with large text only as far as four of them fit side by side. */
+@Composable
+internal fun NavLabel(text: String) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides
+            androidx.compose.ui.unit.Density(density.density, density.fontScale.coerceAtMost(1.15f)),
+    ) { Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
 }
 
 /** Day header for a history entry: Today, Yesterday, or a short date. Pure for unit tests. */
@@ -257,7 +282,8 @@ internal fun FloatingButtonCard(
 
 /** Problem report for the last dictation, with a way to fix it. */
 @Composable
-internal fun DictationIssueCard(title: String, body: String, detail: String?, fixLabel: String, onFix: () -> Unit, onDismiss: () -> Unit) {
+internal fun DictationIssueCard(title: String, body: String, detail: String?, fixLabel: String, onFix: () -> Unit,
+    onRetry: (() -> Unit)?, onDismiss: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.errorContainer) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +299,10 @@ internal fun DictationIssueCard(title: String, body: String, detail: String?, fi
                 Text(detail, Modifier.padding(top = 4.dp, end = 12.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = onFix) { Text(fixLabel) }
+            Row {
+                if (onRetry != null) TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+                TextButton(onClick = onFix) { Text(fixLabel) }
+            }
         }
     }
 }

@@ -100,6 +100,8 @@ class Dictation(
      * path without the native lib.
      */
     private val pushPcm: (ShortArray, Int, Long) -> Unit = { buf, n, utterance -> CoreBridge.pushPcm(buf, n, utterance) },
+    /** Opens a core utterance for [retry]; returns its token. */
+    private val startUtterance: (Int) -> Long = { rate -> CoreBridge.startUtterance(rate) },
     /**
      * Local-first hook (selected on-device model via LocalStt): receives
      * the utterance PCM (16 kHz i16) and returns (text, engine) on hit,
@@ -194,6 +196,16 @@ class Dictation(
      * under [pcmLock], read on the finish worker.
      */
     @Volatile private var pcmOverflowed = false
+
+    /**
+     * 16 kHz audio of the last dictation that failed, for [retry]. Stays
+     * until a retry works, [dropFailed], or a newer failure replaces it.
+     * shortcut: memory only, lost when Android ends the process; write it to
+     * a private file if people lose dictations that way.
+     */
+    @Volatile private var failedPcm: ShortArray? = null
+    val hasFailed: Boolean get() = failedPcm != null
+    fun dropFailed() { failedPcm = null }
 
     private var state = State.IDLE
     private var toggled = false
@@ -329,6 +341,27 @@ class Dictation(
         set(State.RECORDING)
     }
 
+    /** Sends the kept audio of the last failed dictation again. False when there is none or the mic is busy. */
+    fun retry(): Boolean {
+        val pcm = failedPcm ?: return false
+        if (state != State.IDLE) return false
+        val gen = synchronized(pcmLock) {
+            pcmBuf = pcm.copyOf()
+            pcmSize = pcm.size
+            pcmOverflowed = false
+            session.incrementAndGet()
+        }
+        val token = startUtterance(16_000)
+        pushPcm(pcm, pcm.size, token)
+        val replay = object : Capture {
+            override val utterance = token
+            override fun stop() = Unit
+        }
+        synchronized(pcmLock) { capture = StopOnce(replay) }
+        transcribe(gen, tail = 0L, isRetry = true)
+        return true
+    }
+
     fun pressUp() {
         if (state != State.RECORDING) return
         if (secondDown) {
@@ -425,8 +458,11 @@ class Dictation(
         }
         toggled = false
         secondDown = false
+        transcribe(session.get(), tail, isRetry = false)
+    }
+
+    private fun transcribe(gen: Int, tail: Long, isRetry: Boolean) {
         set(State.WORKING)
-        val gen = session.get()
         log("finish ->WORKING gen=$gen")
         workers.execute {
             if (tail > 0) {
@@ -466,6 +502,7 @@ class Dictation(
                 }
             }
             val text: String
+            var recorded: ShortArray? = null
             try {
                 // Settings order: the servers above the Local entry,
                 // then the on-device decode (LocalStt) on the utterance
@@ -499,6 +536,7 @@ class Dictation(
                         }
                     }
                 }
+                if (!overflow) recorded = pcm
                 val secs = maxOf(1, pcm.size / 16_000)
                 fun decodeLocal(): LocalHit? {
                     // Cancel may have landed during localFirst() or the server call.
@@ -588,7 +626,12 @@ class Dictation(
                     }
                 }
             } catch (e: Exception) {
-                deliverIfCurrent("error") { listener?.onTranscriptionError(e.message ?: "transcription failed") }
+                val msg = e.message ?: "transcription failed"
+                deliverIfCurrent("error") {
+                    // Speech the user still wants: a routine drop ("silence") is not.
+                    if (shouldSurfaceError(msg)) recorded?.let { failedPcm = it }
+                    listener?.onTranscriptionError(msg)
+                }
                 return@execute
             }
             // Cancelled while blocked in transcription: the call above
@@ -596,6 +639,7 @@ class Dictation(
             deliverIfCurrent("result") {
                 log("utterance max peak=%.2f".format(maxPeak))
                 log("utterance text len=${text.length} hasListener=${listener != null}")
+                if (isRetry) failedPcm = null
                 if (text.isBlank()) {
                     // Silence is never committed and never surfaced: the
                     // "silence" tag maps to the empty state on every

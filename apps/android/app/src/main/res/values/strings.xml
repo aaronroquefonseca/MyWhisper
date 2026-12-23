@@ -388,19 +388,17 @@
     <string name="llm_selftest_run">Run test</string>
     <string name="llm_selftest_unavailable">Local test isn\'t available in this build — no on-device test bridge yet.</string>
     <string name="llm_selftest_running">Testing local model…</string>
-    <string name="llm_selftest_pass">PASS · %1$d ms · %2$s</string>
+    <string name="llm_selftest_pass">Works · %1$d ms · %2$s</string>
     <string name="llm_selftest_fail">FAIL · %1$d ms · %2$s</string>
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Test</string>
     <string name="provider_test_testing">Testing…</string>
-    <string name="provider_test_pass">PASS · %1$d ms · %2$s</string>
-    <string name="provider_test_fail">FAIL · %1$d ms · %2$s</string>
+    <string name="provider_test_pass">Works · %1$d ms · %2$s</string>
     <string name="provider_test_need_url">Enter a server URL first.</string>
     <string name="provider_test_need_model">Enter a model first.</string>
     <string name="provider_test_need_pack">Download and verify the on-device pack first.</string>
     <string name="provider_test_bad_url">URL must start with http(s):// or ws(s)://.</string>
     <string name="provider_test_bad_base">Base URL must start with http(s)://.</string>
-    <string name="provider_test_looks_good">Looks good — save, then dictate to verify against the server.</string>
     <string name="provider_test_server_url_required">Server URL is required.</string>
     <string name="provider_test_model_required">Model is required.</string>
 
@@ -649,9 +647,6 @@
     <string name="onb_try_float_off">The floating button is off.</string>
     <string name="onb_try_turn_on">Turn on</string>
     <string name="err_configure_stt">Configure a transcription provider first</string>
-    <string name="err_all_stt_failed">All transcription providers failed</string>
-    <string name="err_cleanup_unconfigured">No cleanup applied: configure a cleanup provider</string>
-    <string name="issue_cleanup_setup_body">Text cleanup is on, but no cleanup provider is set up, so your words were typed as heard.</string>
     <string name="local_need_build">This build can’t download the on-device runtime. Install an official MyWhisper build to use on-device models.</string>
     <string name="diag_intro">Technical details about this app and device. Share them when you report a problem.</string>
     <string name="diag_share">Share</string>
@@ -703,4 +698,15 @@
         <item>Allow restricted settings</item>
     </string-array>
     <string name="guide_restricted_then">Then come back to turn on dictation</string>
+    <string name="action_delete_named">Delete “%1$s”</string>
+    <string name="provider_test_slow">It took more than a minute to answer.</string>
+    <string name="provider_test_empty">It answered, but without any text.</string>
+    <string name="provider_test_sign_in">Not working: the API key is missing or wrong.</string>
+    <string name="provider_test_unreachable">Not working: MyWhisper couldn’t reach it. Check your connection or the address.</string>
+    <string name="provider_test_model">Not working: it doesn’t know this model, or the address is wrong.</string>
+    <string name="provider_test_failed">Not working: the provider returned an error.</string>
+    <string name="issue_model">Your speech provider doesn’t know the chosen model, or its address is wrong.</string>
+    <string name="float_set_up">Set up</string>
+    <string name="float_retry_copied">Your text is copied. Paste it where you need it.</string>
+    <string name="onb_later">Do this later</string>
 </resources>

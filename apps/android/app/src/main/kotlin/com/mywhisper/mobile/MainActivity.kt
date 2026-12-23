@@ -152,8 +152,6 @@ import kotlinx.coroutines.flow.drop
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -1690,7 +1688,7 @@ class MainActivity : ComponentActivity() {
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 ),
-                                label = { Text(label) },
+                                label = { NavLabel(label) },
                             )
                         }
                     }
@@ -1741,7 +1739,7 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             0 -> ActivityHome(s, onNavigate = ::navigate, onOpenProviders = { tab = it })
                             9 -> BubbleScreen(s, onBehavior = { navigate(10) })
-                            16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) })
+                            16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) }, onLater = { finishOnboarding() })
                             18 -> SetupScreen(s)
                             1, 2 -> ProvidersScreen(s, tab) { tab = it }
                             3 -> DictionaryScreen(s, onSync = { navigate(6) })
@@ -1845,7 +1843,8 @@ class MainActivity : ComponentActivity() {
                 }
                 FeedbackSwitch(checked = entry.optBoolean("enabled", true), onCheckedChange = onToggle,
                     enabled = toggleEnabled,
-                    modifier = Modifier.semantics { contentDescription = name })
+                    // Entries often share a name ("Server"): say which one.
+                    modifier = Modifier.semantics { contentDescription = "$name, $summary" })
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.ux_provider_actions, name))
@@ -1920,11 +1919,7 @@ class MainActivity : ComponentActivity() {
                                 result.excerpt,
                             )
                         } else {
-                            stringResource(
-                                R.string.provider_test_fail,
-                                result.latencyMs,
-                                result.excerpt.ifBlank { result.error ?: "failed" },
-                            )
+                            providerTestFailure(result)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (result.passed) {
@@ -1947,106 +1942,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Lightweight endpoint check (no heavy transcribe/generate): a
-     * gated 401/403 reads as FAIL, never PASS (see
-     * [ProviderTest.probeHttpExcerpt]); other statuses read as
-     * reachable (healthy POST-only routes 404/405 on GET). Only
-     * network throws read as FAIL beyond that. Short timeouts.
-     * Never touches engines/runners/services.
-     */
-    private fun httpGetCode(urlStr: String, timeoutMs: Int = 8000, apiKey: String = ""): Int {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-            setRequestProperty("Accept", "application/json")
-            ProviderTest.bearerToken(apiKey)?.let {
-                setRequestProperty("Authorization", "Bearer $it")
+    /** Plain reason first, then what the provider said. */
+    @Composable
+    private fun providerTestFailure(r: ProviderTest.Result): String {
+        val detail = r.excerpt.ifBlank { r.error.orEmpty() }
+        val reason = stringResource(when {
+            r.timedOut -> R.string.provider_test_slow
+            detail.isBlank() -> R.string.provider_test_empty
+            else -> when (DictationIssue.causeOf(detail)) {
+                DictationIssue.Cause.SIGN_IN -> R.string.provider_test_sign_in
+                DictationIssue.Cause.UNREACHABLE -> R.string.provider_test_unreachable
+                DictationIssue.Cause.MODEL -> R.string.provider_test_model
+                else -> R.string.provider_test_failed
             }
-        }
-        try {
-            conn.connect()
-            return conn.responseCode
-        } finally {
-            conn.disconnect()
-        }
+        })
+        return if (detail.isBlank()) reason else "$reason\n$detail"
     }
 
-    /** GET body snippet for model-list checks (Ollama `/api/tags`). */
-    private fun httpGetBody(urlStr: String, timeoutMs: Int = 8000, maxChars: Int = 4096, apiKey: String = ""): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-            setRequestProperty("Accept", "application/json")
-            ProviderTest.bearerToken(apiKey)?.let {
-                setRequestProperty("Authorization", "Bearer $it")
-            }
-        }
-        try {
-            val code = conn.responseCode
-            // Genuine GET endpoint (model list): 2xx required — unlike
-            // the httpGetCode probes, where POST-only routes 404/405.
-            ProviderTest.requireHttp2xx(code)
-            return conn.inputStream.bufferedReader().use { it.readText().take(maxChars) }
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    /**
-     * THE server-probe implementations shared by chain rows and
-     * add/edit dialogs (one pattern, one result shape): lightweight
-     * endpoint checks, never a heavy transcribe/generate. STT/Cloud:
-     * gated 401/403 = FAIL (wrong or missing key), never PASS; other
-     * statuses = reachable (POST-only routes 404/405 on GET — a 404
-     * with the key still proves the gate let us through). `ws(s)` /
-     * blank vendor-default URL has no HTTP surface so config
-     * validation stands in. LLM: blank URL = config validation;
-     * Ollama checks model reachability via GET /api/tags where cheap
-     * (2xx required, model must be listed). Never touches
-     * engines/runners/services.
-     */
-    private fun probeSttEndpoint(url: String, model: String, apiKey: String = ""): ProviderTest.Result {
-        val u = url.trim()
-        val m = model.trim()
-        if (u.isEmpty() || u.startsWith("ws", ignoreCase = true)) {
-            return ProviderTest.runProbe(ProviderTest.SERVER_TIMEOUT_MS) {
-                "config ok · $m"
-            }
-        }
-        return ProviderTest.runProbe(ProviderTest.SERVER_TIMEOUT_MS) {
-            val code = httpGetCode(u, apiKey = apiKey)
-            ProviderTest.probeHttpExcerpt(code, m)
-        }
-    }
-
-    private fun probeLlmEndpoint(kind: String, url: String, model: String, apiKey: String = ""): ProviderTest.Result {
-        val u = url.trim()
-        val m = model.trim()
-        if (u.isEmpty()) {
-            return ProviderTest.runProbe(ProviderTest.SERVER_TIMEOUT_MS) {
-                "config ok · $m"
-            }
-        }
-        if (kind == "Ollama") {
-            return ProviderTest.runProbe(ProviderTest.SERVER_TIMEOUT_MS) {
-                val base = u.trimEnd('/')
-                val body = httpGetBody("$base/api/tags", apiKey = apiKey)
-                if (!body.contains(m, ignoreCase = true)) {
-                    throw IllegalStateException("reachable · model not listed")
-                }
-                "model ok · $m"
-            }
-        }
-        return ProviderTest.runProbe(ProviderTest.SERVER_TIMEOUT_MS) {
-            val code = httpGetCode(u, apiKey = apiKey)
-            ProviderTest.probeHttpExcerpt(code, m)
-        }
-    }
+    /** Provider test shared by chain rows and dialogs: one short real request ([kind] "stt" or "llm"). Blocks. */
+    private fun probeProvider(kind: String, entry: JSONObject): ProviderTest.Result =
+        ProviderTest.runProbe(ProviderTest.SERVER_TIMEOUT_MS) { CoreBridge.testProvider(kind, entry) }
 
     /**
      * Disabled-reason copy for a server STT row/dialog (null when the
@@ -2352,7 +2267,7 @@ class MainActivity : ComponentActivity() {
      * lands on the floating button settings.
      */
     @Composable
-    private fun OnboardingScreen(s: JSONObject, onFinish: () -> Unit) {
+    private fun OnboardingScreen(s: JSONObject, onFinish: () -> Unit, onLater: () -> Unit) {
         val setup = bubbleSetupState(s)
         val permissionsDone = setup.microphone && setup.overlay && setup.dictationService
         val pages = if (permissionsDone) 4 else 2
@@ -2388,6 +2303,11 @@ class MainActivity : ComponentActivity() {
             Centered { Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (pager.currentPage > 0) TextButton(onClick = { go(pager.currentPage - 1) }) { Text(getString(R.string.new_back)) }
                 Spacer(Modifier.weight(1f))
+                // A denied permission or a hardware keyboard must not lock anyone in here.
+                if ((pager.currentPage == 1 && !permissionsDone) || (pager.currentPage == 3 && !buttonShown)) {
+                    TextButton(onClick = onLater) { Text(getString(R.string.onb_later), maxLines = 1) }
+                    Spacer(Modifier.width(8.dp))
+                }
                 when {
                     // Finishing unlocks once the real button has appeared on the practice page.
                     pager.currentPage == 3 -> Button(onClick = onFinish, enabled = buttonShown) { Text(getString(R.string.onb_finish), maxLines = 1) }
@@ -3248,27 +3168,17 @@ class MainActivity : ComponentActivity() {
         var sttLocalResult by remember { mutableStateOf<ProviderTest.Result?>(null) }
         var sttBusy by remember { mutableStateOf(setOf<String>()) }
         var sttResults by remember { mutableStateOf(mapOf<String, ProviderTest.Result>()) }
-        fun probeSttServer(url: String, model: String, apiKey: String = ""): ProviderTest.Result =
-            probeSttEndpoint(url, model, apiKey)
         fun startSttServerTest(e: JSONObject) {
             val id = e.optString("id")
             if (id.isBlank() || sttBusy.contains(id)) return
             val kind = e.optString("kind")
             val url = e.optString("url")
             val model = e.optString("model")
-            val apiKey = e.optString("api_key")
             if (!sttServerTestAllowed(kind, url, model)) return
             sttBusy = sttBusy + id
             sttResults = sttResults - id
             workers.execute {
-                val result = try {
-                    probeSttServer(url, model, apiKey)
-                } catch (ex: Exception) {
-                    ProviderTest.mapServerSttResult(
-                        null, 0L, ProviderTest.SERVER_TIMEOUT_MS,
-                        ex.message ?: "failed",
-                    )
-                }
+                val result = probeProvider("stt", e)
                 runOnUiThread {
                     sttBusy = sttBusy - id
                     sttResults = sttResults + (id to result)
@@ -4015,22 +3925,20 @@ class MainActivity : ComponentActivity() {
         val modelBlank = model.isBlank() && !isLocalKind
         val keyMissing = enabled && cloudCredentialsMissing(kind, url, key)
         val canSave = !urlBlank && !modelBlank && !singletonBlocked && !keyMissing && providerKindAvailable(kind, sttRunnerSupported())
+        /** Writes the form into [target]. New Local entries always start off: the list toggle enables them only with a verified pack. */
+        fun putDraft(target: JSONObject): JSONObject =
+            // Local-kind rows always persist as "Local" (rename-migrate).
+            target.put("name", normalizedEntryName(kind, name)).put("kind", kind).put("url", url.trim())
+                .put("model", model.trim()).put("provider", provider)
+                .put("api_key", key).put("streaming", streaming)
+                .put("enabled", enabled && !isLocalKind)
         fun startDraftTest() {
             if (!sttServerTestAllowed(kind, url, model) || draftBusy) return
             draftBusy = true
             draftResult = null
-            val u = url
-            val m = model
-            val k = key
+            val draft = putDraft(JSONObject(e.toString()))
             workers.execute {
-                val result = try {
-                    probeSttEndpoint(u, m, k)
-                } catch (ex: Exception) {
-                    ProviderTest.mapServerSttResult(
-                        null, 0L, ProviderTest.SERVER_TIMEOUT_MS,
-                        ex.message ?: "failed",
-                    )
-                }
+                val result = probeProvider("stt", draft)
                 runOnUiThread {
                     draftBusy = false
                     draftResult = result
@@ -4153,14 +4061,7 @@ class MainActivity : ComponentActivity() {
                 TextButton(
                     enabled = canSave,
                     onClick = {
-                        // New Local entries always start off (default-off):
-                        // the list toggle enables them only with a verified pack.
-                        // Local-kind rows always persist as "Local" (rename-migrate).
-                        e.put("name", normalizedEntryName(kind, name)).put("kind", kind).put("url", url.trim())
-                            .put("model", model.trim()).put("provider", provider)
-                            .put("api_key", key).put("streaming", streaming)
-                            .put("enabled", enabled && !isLocalKind)
-                        onSave(e)
+                        onSave(putDraft(e))
                     },
                 ) { Text(stringResource(R.string.action_save)) }
             },
@@ -4373,27 +4274,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        fun probeLlmRemote(kind: String, url: String, model: String, apiKey: String = ""): ProviderTest.Result =
-            probeLlmEndpoint(kind, url, model, apiKey)
         fun startLlmRemoteTest(e: JSONObject) {
             val id = e.optString("id")
             if (id.isBlank() || llmBusy.contains(id)) return
             val kind = e.optString("kind")
             val url = e.optString("url")
             val model = e.optString("model")
-            val apiKey = e.optString("api_key")
             if (!llmRemoteTestAllowed(kind, url, model)) return
             llmBusy = llmBusy + id
             llmResults = llmResults - id
             workers.execute {
-                val result = try {
-                    probeLlmRemote(kind, url, model, apiKey)
-                } catch (ex: Exception) {
-                    ProviderTest.mapRemoteLlmResult(
-                        null, 0L, ProviderTest.SERVER_TIMEOUT_MS,
-                        ex.message ?: "failed",
-                    )
-                }
+                val result = probeProvider("llm", e)
                 runOnUiThread {
                     llmBusy = llmBusy - id
                     llmResults = llmResults + (id to result)
@@ -5186,23 +5077,28 @@ class MainActivity : ComponentActivity() {
         // probe — the on-device test lives on the chain row instead.
         var draftBusy by remember { mutableStateOf(false) }
         var draftResult by remember { mutableStateOf<ProviderTest.Result?>(null) }
+        /** Writes the form into [target]. New Local entries always start off: the list toggle enables them only with a verified pack. */
+        fun putDraft(target: JSONObject): JSONObject {
+            // Local-kind rows always persist as "Local" (rename-migrate).
+            target.put("name", normalizedEntryName(kind, name)).put("kind", kind)
+                .put("url", url.trim()).put("model", model.trim())
+                .put("provider", provider).put("api_key", key)
+                .put("keep_alive", keepAlive.trim())
+                .put("enabled", enabled && !isLocalKind)
+            when (thinking) {
+                "On" -> target.put("thinking", true)
+                "Off" -> target.put("thinking", false)
+                else -> target.remove("thinking")
+            }
+            return target
+        }
         fun startDraftTest() {
             if (isLocalKind || !llmRemoteTestAllowed(kind, url, model) || draftBusy) return
             draftBusy = true
             draftResult = null
-            val k = kind
-            val u = url
-            val m = model
-            val ak = key
+            val draft = putDraft(JSONObject(e.toString()))
             workers.execute {
-                val result = try {
-                    probeLlmEndpoint(k, u, m, ak)
-                } catch (ex: Exception) {
-                    ProviderTest.mapRemoteLlmResult(
-                        null, 0L, ProviderTest.SERVER_TIMEOUT_MS,
-                        ex.message ?: "failed",
-                    )
-                }
+                val result = probeProvider("llm", draft)
                 runOnUiThread {
                     draftBusy = false
                     draftResult = result
@@ -5307,21 +5203,7 @@ class MainActivity : ComponentActivity() {
                 TextButton(
                     enabled = canSave,
                     onClick = {
-                    // New Local entries always start off (default-off):
-                    // the list toggle enables them only with a verified pack.
-                    // Local-kind rows always persist as "Local" (rename-migrate).
-                    val localKind = kind == "Local"
-                    e.put("name", normalizedEntryName(kind, name)).put("kind", kind)
-                        .put("url", url.trim()).put("model", model.trim())
-                        .put("provider", provider).put("api_key", key)
-                        .put("keep_alive", keepAlive.trim())
-                        .put("enabled", enabled && !localKind)
-                    when (thinking) {
-                        "On" -> e.put("thinking", true)
-                        "Off" -> e.put("thinking", false)
-                        else -> e.remove("thinking")
-                    }
-                    onSave(e)
+                    onSave(putDraft(e))
                 }) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.action_cancel)) } },
@@ -5437,7 +5319,7 @@ class MainActivity : ComponentActivity() {
                                 Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(w, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                                     IconButton(onClick = { pendingDeleteWord = w }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete),
+                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, w),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -5489,7 +5371,7 @@ class MainActivity : ComponentActivity() {
                                             maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     }
                                     IconButton(onClick = { pendingDeleteSnippet = trig }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete),
+                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, trig),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -5919,12 +5801,12 @@ class MainActivity : ComponentActivity() {
         }
 
         val statePrefs = getSharedPreferences("mw_state", MODE_PRIVATE)
-        var issueKind by remember { mutableStateOf(statePrefs.getString(DictationIssue.PREF_KIND, null)) }
+        var issueKind by remember { mutableStateOf(DictationIssue.storedKind(statePrefs)) }
         var issueDetail by remember { mutableStateOf(statePrefs.getString(DictationIssue.PREF_DETAIL, null)) }
         androidx.compose.runtime.DisposableEffect(statePrefs) {
             val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
                 if (key == DictationIssue.PREF_KIND || key == DictationIssue.PREF_DETAIL) {
-                    issueKind = p.getString(DictationIssue.PREF_KIND, null)
+                    issueKind = DictationIssue.storedKind(p)
                     issueDetail = p.getString(DictationIssue.PREF_DETAIL, null)
                 }
             }
@@ -5953,19 +5835,12 @@ class MainActivity : ComponentActivity() {
             item(key = "float") { FloatingButtonQuick(s, setup, onNavigate, onOpenProviders) }
             val kind = issueKind
             if (kind != null) item(key = "issue") {
-                val cleanup = kind == DictationIssue.CLEANUP || kind == DictationIssue.CLEANUP_SETUP
+                val canRetry by OverlayService.canRetry.collectAsState()
+                val cleanup = kind == DictationIssue.CLEANUP
                 val cause = DictationIssue.causeOf(issueDetail.orEmpty())
                 DictationIssueCard(
                     title = getString(if (cleanup) R.string.issue_cleanup_title else R.string.issue_speech_title),
-                    body = getString(if (kind == DictationIssue.CLEANUP_SETUP) R.string.issue_cleanup_setup_body
-                        else if (cleanup) R.string.issue_cleanup_body else when (cause) {
-                        DictationIssue.Cause.NO_PROVIDER -> R.string.issue_no_provider
-                        DictationIssue.Cause.SIGN_IN -> R.string.issue_sign_in
-                        DictationIssue.Cause.UNREACHABLE -> R.string.issue_unreachable
-                        DictationIssue.Cause.MISSING_ADDRESS -> R.string.issue_missing_address
-                        DictationIssue.Cause.MICROPHONE -> R.string.issue_microphone
-                        DictationIssue.Cause.OTHER -> R.string.issue_other
-                    }),
+                    body = getString(if (cleanup) R.string.issue_cleanup_body else issueText(cause)),
                     detail = issueDetail,
                     fixLabel = getString(if (!cleanup && cause == DictationIssue.Cause.MICROPHONE) R.string.issue_fix_mic
                         else if (cleanup) R.string.issue_fix_cleanup else R.string.issue_fix_speech),
@@ -5973,7 +5848,13 @@ class MainActivity : ComponentActivity() {
                         if (!cleanup && cause == DictationIssue.Cause.MICROPHONE) openAppSettings()
                         else onOpenProviders(if (cleanup) 2 else 1)
                     },
-                    onDismiss = { statePrefs.edit { remove(DictationIssue.PREF_KIND); remove(DictationIssue.PREF_DETAIL) } },
+                    onRetry = if (canRetry && !cleanup) {
+                        { OverlayService.send(this@MainActivity, OverlayService.ACTION_RETRY) }
+                    } else null,
+                    onDismiss = {
+                        statePrefs.edit { remove(DictationIssue.PREF_KIND); remove(DictationIssue.PREF_DETAIL) }
+                        if (canRetry) OverlayService.send(this@MainActivity, OverlayService.ACTION_DROP_FAILED)
+                    },
                 )
             }
             item(key = "activityHeader") {
