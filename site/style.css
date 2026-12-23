@@ -100,6 +100,10 @@ main > section + section:not(.tiles) { padding-top: 128px; scroll-margin-top: -6
 /* Download */
 .get { display: flex; flex-direction: column; }
 .get .actions { margin-top: auto; padding-top: 30px; color: var(--fg); }
+.distros { margin: 18px 0 0; }
+.distros div { display: flex; justify-content: space-between; gap: 16px; padding-block: 9px; border-top: 1px solid var(--line); }
+.distros dt { font-weight: 700; }
+.distros dd { margin: 0; color: var(--muted); }
 .soon { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px 16px; margin-top: 56px; }
 .soon > * { grid-column: span 4; padding-inline: 34px 16px; }
 .soon ul { padding-block: 0; list-style: none; }
