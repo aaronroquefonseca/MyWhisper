@@ -6,18 +6,16 @@
 MyWhisper types what you say wherever your cursor is, in any app on Linux,
 Android or iPhone.
 
-You can dictate a message on your phone and have your Linux PC transcribe it
-over your home network. That's how I use MyWhisper every day. It works with
-the Linux app's Parakeet and Nemotron models
-([setup](apps/linux/README.md#transcribe-for-your-phone)).
+You can dictate on your phone and let your Linux desktop transcribe what
+you say. You choose where each device sends audio and what to try next if
+transcription fails.
 
-Add a name to your dictionary on one device and it's available on the others.
-The same goes for snippets and dictation history. Paired devices sync directly
-over the local network with end-to-end encryption. There's no sync server. On
-iPhone, sync runs while the MyWhisper app is open.
+Your dictionary, snippets and dictation history sync directly between
+paired devices with end-to-end encryption. There's no sync server.
+On iPhone, sync runs only while the MyWhisper app is open.
 
-MyWhisper is free and open source. It requires no account or subscription
-and collects no telemetry. The interface is available in English and Spanish.
+MyWhisper is free and open source under the MIT license. No account or
+subscription required. The interface is available in English and Spanish.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="66%" alt="MyWhisper on Linux: recent dictations, word count, speaking speed and an activity calendar" />
@@ -40,50 +38,41 @@ MyWhisper isn't on Google Play or the App Store. macOS and Windows are planned.
 
 ## Dictating
 
-On **Linux**, hold `Ctrl+Super`, speak and release. A small pill shows your
-voice level. You can pick any key or combination and choose hold, toggle or
-smart mode. MyWhisper works on Wayland and X11. On niri, Sway or Hyprland,
-you can also bind `mywhisper --dictate toggle` in your compositor.
+On **Linux**, hold `Ctrl+Super` to speak and release to type. You can
+change the shortcut or switch to toggle mode. MyWhisper works on
+Wayland and X11.
 
-On **Android**, a floating button sits beside the text field, so you keep
-your usual keyboard. Hold to talk and release to insert the text, or tap
-to start and tap the checkmark to confirm.
+On **Android**, a floating microphone button appears when you tap a text
+field. Hold it to speak and release to insert the text. You keep your
+usual keyboard.
 
-On **iPhone**, switch to the MyWhisper keyboard. It has a dictation button
-and supports swipe typing.
+On **iPhone**, switch to the MyWhisper keyboard and tap the microphone.
+The keyboard also supports swipe typing.
 
 ## Where the audio goes
 
-Choose a speech engine for each device. You can put several in order.
-If one fails, MyWhisper tries the next.
+You can transcribe on the device, use your own server or bring your own
+API key for a cloud provider such as OpenAI or Groq. Set the order on
+each device. If one option fails, MyWhisper tries the next.
 
-- **On the device.** Linux models range from 17 MB to 4.7 GB, including
-  Whisper (tiny through large and turbo), NVIDIA Parakeet and Nemotron,
-  Qwen3-ASR, Cohere Transcribe and Bark. MyWhisper downloads models as you
-  choose them and verifies their checksums. Run on CPU or NVIDIA GPU.
-  Whisper also supports AMD and Intel GPUs through Vulkan.
-- **On your server.** Use your Linux PC, an OpenAI-compatible HTTP server or
-  a sherpa-onnx WebSocket server.
-- **In the cloud.** Bring your own API key for OpenAI, Groq, Mistral or
-  Deepgram, or for Gemini on Linux.
+Linux supports on-device transcription. On Android, it's experimental,
+arm64 only and off by default.
 
-On Android, on-device transcription is experimental, arm64 only and off by
-default. iPhone requires a server or cloud provider.
+iPhone has no on-device transcription. It needs a cloud provider or a
+server, which can be your own Linux desktop running MyWhisper.
 
 ## After you speak
 
-Use the dictionary for names and specialized terms. For text you want
-repeated word for word, save a snippet. For example, say “mailing address”
-to insert your full address.
+Add names and specialized terms to your dictionary to help MyWhisper
+spell them correctly. Save a snippet to insert text word for word.
+For example, say “mailing address” to insert your full address.
 
-An optional language model can fix punctuation and remove filler words.
-Run Ollama on your own machine or use your own key for OpenAI, Claude, Gemini, Groq
-or OpenRouter.
+You can choose a language model to clean up the text before it's
+inserted, fixing punctuation and removing filler words.
 
-You can search your history, set it to auto-delete or turn it off.
+Search your dictation history, set it to auto-delete or turn it off.
 Linux encrypts the history database with SQLCipher. On phones, history
-relies on the phone's storage protection. Usage stats show word count,
-dictation speed and streaks.
+relies on the phone's storage protection.
 
 ## Development
 

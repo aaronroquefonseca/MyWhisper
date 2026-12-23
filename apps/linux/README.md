@@ -113,24 +113,6 @@ bindr = , F13, exec, mywhisper --dictate release
 `press`/`release` follow the first binding's mode (hold, toggle or
 smart); `toggle` starts and stops; `cancel` discards the dictation.
 
-## Transcribe for your phone
-
-While the Linux app runs a Parakeet or Nemotron model, MyWhisper on Android
-or iPhone can use it over your local network. In the phone's speech
-providers, add a self-hosted server with your PC's address:
-
-| Model on the PC | Server URL on the phone | Streaming |
-| --- | --- | --- |
-| Nemotron | `ws://<PC address>:6006` | On |
-| Parakeet | `ws://<PC address>:6007` | Off |
-
-If your PC has a firewall, open that port. The connection has no password or
-encryption, and the engine listens on every network the PC joins, so use it
-only on networks you trust.
-
-Whisper models can't do this yet: the phone apps expect an OpenAI-compatible
-address, which the local Whisper server doesn't provide.
-
 ## Install
 
 Tagged versions ship binary tarballs on
