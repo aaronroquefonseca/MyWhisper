@@ -39,7 +39,7 @@
 
     <!-- Setup -->
     <string name="setup_status">Status</string>
-    <string name="setup_server_only">On-device models are experimental and off by default: enable Local under Transcription / Text cleanup only after its model pack verifies — otherwise the server chain is used.</string>
+    <string name="setup_server_only">On-device models are experimental and off by default. Download a model, then turn on “Local” in Providers.</string>
     <string name="setup_speech_configured">Speech configured</string>
     <string name="setup_step1">1 · Enable the input method</string>
     <string name="setup_enabled_yes">MyWhisper is enabled as an input method.</string>
@@ -79,7 +79,7 @@
     <string name="mic_priority_up">Move %1$s up</string>
     <string name="mic_priority_down">Move %1$s down</string>
     <string name="setup_float">Floating button</string>
-    <string name="setup_float_sub">Dictate in any app without switching input methods. Shows with the on-screen keyboard by default; text-field focus is available in the visibility setting.</string>
+    <string name="setup_float_sub">Dictate in any app without switching keyboards. By default, the button appears with the on-screen keyboard. You can also have it appear whenever a text field is active.</string>
     <string name="setup_float_on">Floating button is on.</string>
     <string name="setup_float_off">Floating button is off.</string>
     <string name="setup_float_overlay">Allow display over apps</string>
@@ -117,7 +117,7 @@
     <string name="float_tap_field">Tap a text field to insert your dictation</string>
     <string name="float_not_inserted">Dictation not inserted. If history is on, copy it from Activity</string>
     <string name="float_need_a11y">Turn on the MyWhisper dictation service — Setup → Floating button</string>
-    <string name="a11y_desc">Commits floating button dictations into the focused text field.</string>
+    <string name="a11y_desc">MyWhisper detects when a text field is active so it can show the floating button and insert what you dictate. It doesn\'t store what\'s on your screen.</string>
     <string name="setup_theme">Theme</string>
     <string name="setup_prefs">Preferences</string>
     <string name="setup_behavior_label">Behavior</string>
@@ -127,16 +127,16 @@
     <string name="done">done</string>
 
     <!-- Transcription -->
-    <string name="stt_chain">Chain (top = first tried)</string>
-    <string name="stt_provider_all">All</string>    <string name="stt_chain_sub">Entries are tried top-down; the first success wins. Local on-device speech is experimental and off by default — without its verified model pack the entry is skipped and the server chain is used.</string>
+    <string name="stt_chain">Speech providers</string>
+    <string name="stt_provider_all">All</string>    <string name="stt_chain_sub">MyWhisper tries each provider from top to bottom and uses the first one that works. “Local” transcribes on this phone. It\'s experimental and requires a downloaded model.</string>
     <string name="stt_local_summary">on-device · experimental</string>
     <string name="stt_local_note">Needs no configuration — needs its model pack.</string>
     <string name="stt_local_why">Why?</string>
     <string name="stt_local_title">On-device speech</string>
-    <string name="stt_local_body">The Local entry runs fully on this phone and is experimental and off by default. It needs its verified model pack (see the pack status on its row); without it the entry is skipped and dictation falls back to the server chain. Order decides priority.</string>
+    <string name="stt_local_body">“Local” transcribes on this phone without an internet connection. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
     <string name="stt_pack_dest">Pack dir:\n%1$s</string>
     <string name="stt_models_title">On-device models</string>
-    <string name="stt_models_sub">Download a model, then select it with Use. The Local chain entry transcribes with the selected model; without its verified files the entry is skipped and the server chain is used.</string>
+    <string name="stt_models_sub">Download a model and tap Use. “Local” will use that model to transcribe your dictations.</string>
     <string name="stt_using_model">Model: %1$s</string>
     <string name="stt_langs_auto">%1$d languages · auto-detect</string>
     <string name="stt_lang_single">%1$s only</string>
@@ -185,9 +185,9 @@
     <string name="diag_hide">Hide diagnostics</string>
     <string name="diag_refresh">Refresh</string>
     <string name="diag_copy">Copy</string>
-    <string name="local_selected_needs_download">Selected %1$s — download it to go on-device; until verified the server chain is used.</string>
+    <string name="local_selected_needs_download">%1$s is selected. Download it to use it on this phone. Until then, MyWhisper will use your other providers.</string>
     <string name="local_deleted_active">Deleted %1$s — switched to %2$s.</string>
-    <string name="local_deleted_active_none">Deleted %1$s — no on-device model left; the server chain is used.</string>
+    <string name="local_deleted_active_none">%1$s deleted. There are no models left on this phone, so MyWhisper will use your other providers.</string>
     <string name="llm_no_pin">No SHA pinned for this model yet — download disabled until a hash is pinned.</string>
     <string name="llm_pack_dest">Model file:\n%1$s</string>
     <string name="stt_add">Add service</string>
@@ -229,10 +229,10 @@
     <string name="cleanup_models_sub">If the first enabled model fails or returns nothing, the next one is tried. Local on-device cleanup is experimental and off by default — without its verified model file the entry is skipped.</string>
     <string name="cleanup_local_summary">Local · experimental</string>
     <string name="cleanup_local_title">Local language model</string>
-    <string name="cleanup_local_body">Local cleanup runs fully on this phone and is experimental and off by default. It needs its verified model file (see the status on its row); without it the entry is skipped and the chain moves on to Ollama / cloud.</string>
+    <string name="cleanup_local_body">“Local” cleans up text on this phone. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
     <string name="cleanup_add">Add model</string>
     <string name="llm_kind">Kind</string>
-    <string name="llm_local_note">Local is experimental and starts off — enable it from the list once its model file verifies.</string>
+    <string name="llm_local_note">“Local” is experimental and off by default. Once you\'ve downloaded a model, turn it on in the provider list.</string>
     <string name="llm_url">URL</string>
     <string name="llm_url_cloud">URL (blank = vendor default)</string>
     <string name="llm_keepalive">Keep-alive (blank, -1, 0, 5m…)</string>
@@ -384,23 +384,21 @@
     <string name="local_state_enabled">enabled</string>
     <string name="local_state_disabled">disabled</string>
     <string name="llm_local_models_title">On-device models</string>
-    <string name="llm_local_models_sub">Download a model, then select it with Use. The Local chain entry cleans up with the selected model; without its verified file the entry is skipped and the chain moves on.</string>
+    <string name="llm_local_models_sub">Download a model and tap Use. “Local” will use that model for text cleanup.</string>
     <string name="llm_selftest_run">Run test</string>
     <string name="llm_selftest_unavailable">Local test isn\'t available in this build — no on-device test bridge yet.</string>
     <string name="llm_selftest_running">Testing local model…</string>
-    <string name="llm_selftest_pass">PASS · %1$d ms · %2$s</string>
+    <string name="llm_selftest_pass">Works · %1$d ms · %2$s</string>
     <string name="llm_selftest_fail">FAIL · %1$d ms · %2$s</string>
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Test</string>
     <string name="provider_test_testing">Testing…</string>
-    <string name="provider_test_pass">PASS · %1$d ms · %2$s</string>
-    <string name="provider_test_fail">FAIL · %1$d ms · %2$s</string>
+    <string name="provider_test_pass">Working · %1$d ms · %2$s</string>
     <string name="provider_test_need_url">Enter a server URL first.</string>
     <string name="provider_test_need_model">Enter a model first.</string>
     <string name="provider_test_need_pack">Download and verify the on-device pack first.</string>
     <string name="provider_test_bad_url">URL must start with http(s):// or ws(s)://.</string>
     <string name="provider_test_bad_base">Base URL must start with http(s)://.</string>
-    <string name="provider_test_looks_good">Looks good — save, then dictate to verify against the server.</string>
     <string name="provider_test_server_url_required">Server URL is required.</string>
     <string name="provider_test_model_required">Model is required.</string>
 
@@ -514,17 +512,17 @@
     <string name="ux_notifications_hidden">Hidden. Dictation and sync can still run.</string>
     <string name="ux_float_controls_channel">Floating button controls</string>
     <string name="ux_background_status_help">Recording and sync updates.</string>
-    <string name="ux_float_controls_help">Resume the floating button after snoozing.</string>
+    <string name="ux_float_controls_help">Lets you bring back the floating button after you pause it.</string>
     <string name="ux_quiet_notifications_title">Optional: fewer notifications</string>
-    <string name="ux_quiet_notifications_help">Want a Resume shortcut after snoozing? Allow notifications and leave Floating button controls on. For less clutter, you can turn Dictation and sync status off.</string>
+    <string name="ux_quiet_notifications_help">To bring the button back quickly after a pause, allow notifications and keep “Floating button controls” on. For fewer notifications, turn off “Dictation and sync status”.</string>
     <string name="ux_notification_choices">Choose notifications</string>
     <string name="ux_status_options_help">Options below affect visible status notifications only. Keep Background service status enabled to see them.</string>
     <string name="ux_read_prompt">Read full instructions</string>
-    <string name="ux_notifications_intro">Keep a Resume shortcut when you snooze the floating button, or hide ongoing updates for less clutter.</string>
+    <string name="ux_notifications_intro">Choose whether to keep a shortcut to bring back the paused button or hide persistent notifications.</string>
     <string name="ux_resume_shortcut_title">Resume from a notification</string>
     <string name="ux_resume_shortcut_help">Optional: allow notifications to bring the floating button back without opening MyWhisper.</string>
-    <string name="ux_snooze_reminder_title">Snooze reminder</string>
-    <string name="ux_snooze_reminder_help">In Android settings, leave Floating button controls on for a Resume shortcut after snoozing.</string>
+    <string name="ux_snooze_reminder_title">Reminder while paused</string>
+    <string name="ux_snooze_reminder_help">Keep “Floating button controls” on in Android settings so you can bring the button back.</string>
     <string name="ux_hide_updates_title">Hide ongoing updates</string>
     <string name="ux_hide_updates_help">Optional: turn Dictation and sync status off in Android settings. Your floating button and sync keep working.</string>
     <string name="ux_black_theme_help">Use black instead of grey in dark mode. Also works with System theme.</string>
@@ -602,11 +600,11 @@
     <string name="issue_cleanup_title">Text cleanup isn’t working</string>
     <string name="issue_cleanup_body">Your words were typed exactly as heard because none of your cleanup providers answered.</string>
     <string name="issue_no_provider">There’s no speech provider set up yet, so nothing could be transcribed.</string>
-    <string name="issue_sign_in">Your speech provider refused the request. The API key may be missing or wrong.</string>
-    <string name="issue_unreachable">MyWhisper couldn’t reach your speech provider. Check your internet connection or the server address.</string>
+    <string name="issue_sign_in">Your speech provider rejected the request. The API key may be missing or incorrect.</string>
+    <string name="issue_unreachable">Couldn\'t reach your speech provider. Check your internet connection or the server address.</string>
     <string name="issue_missing_address">One of your speech providers is missing its server address.</string>
     <string name="issue_microphone">MyWhisper couldn’t use the microphone.</string>
-    <string name="issue_other">Something went wrong while turning your voice into text.</string>
+    <string name="issue_other">Couldn\'t transcribe your recording.</string>
     <string name="issue_fix_mic">Open app permissions</string>
     <string name="issue_fix_cleanup">Check cleanup providers</string>
     <string name="issue_fix_speech">Check speech providers</string>
@@ -648,10 +646,7 @@
     <string name="onb_mic_always">When Android asks, choose “While using the app”. “Only this time” stops the button from working once you leave MyWhisper.</string>
     <string name="onb_try_float_off">The floating button is off.</string>
     <string name="onb_try_turn_on">Turn on</string>
-    <string name="err_configure_stt">Configure a transcription provider first</string>
-    <string name="err_all_stt_failed">All transcription providers failed</string>
-    <string name="err_cleanup_unconfigured">No cleanup applied: configure a cleanup provider</string>
-    <string name="issue_cleanup_setup_body">Text cleanup is on, but no cleanup provider is set up, so your words were typed as heard.</string>
+    <string name="err_configure_stt">Add a speech provider to start dictating.</string>
     <string name="local_need_build">This build can’t download the on-device runtime. Install an official MyWhisper build to use on-device models.</string>
     <string name="diag_intro">Technical details about this app and device. Share them when you report a problem.</string>
     <string name="diag_share">Share</string>
@@ -703,4 +698,15 @@
         <item>Allow restricted settings</item>
     </string-array>
     <string name="guide_restricted_then">Then come back to turn on dictation</string>
+    <string name="action_delete_named">Delete “%1$s”</string>
+    <string name="provider_test_slow">The provider took more than a minute to respond.</string>
+    <string name="provider_test_empty">The provider responded but returned no text.</string>
+    <string name="provider_test_sign_in">Test failed. The API key is missing or incorrect.</string>
+    <string name="provider_test_unreachable">Couldn\'t reach the provider. Check your connection or the server address.</string>
+    <string name="provider_test_model">The provider doesn\'t recognize this model, or the server address is incorrect.</string>
+    <string name="provider_test_failed">Test failed. The provider returned an error.</string>
+    <string name="issue_model">Your speech provider doesn\'t recognize the selected model, or the server address is incorrect.</string>
+    <string name="float_set_up">Set up</string>
+    <string name="float_retry_copied">Text copied. Paste it wherever you need it.</string>
+    <string name="onb_later">Set up later</string>
 </resources>

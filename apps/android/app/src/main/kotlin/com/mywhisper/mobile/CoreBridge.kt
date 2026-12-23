@@ -26,6 +26,7 @@ object CoreBridge {
     @JvmStatic external fun nativeSetLocalLlmRunner(runner: LocalLlmCleanupRunner?): String
     @JvmStatic external fun nativeCancelUtterance(): String
     @JvmStatic external fun nativeDiscardUtterance(utterance: Long): String
+    @JvmStatic external fun nativeTestProvider(kind: String, entry: String): String
     @JvmStatic external fun nativeGetHistory(limit: Int): String
     /** Keyset page: rows older than (beforeTs, beforeUuid); empty uuid = newest. `query` filters text. */
     @JvmStatic external fun nativeGetHistoryPage(limit: Int, beforeTs: Long, beforeUuid: String, query: String): String
@@ -100,8 +101,8 @@ object CoreBridge {
     }
 
     /**
-     * Cleanup outcome of the last finish on the calling thread (failed or
-     * unconfigured means the text was delivered as transcribed). Per
+     * Cleanup outcome of the last finish on the calling thread (failed
+     * means the text was delivered as transcribed). Per
      * thread because finishes run concurrently and the dictation
      * listener reads it on the worker thread that ran the finish.
      */
@@ -146,6 +147,10 @@ object CoreBridge {
     fun discardUtterance(utterance: Long) {
         nativeDiscardUtterance(utterance)
     }
+
+    /** One short real request to a provider ([kind] "stt" or "llm"). Returns its answer or throws. Blocks. */
+    fun testProvider(kind: String, entry: JSONObject): String =
+        dataOf(nativeTestProvider(kind, entry.toString())) as String
 
     fun defaultCleanupPrompt(): Result<String> = runCatching {
         dataOf(nativeDefaultCleanupPrompt()) as String

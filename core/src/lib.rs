@@ -11,6 +11,7 @@ pub mod engine;
 pub mod local_llm;
 pub mod local_stt;
 pub mod net;
+pub mod provider_test;
 pub mod server_stt;
 pub mod settings;
 pub mod store;
@@ -367,6 +368,26 @@ fn call_local_runner(
         return Err("local llm returned null".to_string());
     }
     get_string(env, &JString::from(out))
+}
+
+/// Real request to one provider entry (see `provider_test::run`). Blocks; never holds the engine lock.
+/// # Safety
+/// Called from the JVM with valid JNI handles (`env` attached, object args valid local refs).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_mywhisper_mobile_CoreBridge_nativeTestProvider(
+    mut env: JNIEnv,
+    _cls: JClass,
+    kind: JString,
+    entry: JString,
+) -> jstring {
+    let kind = get_string(&mut env, &kind).unwrap_or_default();
+    let entry = get_string(&mut env, &entry).unwrap_or_default();
+    let out = match provider_test::run(&kind, &entry) {
+        Ok(text) => ok_json(serde_json::Value::String(text)),
+        Err(err) => err_json(err),
+    };
+    jstr(&mut env, &out)
 }
 
 /// Drops `utterance`'s audio only if it still owns the recorder.

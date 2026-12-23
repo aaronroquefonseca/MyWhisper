@@ -285,18 +285,18 @@ class SyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val text = when (spec.chrome) {
-            NotifPolicy.UnifiedChrome.FLOAT_RECORDING -> getString(R.string.float_notif_rec_text)
-            NotifPolicy.UnifiedChrome.FLOAT_WORKING -> getString(R.string.ime_working)
-            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> getString(R.string.float_notif_text)
-            NotifPolicy.UnifiedChrome.SYNCING -> getString(R.string.notif_sync_working_text)
-            NotifPolicy.UnifiedChrome.SYNC_IDLE -> getString(R.string.notif_sync_text)
+            NotifPolicy.UnifiedChrome.FLOAT_RECORDING -> appString(R.string.float_notif_rec_text)
+            NotifPolicy.UnifiedChrome.FLOAT_WORKING -> appString(R.string.ime_working)
+            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> appString(R.string.float_notif_text)
+            NotifPolicy.UnifiedChrome.SYNCING -> appString(R.string.notif_sync_working_text)
+            NotifPolicy.UnifiedChrome.SYNC_IDLE -> appString(R.string.notif_sync_text)
         }
         val title = when (spec.chrome) {
             NotifPolicy.UnifiedChrome.FLOAT_RECORDING,
             NotifPolicy.UnifiedChrome.FLOAT_WORKING,
-            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> getString(R.string.float_notif_title)
+            NotifPolicy.UnifiedChrome.FLOAT_IDLE -> appString(R.string.float_notif_title)
             NotifPolicy.UnifiedChrome.SYNCING,
-            NotifPolicy.UnifiedChrome.SYNC_IDLE -> getString(R.string.notif_sync_title)
+            NotifPolicy.UnifiedChrome.SYNC_IDLE -> appString(R.string.notif_sync_title)
         }
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle(title)
@@ -308,9 +308,9 @@ class SyncService : Service() {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.notif_stop), stopIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, appString(R.string.notif_stop), stopIntent)
         if (spec.showSyncNow) {
-            b.addAction(android.R.drawable.ic_popup_sync, getString(R.string.notif_sync_now), nowIntent)
+            b.addAction(android.R.drawable.ic_popup_sync, appString(R.string.notif_sync_now), nowIntent)
         }
         if (spec.showProgress) b.setProgress(0, 0, true) else b.setProgress(0, 0, false)
         return b.build()

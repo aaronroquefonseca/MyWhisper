@@ -167,7 +167,7 @@ fn http_post_json(
 /// One cleanup call against a configured entry (faithful desktop
 /// `llm_cleanup` port; see module docs). `data_dir` resolves `Local`
 /// entries (on-device `.task` under `<data>/models`).
-fn llm_cleanup_one(
+pub(crate) fn llm_cleanup_one(
     entry: &LlmEntry,
     system: &str,
     raw: &str,
@@ -793,9 +793,11 @@ impl Engine {
                 let started = self.started_at.take();
                 self.recorder.settle_release(Instant::now());
                 let (samples, rate) = self.recorder.finish();
+                // A retry pushes the whole recording at once: count its audio, not the clock.
                 let duration_secs = started
                     .map(|t| t.elapsed().as_secs() as i64)
                     .unwrap_or(0)
+                    .max(samples.len() as i64 / i64::from(rate.max(1)))
                     .max(1);
                 let input = FinishInput::Audio { samples, rate };
                 (
@@ -1912,9 +1914,11 @@ mod tests {
             .unwrap();
         assert_eq!(eng.poll_stt(), TickOutcome::Unchanged);
         eng.start_utterance(16000);
-        eng.push_pcm(&vec![1000i16; 8000]);
+        // Pushed at once, as a retry does: the row still gets the audio's length.
+        eng.push_pcm(&vec![1000i16; 16_000 * 7]);
         let out = eng.finish_utterance().unwrap();
         assert_eq!(out.text, "hello world");
+        assert_eq!(out.duration_secs, 7);
         stub.join().unwrap();
         let history = eng.history_json(10);
         assert!(

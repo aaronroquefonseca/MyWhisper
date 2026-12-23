@@ -547,4 +547,56 @@ class DictationCancelTest {
             dictation.shutdown()
         }
     }
+
+    /** A failed dictation keeps its audio: retry sends exactly the same samples, and success forgets them. */
+    @Test
+    fun retrySendsTheKeptAudioAgain() {
+        val executor = Executors.newSingleThreadExecutor()
+        val pushed = Collections.synchronizedList(mutableListOf<Pair<Long, List<Short>>>())
+        val results = Collections.synchronizedList(mutableListOf<String>())
+        val errors = Collections.synchronizedList(mutableListOf<String>())
+        val spoken = ShortArray(16_000) { it.toShort() }
+        var online = false
+        val dictation = Dictation(
+            mode = { "Push" },
+            startCapture = { onPcm, _, _ ->
+                onPcm(spoken, spoken.size, 1L)
+                FakeCapture()
+            },
+            startUtterance = { 2L },
+            pushPcm = { buf, n, utterance -> pushed.add(utterance to buf.take(n)) },
+            finishTranscription = { _, _ ->
+                if (!online) throw IllegalStateException("Server: request: connection refused")
+                "hello" to "server"
+            },
+            cancelTranscription = {},
+            log = {},
+            workers = executor,
+        )
+        dictation.listener = object : Dictation.Listener {
+            override fun onState(s: Dictation.State, toggled: Boolean) = Unit
+            override fun onResult(text: String) { results.add(text) }
+            override fun onError(msg: String) { errors.add(msg) }
+        }
+        fun settle() = executor.submit {}.get(10, TimeUnit.SECONDS)
+        assertFalse(dictation.retry())
+        dictation.pressDown()
+        dictation.pressUp()
+        settle()
+        assertEquals(1, errors.size)
+        assertTrue(dictation.hasFailed)
+
+        assertTrue(dictation.retry())
+        settle()
+        assertTrue("a failed retry keeps the audio", dictation.hasFailed)
+
+        online = true
+        assertTrue(dictation.retry())
+        settle()
+        assertEquals(listOf("hello"), results)
+        assertEquals(2L to spoken.toList(), pushed.last())
+        assertFalse(dictation.hasFailed)
+        assertEquals(Dictation.State.IDLE, dictation.current)
+        executor.shutdown()
+    }
 }

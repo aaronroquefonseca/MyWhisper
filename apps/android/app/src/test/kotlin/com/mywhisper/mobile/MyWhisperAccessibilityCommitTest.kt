@@ -50,6 +50,14 @@ class MyWhisperAccessibilityCommitTest {
         assertEquals(" world", MyWhisperAccessibility.pasteInsert("hello", -1, -1, " world"))
     }
 
+    /** Dictations usually end in a full stop, so the next one must not stick to it. */
+    @Test
+    fun pasteInsert_spaceAfterClosingPunctuation() {
+        assertEquals(" Remember", MyWhisperAccessibility.pasteInsert("tarde.", 6, 6, "Remember"))
+        assertEquals(" ¿Vienes?", MyWhisperAccessibility.pasteInsert("hola", 4, 4, "¿Vienes?"))
+        assertEquals("abc", MyWhisperAccessibility.pasteInsert("https://", 8, 8, "abc"))
+    }
+
     @Test
     fun pasteInsert_punctuationDirect() {
         assertEquals(",", MyWhisperAccessibility.pasteInsert("hello", 5, 5, ","))

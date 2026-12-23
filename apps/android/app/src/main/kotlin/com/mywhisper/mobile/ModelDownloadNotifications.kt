@@ -32,7 +32,7 @@ object ModelDownloadNotifications {
             mgr.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL,
-                    ctx.getString(R.string.download_channel),
+                    ctx.appString(R.string.download_channel),
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )
@@ -79,17 +79,17 @@ object ModelDownloadNotifications {
     ): Notification {
         val pct = ModelDownloadSchedule.progressPercent(receivedBytes, totalBytes)
         val text = if (totalBytes != null && totalBytes > 0) {
-            ctx.getString(
+            ctx.appString(
                 R.string.local_downloading_mb,
                 label,
                 receivedBytes / 1_000_000,
                 totalBytes / 1_000_000,
             )
         } else {
-            ctx.getString(R.string.local_downloading, label)
+            ctx.appString(R.string.local_downloading, label)
         }
         val b = NotificationCompat.Builder(ctx, CHANNEL)
-            .setContentTitle(ctx.getString(R.string.download_title, label))
+            .setContentTitle(ctx.appString(R.string.download_title, label))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(R.drawable.ic_stat_sync)
@@ -98,7 +98,7 @@ object ModelDownloadNotifications {
             .setOnlyAlertOnce(true)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                ctx.getString(R.string.download_cancel),
+                ctx.appString(R.string.download_cancel),
                 cancelIntent(ctx, workName, notifId, kind, modelId),
             )
         if (pct != null) b.setProgress(100, pct, false)
@@ -112,8 +112,8 @@ object ModelDownloadNotifications {
         target: String = ModelDownloadSchedule.TARGET_STT,
     ): Notification =
         NotificationCompat.Builder(ctx, CHANNEL)
-            .setContentTitle(ctx.getString(R.string.download_complete_title))
-            .setContentText(ctx.getString(R.string.local_downloaded, label))
+            .setContentTitle(ctx.appString(R.string.download_complete_title))
+            .setContentText(ctx.appString(R.string.local_downloaded, label))
             .setSmallIcon(R.drawable.ic_stat_sync)
             .setContentIntent(openIntent(ctx, target))
             .setAutoCancel(true)
@@ -126,8 +126,8 @@ object ModelDownloadNotifications {
         target: String = ModelDownloadSchedule.TARGET_STT,
     ): Notification =
         NotificationCompat.Builder(ctx, CHANNEL)
-            .setContentTitle(ctx.getString(R.string.download_failed_title))
-            .setContentText(ctx.getString(R.string.local_download_failed, detail.ifBlank { label }))
+            .setContentTitle(ctx.appString(R.string.download_failed_title))
+            .setContentText(ctx.appString(R.string.local_download_failed, detail.ifBlank { label }))
             .setSmallIcon(R.drawable.ic_stat_sync)
             .setContentIntent(openIntent(ctx, target))
             .setAutoCancel(true)
