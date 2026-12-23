@@ -69,6 +69,14 @@
     }
     return moving;
   };
+  // Bars as one vector path with round caps: boxes snap to whole pixels, which made the row shake.
+  // `halves` are half lengths without the caps; the lane is 63 units wide and `lane` high.
+  function waveSvg(lane) { return '<svg class="mw-wave" viewBox="0 0 63 ' + lane + '" aria-hidden="true"><path fill="none" stroke-width="3" stroke-linecap="round"/></svg>'; }
+  function drawWave(path, halves, lane) {
+    var d = '';
+    for (var i = 0; i < halves.length; i++) d += 'M' + (1.5 + i * 6) + ' ' + (lane / 2 - halves[i]).toFixed(3) + 'v' + (2 * halves[i]).toFixed(3);
+    path.setAttribute('d', d);
+  }
   function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
   var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -83,7 +91,7 @@
       '<span class="mw-lock">' + LOCK + '</span><span class="mw-stop">' + STOP + '</span></span>' +
       '<span class="mw-win"><span class="mw-bubble"><span class="mw-glyph">' + MARK + DOTS + '</span></span></span>' +
       '<span class="mw-pill"><span class="mw-ctl mw-cancel">' + CROSS + '</span>' +
-      '<span class="mw-bars">' + new Array(COUNT + 1).join('<i></i>') + '</span>' +
+      '<span class="mw-bars">' + waveSvg(24) + '</span>' +
       '<span class="mw-ctl mw-primary"></span></span>' +
       '<span class="mw-snooze">' + SNOOZE + '</span><span class="mw-hint">' + ARROW + '</span>';
     var q = function (s) { return root.querySelector(s); };
@@ -91,7 +99,7 @@
       cancelCtl = q('.mw-cancel'), barsBox = q('.mw-bars'), hold = q('.mw-hold'),
       lock = q('.mw-lock'), stop = q('.mw-stop'), gUp = q('.mw-guide.up'), gDown = q('.mw-guide.down'),
       snooze = q('.mw-snooze'), hintEl = q('.mw-hint');
-    var bars = root.querySelectorAll('.mw-bars i');
+    var wave = q('.mw-wave path');
     var bloom = new Bloom(7), raf = 0, last = 0, player = 0;
     var vars = { d: 50, round: 0, ox: 0, w: 52, t: 0, x: 0, y: 0 };
     var drag = { on: false, ready: false, armed: false, reveal: 0, fx: 0, fy: 0, tx: 0, ty: 0, raf: 0, last: 0 };
@@ -129,11 +137,8 @@
     function clearAnims(el) { el.getAnimations().forEach(function (a) { a.cancel(); }); }
 
     function drawBars() {
-      for (var i = 0; i < COUNT; i++) {
-        // HardeningGuards.barHalfHeight: 2dp minimum, 18dp lane, capped by the 24dp view.
-        var half = Math.min(11, 2 + bloom.h[i] * 16);
-        bars[i].style.setProperty('--h', (half * 2).toFixed(2));
-      }
+      // HardeningGuards.barHalfHeight: 2dp minimum, 18dp lane, capped by the 24dp view; 1.5dp of it is the cap.
+      drawWave(wave, Array.prototype.map.call(bloom.h, function (h) { return Math.min(11, 2 + h * 16) - 1.5; }), 24);
     }
     function frame(t) {
       var dt = last ? Math.min(0.1, (t - last) / 1000) : 1 / 60;
@@ -349,7 +354,7 @@
       },
       stop: function () { clearInterval(player); player = 0; api.pushLevel(0); },
       // Freeze bars at fixed 0..1 heights (for stills that must match a capture).
-      setBars: function (heights) { api.stop(); for (var i = 0; i < COUNT; i++) bloom.h[i] = heights[i] || 0; drawBars(); }
+      setBars: function (heights) { api.stop(); cancelAnimationFrame(raf); raf = 0; for (var i = 0; i < COUNT; i++) bloom.h[i] = heights[i] || 0; drawBars(); }
     };
     api.setState(opts.state || root.dataset.state || 'idle');
     return api;
@@ -358,6 +363,6 @@
   // Real level envelope of a spoken sentence (30 fps), from the capture session.
   var SPEECH = [0.155,0.21,0.241,0.427,0.736,0.644,0.558,0.431,0.374,0.178,0.12,0.116,0.104,0.035,0,0,0,0,0.015,0.459,0.654,0.305,0.094,0.326,0.413,0.412,0.24,0.225,0.06,0.216,0.427,0.401,0.123,0.097,0.164,0.512,0.377,0.237,0.238,0.429,0.403,0.235,0.039,0.155,0.446,0.624,0.613,0.501,0.384,0.267,0.198,0.077,0.063,0.094,0.016,0,0,0,0,0,0,0,0,0,0,0,0.144,0.254,0.294,0.302,0.931,0.666,0.076,0.2,0.653,0.585,0.295,0.125,0.212,0.55,0.977,1,0.651,0.42,0.144,0.18,0.452,0.674,0.631,0.491,0.339,0.161,0.347,0.322,0.039,0.046,0.112,0.655,0.967,0.669,0.434,0.279,0.284,0.107,0,0,0,0,0,0,0,0,0,0,0,0];
 
-  // Bloom is shared with the Linux pill (ui-kits/linux), which ports the same BloomBars.
-  window.MwFloat = { mount: mount, SPEECH: SPEECH, MARK: MARK, Bloom: Bloom };
+  // Shared with the Linux pill and the iPhone keyboard, which port the same BloomBars.
+  window.MwFloat = { mount: mount, SPEECH: SPEECH, MARK: MARK, Bloom: Bloom, waveSvg: waveSvg, drawWave: drawWave };
 })();

@@ -1,0 +1,87 @@
+/*
+  MyWhisper iPhone keyboard, rebuilt from the app source
+  (apps/ios/Keyboard/KeyboardViewController.swift, KeyboardMicPreview.swift):
+  a 402 pt wide portrait iPhone with the default settings.
+  1 --pt = 1 iOS point. Key frames are computed in mw-keyboard.js.
+  Set data-dark for the dark keyboard.
+*/
+.mw-keyboard {
+  --pt: 1px;
+  --backdrop: #d1d4db;               /* the system's own keyboard background */
+  --key: rgb(255 255 255 / .94);     /* keyColor */
+  --special: #abb1bb;                /* specialColor */
+  --label: #000;                     /* labelColor */
+  --accent: #176657;                 /* accentColor */
+  --trail: rgb(64 64 64 / .75);
+  --shade: rgb(0 0 0 / .12);
+  position: relative; width: calc(402 * var(--pt)); height: calc(260 * var(--pt)); box-sizing: border-box;
+  border-top: calc(10 * var(--pt)) solid var(--backdrop); /* iOS leaves a band above every added keyboard */
+  background: var(--backdrop); color: var(--label); user-select: none;
+  font: 400 calc(25 * var(--pt))/1 -apple-system, 'SF Pro Text', Inter, system-ui, sans-serif;
+  text-align: center; letter-spacing: normal;
+}
+.mw-keyboard[data-dark] {
+  --backdrop: #2b2b2d; --key: rgb(255 255 255 / .16); --special: #3d3d3d; --label: #fff; --accent: #80d9bd; --trail: rgb(255 255 255 / .9); --shade: rgb(255 255 255 / .12);
+}
+.mw-keyboard * { box-sizing: border-box; }
+.mw-keyboard svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+.mwk-key {
+  position: absolute; display: grid; place-items: center; white-space: pre;
+  left: calc(var(--x) * var(--pt)); top: calc(var(--y) * var(--pt));
+  width: calc(var(--w) * var(--pt)); height: calc(43 * var(--pt));
+  border-radius: calc(8 * var(--pt)); background: var(--key);
+}
+.mwk-key.special { background: var(--special); font-size: calc(15 * var(--pt)); font-weight: 500; }
+.mwk-key.shift { color: var(--accent); } /* on: a new sentence */
+/* Off: small letters and an outlined arrow. */
+.mw-keyboard[data-shift='off'] .letter { text-transform: lowercase; }
+.mw-keyboard[data-shift='off'] .shift { color: var(--label); }
+.mw-keyboard[data-shift='off'] .shift path { fill: none; }
+.mwk-trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mwk-trail path { fill: var(--trail); stroke: none; }
+.mwk-trail.gone { opacity: 0; transition: opacity .15s; }
+.mwk-key.space { font-size: calc(14 * var(--pt)); }
+.mwk-key.space span { opacity: .8; }
+.mwk-key svg { width: calc(24 * var(--pt)); height: calc(24 * var(--pt)); }
+
+/* Strip: settings, three suggestions, microphone. 36 pt tall. */
+.mwk-words { position: absolute; left: calc(42 * var(--pt)); right: calc(42 * var(--pt)); top: 0; height: calc(36 * var(--pt));
+  display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; font-size: calc(16 * var(--pt)); font-weight: 500; transition: opacity .12s; }
+.mwk-words span + span { box-shadow: calc(-1 * var(--pt)) 0 0 var(--shade); }
+.mwk-words span { line-height: calc(16 * var(--pt)); }
+.mwk-face {
+  position: absolute; top: calc(1 * var(--pt)); width: calc(34 * var(--pt)); height: calc(34 * var(--pt));
+  border: calc(1 * var(--pt)) solid #000; border-radius: calc(16 * var(--pt)); background: #fff; color: #000; opacity: .65;
+  display: grid; place-items: center; transition: opacity .12s, scale .12s;
+}
+.mwk-settings { left: calc(7 * var(--pt)); }
+.mwk-settings svg { width: calc(22 * var(--pt)); height: calc(22 * var(--pt)); }
+.mwk-mic { right: calc(7 * var(--pt)); }
+.mwk-mic > * { grid-area: 1 / 1; opacity: 0; transition: opacity .12s; }
+.mwk-mic svg { width: calc(22 * var(--pt)); height: calc(22 * var(--pt)); }
+.mwk-mic .mark svg { stroke: none; }
+.mwk-pill {
+  position: absolute; right: calc(6 * var(--pt)); top: calc(2 * var(--pt)); height: calc(32 * var(--pt)); width: calc(36 * var(--pt));
+  border-radius: calc(16 * var(--pt)); background: rgb(29 27 32 / .8); color: #fff; overflow: hidden; opacity: 0;
+  transition: width .12s ease-out, opacity .12s ease-out;
+}
+/* 63 pt of bars, 12 pt from the button; the cross's own 44 pt box is trimmed to match that gap. */
+.mwk-bars { position: absolute; right: calc(48 * var(--pt)); top: calc(4 * var(--pt)); width: calc(63 * var(--pt)); height: calc(24 * var(--pt)); }
+.mwk-pill .mw-wave { display: block; width: 100%; height: 100%; overflow: visible; stroke: #fff; stroke-width: 3; }
+.mwk-pill > svg { position: absolute; left: calc(14.5 * var(--pt)); top: calc(8.5 * var(--pt)); width: calc(15 * var(--pt)); height: calc(15 * var(--pt)); stroke-width: 2.4; }
+
+.mw-keyboard:is([data-state='idle'], :not([data-state])) .mark,
+.mw-keyboard[data-state='recording'] .check,
+.mw-keyboard[data-state='processing'] .dots { opacity: 1; }
+.mw-keyboard[data-state='recording'] .mwk-pill { width: calc(152.5 * var(--pt)); opacity: 1; }
+.mw-keyboard[data-state='recording'] .mwk-mic { opacity: 1; }
+.mw-keyboard[data-state='recording'] .mwk-words { opacity: 0; }
+.mw-keyboard .dots svg { fill: currentColor; stroke: none; }
+.mw-keyboard[data-state='processing'] .dots circle { animation: mwk-dot 1.2s infinite both cubic-bezier(.4, 0, .2, 1); transform-box: fill-box; transform-origin: center; }
+.mw-keyboard .dots circle:nth-child(2) { animation-delay: .2s !important; }
+.mw-keyboard .dots circle:nth-child(3) { animation-delay: .4s !important; }
+@keyframes mwk-dot { 0%, 70%, 100% { opacity: .2; scale: .85; } 35% { opacity: 1; scale: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .mw-keyboard * { transition: none !important; animation: none !important; }
+}
