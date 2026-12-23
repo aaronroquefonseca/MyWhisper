@@ -307,14 +307,15 @@ private fun RadioChoices(value: String, options: List<String>, onSelect: (String
 
 /** A switch setting is a single accessible, tappable row. */
 @Composable
-internal fun ToggleSetting(title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleSetting(title: String, summary: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val view = LocalView.current
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(summary) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = { next ->
+        supportingContent = summary?.let { { Text(it) } },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent,
+            headlineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)),
+        modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = { next ->
             if (next != checked) {
                 ViewCompat.performHapticFeedback(view, if (next) HapticFeedbackConstantsCompat.TOGGLE_ON else HapticFeedbackConstantsCompat.TOGGLE_OFF)
                 onChange(next)
@@ -362,6 +363,16 @@ internal fun ApiKeyField(
     )
 }
 
+/** A slider's name with its current value on the right. */
+@Composable
+internal fun SliderLabel(label: String, value: String, enabled: Boolean = true) {
+    val alpha = if (enabled) 1f else 0.38f
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    }
+}
+
 /**
  * A few discrete values on a slider: shows the picked value live, saves once on
  * release (no Save button), and greys out with its value kept when [enabled] is false.
@@ -379,11 +390,7 @@ internal fun <T> OptionSlider(
     val view = LocalView.current
     var index by remember(selected) { mutableIntStateOf(options.indexOf(selected).coerceAtLeast(0)) }
     val value = valueText(options[index])
-    val alpha = if (enabled) 1f else 0.38f
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
-    }
+    SliderLabel(label, value, enabled)
     Slider(
         value = index.toFloat(),
         valueRange = 0f..options.lastIndex.toFloat(),

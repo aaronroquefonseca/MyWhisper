@@ -342,17 +342,6 @@ internal fun CollapsibleCard(title: String, summary: String, open: Boolean, onTo
     }
 }
 
-/** Lets a child of a padded card reach the card edges (full-width ripple). */
-internal fun Modifier.bleedHorizontal(amount: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
-    val extra = amount.roundToPx()
-    if (!constraints.hasBoundedWidth) {
-        val p = measurable.measure(constraints)
-        return@layout layout(p.width, p.height) { p.place(0, 0) }
-    }
-    val p = measurable.measure(constraints.copy(minWidth = constraints.minWidth + extra * 2, maxWidth = constraints.maxWidth + extra * 2))
-    layout(p.width - extra * 2, p.height) { p.place(-extra, 0) }
-}
-
 @Composable
 internal fun HistoryDayHeader(label: String) {
     Text(label, Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
