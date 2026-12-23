@@ -67,10 +67,10 @@ final class KeyboardSwipeTests: XCTestCase {
     }
 
     func testSentenceBoundariesHandlePunctuationQuotesAndNewlines() {
-        for boundary in ["", "  ", "Done.", "Done. ", "Really?” ", "Done!\n  ", "¿Listo?"] {
+        for boundary in ["", "  ", "Done. ", "Really?” ", "Done!\n  ", "¿Listo? ", "¿", "Done. ¿", "Done.\n¡"] {
             XCTAssertTrue(KeyboardTextEditing.startsSentence(after: boundary), boundary)
         }
-        for continuation in ["Hello", "Hello ", "3.14", "él dijo “hola", "note: "] {
+        for continuation in ["Hello", "Hello ", "3.14", "él dijo “hola", "note: ", "Done.", "google.", "¿Listo?", "Hola, ¿"] {
             XCTAssertFalse(KeyboardTextEditing.startsSentence(after: continuation), continuation)
         }
     }
@@ -451,6 +451,8 @@ final class KeyboardSwipeTests: XCTestCase {
         let punctuation = try XCTUnwrap(area.subviews.compactMap { $0 as? UIButton }.first { $0.title(for: .normal) == "." })
         punctuation.sendActions(for: .touchUpInside)
         XCTAssertEqual(controller.document.text, "Held there.")
+        controller.insertSwipeCandidates(["now"])
+        XCTAssertEqual(controller.document.text, "Held there. Now", "the swipe's own space starts the sentence")
         controller.document.text = "Held there"
         controller.deleteWord()
         XCTAssertEqual(controller.document.text, "Held ")

@@ -631,14 +631,12 @@ class KeyboardViewController: UIInputViewController {
         case .symbols:
             addLettersRow(keys: "1234567890", y: y, h: keyHeight, width: width, pad: pad)
             addLettersRow(keys: "-/:;()\(Self.currency)&@\"", y: y + step, h: keyHeight, width: width, pad: pad)
-            addLettersRow(keys: ".,?!'", y: y + 2 * step, h: keyHeight, width: width, pad: pad,
-                          left: pageKey("#+="), right: deleteKey(), keyWeight: 1.55)
+            addPunctuationRow(y: y + 2 * step, h: keyHeight, width: width, pad: pad, left: pageKey("#+="))
         case .more:
             addLettersRow(keys: "[]{}#%^*+=", y: y, h: keyHeight, width: width, pad: pad)
             let currencies = ["€", "£", "$", "¥"].filter { $0 != Self.currency }.prefix(3).joined()
             addLettersRow(keys: "_\\|~<>\(currencies)•", y: y + step, h: keyHeight, width: width, pad: pad)
-            addLettersRow(keys: ".,?!'", y: y + 2 * step, h: keyHeight, width: width, pad: pad,
-                          left: pageKey("123"), right: deleteKey(), keyWeight: 1.55)
+            addPunctuationRow(y: y + 2 * step, h: keyHeight, width: width, pad: pad, left: pageKey("123"))
         }
         addBottomRow(y: y + 3 * step, h: keyHeight, width: width, pad: pad)
     }
@@ -939,6 +937,13 @@ class KeyboardViewController: UIInputViewController {
         }
         if let right { buttons.append((right, 1.35)) }
         placeRow(buttons, y: y, height: h, width: width, pad: pad, inset: inset)
+    }
+
+    /// Spanish needs the opening marks too; its seven keys take about the room of the usual five.
+    private func addPunctuationRow(y: CGFloat, h: CGFloat, width: CGFloat, pad: CGFloat, left: KeyboardKeyButton) {
+        let spanish = language == .spanish
+        addLettersRow(keys: spanish ? ".,¿?¡!'" : ".,?!'", y: y, h: h, width: width, pad: pad,
+                      left: left, right: deleteKey(), keyWeight: spanish ? 1.05 : 1.55)
     }
 
     private var fieldShortcuts: [String] {
@@ -2086,6 +2091,12 @@ class KeyboardViewController: UIInputViewController {
 
     func insertSwipeCandidates(_ words: [String]) {
         microphonePreview?.reset()
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput ?? ""
+        let needsSpace = before.last.map { $0.isLetter || $0.isNumber || ",;:!?.".contains($0) } == true
+        let separator = needsSpace && proxy.selectedText?.isEmpty != false ? " " : ""
+        // The capital waits for the space after "."; a swipe types that space itself.
+        if !separator.isEmpty, shift == .off { updateAutomaticShift(before: before + separator) }
         let cased = words.map { word in
             switch shift {
             case .off: return word
@@ -2094,10 +2105,6 @@ class KeyboardViewController: UIInputViewController {
             }
         }
         guard let word = cased.first else { return }
-        let proxy = textDocumentProxy
-        let before = proxy.documentContextBeforeInput ?? ""
-        let needsSpace = before.last.map { $0.isLetter || $0.isNumber || ",;:!?.".contains($0) } == true
-        let separator = needsSpace && proxy.selectedText?.isEmpty != false ? " " : ""
         let prefix = String(before.suffix(24)) + separator
         let document = proxy.documentIdentifier
         let after = String((proxy.documentContextAfterInput ?? "").prefix(24))

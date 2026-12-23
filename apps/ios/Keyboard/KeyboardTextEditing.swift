@@ -2,10 +2,14 @@ import Foundation
 
 enum KeyboardTextEditing {
     static func startsSentence(after text: String) -> Bool {
-        let meaningful = text.reversed().drop(while: { $0.isWhitespace && !$0.isNewline })
+        // "Done. ¿" still starts a sentence.
+        let context = text.reversed().drop(while: { "¿¡".contains($0) })
+        let meaningful = context.drop(while: { $0.isWhitespace && !$0.isNewline })
+        guard let last = meaningful.first, !last.isNewline else { return true }
+        // Without a space the word may go on: "google.com", "3.14".
+        guard context.first?.isWhitespace == true else { return false }
         let punctuation = meaningful.drop(while: { "\"'’”»)]}".contains($0) })
-        guard let last = punctuation.first else { return meaningful.isEmpty }
-        return last.isNewline || ".!?…".contains(last)
+        return punctuation.first.map { $0.isNewline || ".!?…".contains($0) } ?? false
     }
 
     /// Resolve vertical steps using only the nearby text the host supplies.
