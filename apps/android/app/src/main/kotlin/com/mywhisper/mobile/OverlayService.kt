@@ -134,10 +134,18 @@ class OverlayService : Service(), Dictation.Listener {
     private val pendingDelivery = java.util.concurrent.atomic.AtomicInteger(0)
     // Dictation that had no field to go to; main thread only.
     private var retryText: String? = null
-    private val retryInsert = Runnable {
-        val text = retryText
-        endRetry()
-        if (text != null) deliver(text, MyWhisperAccessibility.focusedEditor())
+    private val retryInsert = object : Runnable {
+        override fun run() {
+            val text = retryText ?: return
+            val field = MyWhisperAccessibility.focusedEditor()
+            if (field == null || field.isPassword) {
+                // The tapped field is not ready yet; retryExpired ends the wait.
+                mainHandler.postDelayed(this, INSERT_SETTLE_MS)
+                return
+            }
+            endRetry()
+            deliver(text, field)
+        }
     }
     private val retryExpired = Runnable {
         endRetry()
@@ -2312,6 +2320,7 @@ class OverlayService : Service(), Dictation.Listener {
             mainHandler.removeCallbacks(retryExpired)
             mainHandler.removeCallbacks(retryInsert)
             mainHandler.postDelayed(retryInsert, INSERT_SETTLE_MS)
+            mainHandler.postDelayed(retryExpired, INSERT_RETRY_MS)
         }
         mainHandler.postDelayed(retryExpired, INSERT_RETRY_MS)
         showToast(getString(R.string.float_tap_field), Toast.LENGTH_LONG)
