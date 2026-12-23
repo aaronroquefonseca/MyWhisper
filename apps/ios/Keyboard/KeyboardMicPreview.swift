@@ -420,7 +420,20 @@ final class KeyboardMicPreview: UIView {
         }
     }
 
+    static var captureLocked = false
+    func captureLock() {
+        Self.captureLocked = true
+        state.release(after: 0)
+        render()
+    }
+
     private func startMeter() {
+        if Self.captureLocked {
+            webMicActive = true
+            waveform.isHidden = false
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.waveform.push(0.8) }
+            return
+        }
         guard let webMic else {
             reset()
             onUnavailable()

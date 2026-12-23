@@ -57,3 +57,47 @@ final class KeyboardKeyGeometryTests: XCTestCase {
         XCTAssertNil(KeyboardKeyGeometry.nearestIndex(at: .zero, in: []))
     }
 }
+
+
+final class KeyboardCaptureTests: XCTestCase {
+    @MainActor
+    func testCapture() async throws {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        for style in [UIUserInterfaceStyle.dark, .light] {
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = style
+            let host = UIViewController()
+            host.view.backgroundColor = .secondarySystemBackground
+            window.rootViewController = host
+            window.isHidden = false
+            let keyboard = KeyboardViewController()
+            host.addChild(keyboard)
+            host.view.addSubview(keyboard.view)
+            keyboard.view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                keyboard.view.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+                keyboard.view.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+                keyboard.view.bottomAnchor.constraint(equalTo: host.view.safeAreaLayoutGuide.bottomAnchor),
+            ])
+            keyboard.didMove(toParent: host)
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            try save(window, "\(style == .dark ? "dark" : "light")-idle")
+            func find(_ view: UIView) -> KeyboardMicPreview? {
+                (view as? KeyboardMicPreview) ?? view.subviews.lazy.compactMap(find).first
+            }
+            let mic = find(keyboard.view)!
+            print("CAPTURE keyboard", keyboard.view.frame, "mic", mic.convert(mic.bounds, to: nil), "screen", window.bounds)
+            mic.captureLock()
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            try save(window, "\(style == .dark ? "dark" : "light")-locked")
+        }
+    }
+
+    @MainActor
+    private func save(_ window: UIWindow, _ name: String) throws {
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try image.pngData()!.write(to: URL(fileURLWithPath: "/tmp/mw-capture/test-\(name).png"))
+    }
+}
