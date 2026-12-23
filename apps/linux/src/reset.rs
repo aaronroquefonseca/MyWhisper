@@ -33,6 +33,9 @@ pub(crate) fn run(db: &Path, cleanup_only: bool) -> Result<Outcome, Failure> {
         None
     };
 
+    if settings.is_some() {
+        crate::failed_audio::delete_all();
+    }
     let mut incomplete = false;
     for dir in pending {
         let path = data.join(dir);

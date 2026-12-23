@@ -70,6 +70,9 @@ pub fn available_update() -> Option<String> {
     slot().lock().unwrap().clone().flatten()
 }
 
+/// Where to get it: the release page works for every way of installing.
+pub const DOWNLOAD_URL: &str = "https://github.com/aaronroquefonseca/MyWhisper/releases/latest";
+
 /// Tri-state for settings UI.
 pub enum UpdateState {
     Unknown,

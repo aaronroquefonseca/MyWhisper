@@ -112,6 +112,31 @@ fn row(label: &str) -> (GtkBox, Label) {
     (b, l)
 }
 
+/// Buttons at the end of a row. They stack instead of overflowing when
+/// the window is narrow.
+fn row_actions(row: &GtkBox, buttons: &[&Button]) {
+    let actions = gtk4::FlowBox::new();
+    actions.add_css_class("row-actions");
+    actions.set_selection_mode(gtk4::SelectionMode::None);
+    actions.set_max_children_per_line(buttons.len() as u32);
+    actions.set_halign(gtk4::Align::End);
+    actions.set_valign(gtk4::Align::Center);
+    actions.set_column_spacing(6);
+    actions.set_row_spacing(6);
+    for button in buttons {
+        let slot = gtk4::FlowBoxChild::new();
+        if let Some(label) = button.child().and_downcast::<Label>() {
+            label.set_wrap(true);
+            label.set_justify(gtk4::Justification::Center);
+        }
+        // The button takes the focus, not its slot.
+        slot.set_focusable(false);
+        slot.set_child(Some(*button));
+        actions.append(&slot);
+    }
+    row.append(&actions);
+}
+
 fn spin_row(parent: &GtkBox, label: &str, value: f64, min: f64, max: f64, step: f64) {
     let (b, _) = row(label);
     let s = SpinButton::with_range(min, max, step);
@@ -1745,21 +1770,29 @@ fn attach_hotkey_capture(
     root.add_controller(ctl);
 }
 
+/// The Providers page's refresh, set once every widget exists.
+type RefreshHolder = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
+
 /// Registry model list for the active local engine: name, size,
 /// install state, download/delete/select actions. Rebuilt when the
 /// signature (selection, install set, download phases) moves;
 /// progress bars update in place every tick via tooltip-keyed rows.
-fn fill_stt_models(container: &GtkBox, state: &Rc<AppState>) {
+/// `vendor` is the tab on screen; only Use changes what dictation runs.
+fn fill_stt_models(
+    container: &GtkBox,
+    state: &Rc<AppState>,
+    vendor: crate::settings::LocalSttProvider,
+    refresh_holder: &RefreshHolder,
+) {
     use crate::settings::LocalSttProvider;
     use crate::stt;
     let settings = state.settings.borrow();
-    // Vendor-filtered list; single-model vendors (Oruk, Cohere) show
-    // just their model with no Use choice.
-    let vendor_entries: Vec<&stt::ModelEntry> = stt::models_for_vendor(settings.stt.local_provider);
+    let vendor_entries: Vec<&stt::ModelEntry> = stt::models_for_vendor(vendor);
+    let vendor_in_use = settings.stt.local_provider == vendor;
     let Some(data_dir) = state.db_path.parent().map(|p| p.to_path_buf()) else {
         return;
     };
-    let selected = match settings.stt.local_provider {
+    let selected = match vendor {
         LocalSttProvider::Nvidia => settings.stt.parakeet_model.clone(),
         LocalSttProvider::OpenAi => settings.stt.whisper_model.clone(),
         LocalSttProvider::Bark => settings.stt.bark_model.clone(),
@@ -1772,7 +1805,7 @@ fn fill_stt_models(container: &GtkBox, state: &Rc<AppState>) {
     // Owned copy: the poll closure below borrows nothing across ticks.
     let entries: Vec<stt::ModelEntry> = vendor_entries.into_iter().cloned().collect();
 
-    let mut sig = format!("sel={selected}|");
+    let mut sig = format!("sel={selected}:{vendor_in_use}|");
     for m in &entries {
         let phase = match stt::download_state(m.id) {
             Some(d) => format!("{:?}", d.phase),
@@ -1921,10 +1954,7 @@ fn fill_stt_models(container: &GtkBox, state: &Rc<AppState>) {
             }
             card.append(&col);
         } else if stt::is_installed(&data_dir, m) {
-            // Singletons (Oruk/Cohere tabs) have nothing to choose:
-            // installed means active.
-            let singleton = entries.len() == 1;
-            if singleton || selected == m.id {
+            if vendor_in_use && selected == m.id {
                 let using = Button::with_label(tr("action.using"));
                 using.set_sensitive(false);
                 card.append(&using);
@@ -1933,12 +1963,12 @@ fn fill_stt_models(container: &GtkBox, state: &Rc<AppState>) {
                 {
                     let state = state.clone();
                     let id = m.id.to_string();
+                    let refresh_holder = refresh_holder.clone();
                     use_btn.connect_clicked(move |_| {
                         {
                             let mut s = state.settings.borrow_mut();
-                            // Provider read at click time: the list
-                            // may have been rebuilt under us.
-                            match s.stt.local_provider {
+                            s.stt.local_provider = vendor;
+                            match vendor {
                                 LocalSttProvider::Nvidia => {
                                     s.stt.parakeet_model = id.clone();
                                 }
@@ -1948,12 +1978,20 @@ fn fill_stt_models(container: &GtkBox, state: &Rc<AppState>) {
                                 LocalSttProvider::Bark => {
                                     s.stt.bark_model = id.clone();
                                 }
-                                _ => {
+                                LocalSttProvider::OpenAi => {
                                     s.stt.whisper_model = id.clone();
                                 }
+                                // One model each: the vendor says it all.
+                                LocalSttProvider::Oruk
+                                | LocalSttProvider::Cohere
+                                | LocalSttProvider::Whistle => {}
                             }
                         }
                         persist_prefs(state.clone())();
+                        // The language list follows the model in use.
+                        if let Some(refresh) = refresh_holder.borrow().as_ref() {
+                            refresh();
+                        }
                     });
                 }
                 card.append(&use_btn);
@@ -3013,7 +3051,6 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     // ---- Engine: whisper / parakeet / cloud / self-hosted ----
     // Section visibility refreshes on engine change; the holder is
     // filled after all cards exist (handler below runs later).
-    type RefreshHolder = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
     let refresh_holder: RefreshHolder = Rc::new(std::cell::RefCell::new(None));
     // ---- Engines chain: one local option at most (toggle) plus
     // ordered remote options (self-hosted / cloud). First enabled
@@ -3360,6 +3397,10 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     // Vendor pill tabs on top (Oruk / OpenAI / NVIDIA / Qwen /
     // Cohere / Whistle): the three strongest local engines sit
     // together, mirroring OpenWhispr's local provider picker.
+    // The tabs only choose which models are listed.
+    let shown_vendor = Rc::new(std::cell::Cell::new(
+        state.settings.borrow().stt.local_provider,
+    ));
     let (card, rows) = group(tr("stt.models.title"));
     {
         let pill_row = gtk4::FlowBox::new();
@@ -3380,10 +3421,11 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                 (Vendor::Cohere, "Cohere"),
                 (Vendor::Whistle, "Whistle"),
             ];
-            let current = state.settings.borrow().stt.local_provider;
+            let current = shown_vendor.get();
             let mut first: Option<gtk4::ToggleButton> = None;
             for (vendor, name) in vendors {
                 let pill = gtk4::ToggleButton::with_label(name);
+                pill.add_css_class("filter-pill");
                 if let Some(ref f) = first {
                     pill.set_group(Some(f));
                 } else {
@@ -3391,21 +3433,14 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                 }
                 pill.set_active(vendor == current);
                 {
-                    let state = state.clone();
-                    let persist = persist_prefs(state.clone());
+                    let shown_vendor = shown_vendor.clone();
                     let refresh_holder = refresh_holder.clone();
                     pill.connect_toggled(move |p| {
                         if !p.is_active() {
                             return;
                         }
-                        {
-                            let mut s = state.settings.borrow_mut();
-                            s.stt.local_provider = vendor;
-                        }
-                        persist();
-                        // Same full refresh as an engine change:
-                        // runtime packs visibility + language list
-                        // must follow the newly selected provider.
+                        shown_vendor.set(vendor);
+                        // Lists the models and engines of this vendor.
                         if let Some(r) = refresh_holder.borrow().as_ref() {
                             r();
                         }
@@ -3426,16 +3461,26 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     let local_models = append_collapsible(&root, &card, tr("stt.models.title"));
     // Open by default: the Local engine card points here for which model is in use.
     local_models.set_expanded(true);
-    fill_stt_models(&list, state);
-    {
+    let fill_models: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let list = list.clone();
+        let shown_vendor = shown_vendor.clone();
+        let refresh_holder = std::rc::Rc::downgrade(&refresh_holder);
+        move || {
+            if let Some(refresh_holder) = refresh_holder.upgrade() {
+                fill_stt_models(&list, &state, shown_vendor.get(), &refresh_holder);
+            }
+        }
+    });
+    fill_models();
+    {
+        let fill_models = fill_models.clone();
         let weak_root = root.downgrade();
         gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
             if weak_root.upgrade().is_none() {
                 return gtk4::glib::ControlFlow::Break;
             }
-            fill_stt_models(&list, &state);
+            fill_models();
             gtk4::glib::ControlFlow::Continue
         });
     }
@@ -3500,17 +3545,22 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     {
         let (b, _) = row(tr("stt.gpu.recommend"));
         let det = crate::stt::detect_gpu();
-        let detail = match &det.nvidia_gpu {
-            Some(gpu) => format!("NVIDIA: {gpu}"),
-            None => "NVIDIA: none".to_string(),
-        };
-        let detail = format!(
-            "{detail} · Vulkan tools: {}",
-            if det.vulkan_tools { "yes" } else { "no" }
+        let detail = trf(
+            "stt.gpu.detected",
+            &[
+                ("gpu", det.nvidia_gpu.as_deref().unwrap_or(tr("opt.none"))),
+                (
+                    "vulkan",
+                    tr(if det.vulkan_tools {
+                        "opt.yes"
+                    } else {
+                        "opt.no"
+                    }),
+                ),
+            ],
         );
-        let l = Label::new(Some(
-            format!("{}\n{detail}", crate::stt::gpu_recommendation(&det)).as_str(),
-        ));
+        let advice = crate::i18n::backend_text(crate::stt::gpu_recommendation(&det));
+        let l = Label::new(Some(&format!("{advice}\n{detail}")));
         l.add_css_class("dim");
         l.set_xalign(0.0);
         l.set_wrap(true);
@@ -4064,14 +4114,14 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         move || {
             {
                 use crate::settings::LocalSttProvider;
-                let s = state.settings.borrow();
-                let whisper = matches!(s.stt.local_provider, LocalSttProvider::OpenAi);
+                let vendor = shown_vendor.get();
+                let whisper = matches!(vendor, LocalSttProvider::OpenAi);
                 let sherpa = matches!(
-                    s.stt.local_provider,
+                    vendor,
                     LocalSttProvider::Nvidia | LocalSttProvider::Oruk | LocalSttProvider::Bark
                 );
-                let whistle = matches!(s.stt.local_provider, LocalSttProvider::Whistle);
-                let qwen = matches!(s.stt.local_provider, LocalSttProvider::Qwen);
+                let whistle = matches!(vendor, LocalSttProvider::Whistle);
+                let qwen = matches!(vendor, LocalSttProvider::Qwen);
                 whisper_box.set_visible(whisper);
                 sherpa_box.set_visible(sherpa);
                 needle_box.set_visible(whistle);
@@ -4079,12 +4129,12 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                 // No empty cards: runtimes show only when one of the
                 // engine boxes applies.
                 gpu_card.set_visible(whisper || sherpa || whistle || qwen);
-                drop(s);
                 // Servers: status + Stop iff one runs, else Cold start
                 // (greyed out without an enabled local option).
                 refresh_server_widgets(&state, &srv_status, &srv_stop, &srv_cold);
             }
             refresh_lang();
+            fill_models();
         }
     });
     refresh();
@@ -5280,7 +5330,6 @@ fn privacy_page(state: &Rc<AppState>) -> GtkBox {
                 }
             });
         }
-        b.append(&open);
         let clear = Button::with_label(tr("action.clearallaudio"));
         {
             let state = state.clone();
@@ -5296,12 +5345,13 @@ fn privacy_page(state: &Rc<AppState>) -> GtkBox {
                         .map(|p| p.to_path_buf())
                         .unwrap_or_default();
                     let n = crate::audio::clear_audio(&data_dir);
+                    crate::failed_audio::delete_all();
                     eprintln!("[privacy] cleared {n} audio files");
                     super::app::notify(tr("feedback.cleared"));
                 },
             );
         }
-        b.append(&clear);
+        row_actions(&b, &[&open, &clear]);
         rows.append(&b);
     }
     root.append(&card);
@@ -5506,20 +5556,30 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
                 UpdateState::Unknown => tr("sys.update.unknown").to_string(),
             }
         }
-        let (b, _) = row(tr("row.appupdate"));
+        let (b, title) = row(tr("row.appupdate"));
         let status = Label::new(Some(update_text().as_str()));
         status.add_css_class("dim");
         status.set_xalign(0.0);
-        status.set_hexpand(true);
-        b.append(&status);
+        status.set_wrap(true);
+        // Under the title: three columns do not fit a narrow window.
+        let text = GtkBox::new(Orientation::Vertical, 2);
+        text.set_hexpand(true);
+        b.remove(&title);
+        text.append(&title);
+        text.append(&status);
+        b.append(&text);
+        let get = super::app::update_button();
+        get.set_visible(crate::update::available_update().is_some());
         let check = Button::with_label(tr("action.check"));
         {
             let status = status.clone();
+            let get = get.clone();
             // Poll the background check; give up as failed after ~12 s.
             check.connect_clicked(move |_| {
                 crate::update::check_for_updates();
                 status.set_text(tr("sys.update.checking"));
                 let status = status.clone();
+                let get = get.clone();
                 let tries = std::rc::Rc::new(std::cell::Cell::new(0));
                 gtk4::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
                     tries.set(tries.get() + 1);
@@ -5533,12 +5593,16 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
                         }
                         _ => {
                             status.set_text(update_text().as_str());
+                            get.set_visible(crate::update::available_update().is_some());
                             gtk4::glib::ControlFlow::Break
                         }
                     }
                 });
             });
         }
+        get.set_halign(gtk4::Align::Start);
+        text.append(&get);
+        check.set_valign(gtk4::Align::Center);
         b.append(&check);
         rows.append(&b);
     }
@@ -5558,6 +5622,7 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
         v.add_css_class("dim");
         v.set_xalign(0.0);
         v.set_wrap(true);
+        v.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         v.set_max_width_chars(48);
         v.set_hexpand(true);
         b.append(&v);
@@ -5580,7 +5645,6 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
             }
         });
     }
-    b.append(&open);
     let clear = Button::with_label(tr("action.clearcache"));
     {
         let state = state.clone();
@@ -5621,7 +5685,7 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
             },
         );
     }
-    b.append(&clear);
+    row_actions(&b, &[&open, &clear]);
     rows.append(&b);
     root.append(&card);
 

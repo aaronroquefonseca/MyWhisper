@@ -597,6 +597,8 @@ pub fn stt_watcher_tick(
 pub enum PillCmd {
     Show,
     Hide,
+    /// This press could not start recording: say so (i18n tag) now.
+    Failed(u64, &'static str),
     /// Escape midway: hide at once, discard worker lands the row.
     Cancel,
     /// The hotkey listener has stopped dispatching for this capture.

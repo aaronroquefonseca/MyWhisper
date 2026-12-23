@@ -577,9 +577,8 @@ impl LevelSource for MicInput {
             if let Some(real) = self.real_cpal.as_mut() {
                 return real.drain();
             }
-            // Nothing opened: sim keeps the pill alive without
-            // touching hardware.
-            self.sim.sample(_dt)
+            // Nothing opened: still bars. Invented ones would say it hears you.
+            0.0
         } else {
             self.sim.sample(_dt)
         }

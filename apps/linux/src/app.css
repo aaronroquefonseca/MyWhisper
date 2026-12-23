@@ -12,6 +12,42 @@
 @define-color app_entry_border #cbd2dd;
 @define-color app_success #247344;
 @define-color app_danger #b32635;
+/* libadwaita's own surfaces (header bar, dialogs, menus) follow the palette.
+   Desktop themes set them by color name and, since 1.6, by variable. */
+@define-color window_bg_color @app_bg;
+@define-color window_fg_color @app_fg;
+@define-color view_bg_color @app_entry_bg;
+@define-color view_fg_color @app_fg;
+@define-color headerbar_bg_color @app_bg;
+@define-color headerbar_fg_color @app_fg;
+@define-color headerbar_backdrop_color @app_bg;
+@define-color dialog_bg_color @app_card;
+@define-color dialog_fg_color @app_fg;
+@define-color popover_bg_color @app_card;
+@define-color popover_fg_color @app_fg;
+@define-color card_bg_color @app_card;
+@define-color card_fg_color @app_fg;
+@define-color accent_color @app_accent;
+@define-color accent_bg_color @app_accent;
+@define-color accent_fg_color @app_accent_fg;
+:root {
+  --window-bg-color: @window_bg_color;
+  --window-fg-color: @window_fg_color;
+  --view-bg-color: @view_bg_color;
+  --view-fg-color: @view_fg_color;
+  --headerbar-bg-color: @headerbar_bg_color;
+  --headerbar-fg-color: @headerbar_fg_color;
+  --headerbar-backdrop-color: @headerbar_backdrop_color;
+  --dialog-bg-color: @dialog_bg_color;
+  --dialog-fg-color: @dialog_fg_color;
+  --popover-bg-color: @popover_bg_color;
+  --popover-fg-color: @popover_fg_color;
+  --card-bg-color: @card_bg_color;
+  --card-fg-color: @card_fg_color;
+  --accent-color: @accent_color;
+  --accent-bg-color: @accent_bg_color;
+  --accent-fg-color: @accent_fg_color;
+}
 window.mywhisper-app { background: @app_bg; color: @app_fg; }
 label { color: @app_fg; }
 .sidebar { background: @app_sidebar; border-right: 1px solid @app_borders; padding: 16px 8px; }
@@ -29,8 +65,8 @@ label { color: @app_fg; }
 .provider-page .settings-group { padding: 14px 16px; }
 .provider-page .settings-group > label { margin-bottom: 4px; }
 .speech-engine { padding: 12px; }
-.provider-tabs button:checked { background: @app_selection; border-color: @app_borders; }
-.provider-tabs button:checked label { color: @app_accent; }
+.provider-tabs button:checked, .filter-pill:checked { background: @app_selection; border-color: @app_borders; }
+.provider-tabs button:checked label, .filter-pill:checked label { color: @app_accent; }
 .destinations { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
 .destinations row.activatable:hover { background: @app_selection; }
 .destinations .subtitle { color: @app_muted; opacity: 1; }
@@ -51,7 +87,7 @@ label { color: @app_fg; }
 .cap-ok { color: @app_success; font-weight: 500; }
 .cap-no, .warn { color: @app_danger; font-weight: 500; }
 .status-banner { background: mix(@app_card, @app_accent, 0.07); padding: 14px; }
-.status-banner flowboxchild { padding: 0; }
+.status-banner flowboxchild, .row-actions flowboxchild { padding: 0; }
 .stat-card { padding: 9px 12px; }
 .stat-card .stat-value { font-size: 1.7em; margin: 2px 0; }
 .shortcut { background: @app_sidebar; border: 1px solid @app_borders; border-radius: 6px; padding: 5px 9px; font-weight: 600; }
