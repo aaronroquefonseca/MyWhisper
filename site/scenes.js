@@ -17,11 +17,11 @@
     },
     es: {
       mailTitle: 'Responder a Maya', mailHello: 'Hola, Maya:', mail: 'El jueves por la tarde me viene bien. ¿Me puedes pasar el último borrador antes de la reunión?',
-      mine: 'Salgo ahora de la oficina', theirs: 'Estamos en la mesa junto a la ventana. ¿Cuánto te queda?', hint: 'Mensaje',
-      dictated: 'Llego en diez minutos. ¡Pídeme un café, porfa!', swiped: 'Nos vemos en casa',
+      mine: 'Salgo ahora de la oficina', theirs: 'Estamos en la mesa de la ventana. ¿Cuánto te queda?', hint: 'Mensaje',
+      dictated: 'En diez minutos estoy ahí. Pídeme un café, porfa.', swiped: 'Nos vemos en casa',
       pause: 'Pausar animación', play: 'Reproducir animación',
-      idle: 'Toca el micrófono o mantenlo pulsado para probarlo.', tap: 'Grabando. Toca ✓ para insertar o X para descartar.',
-      hold: 'Arriba para bloquear, abajo para cancelar. Suelta para insertar.', locked: 'Grabación bloqueada. Puedes soltar. Toca ✓ para insertar.',
+      idle: 'Prueba a tocar el micrófono o a mantenerlo pulsado.', tap: 'Grabando. Toca ✓ para insertar o X para descartar.',
+      hold: 'Desliza hacia arriba para dejarlo grabando o hacia abajo para cancelar. Suelta para insertar.', locked: 'Grabando sin mantener pulsado. Toca ✓ para insertar.',
       work: 'Transcribiendo…', done: 'Texto insertado. Vuelve a probar.', cancel: 'Grabación descartada. Vuelve a probar.',
       button: 'Probar el botón flotante del micrófono', insert: 'Insertar', discard: 'Descartar'
     }
