@@ -24,6 +24,9 @@ enum CoreBridge {
     @_silgen_name("mywhisper_put_settings") private static func ffiPutSettings(
         _ json: UnsafePointer<CChar>?
     ) -> UnsafeMutablePointer<CChar>?
+    @_silgen_name("mywhisper_test_provider") private static func ffiTestProvider(
+        _ kind: UnsafePointer<CChar>?, _ entry: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
     @_silgen_name("mywhisper_start_utterance") private static func ffiStartUtterance(_ rate: UInt32)
         -> UnsafeMutablePointer<CChar>?
     @_silgen_name("mywhisper_push_pcm") private static func ffiPushPcm(
@@ -165,6 +168,14 @@ enum CoreBridge {
         let data = try JSONSerialization.data(withJSONObject: dict)
         guard let json = String(data: data, encoding: .utf8) else { throw CoreError.badReply("encode") }
         try putSettings(json: json)
+    }
+
+    /// Sends one short real request to a provider entry; returns what it answered. `kind`: "stt" or "llm".
+    /// Blocks for up to a minute.
+    static func testProvider(kind: String, entry: [String: Any]) throws -> String {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: entry), as: UTF8.self)
+        let raw = try withCString(kind) { kind in try withCString(json) { try call(ffiTestProvider(kind, $0)) } }
+        return try dataOf(raw) as? String ?? ""
     }
 
     // MARK: - Utterance (T2 owns dictation flow; these are the transport)

@@ -33,6 +33,9 @@
 "Saved." = "Guardado.";
 "History" = "Historial";
 "History unavailable" = "Historial no disponible";
+"Today" = "Hoy";
+"Yesterday" = "Ayer";
+"Unknown date" = "Fecha desconocida";
 "Tap to copy · Hold to see the original" = "Toca para copiar · Mantén pulsado para ver el original";
 "%lld entries" = "%lld entradas";
 "Clear history" = "Borrar historial";
@@ -114,8 +117,6 @@
 "OK" = "Aceptar";
 "Test" = "Probar";
 "Testing…" = "Probando…";
-"PASS · %lld ms · %@" = "OK · %lld ms · %@";
-"FAIL · %lld ms · %@" = "FALLO · %lld ms · %@";
 "Enter a model first." = "Indica un modelo primero.";
 "Enter a server URL first." = "Indica la URL del servidor primero.";
 "URL must start with http(s):// or ws(s)://." = "La URL debe empezar por http(s):// o ws(s)://.";
@@ -276,7 +277,7 @@
 "Speech provider" = "Proveedor de voz";
 "In Settings, tap Keyboards and turn on MyWhisper Keyboard." = "En Ajustes, toca Teclados y activa MyWhisper Keyboard.";
 "Open Settings" = "Abrir Ajustes";
-"Microphone access lets the keyboard record your voice while you hold its mic button." = "El acceso al micrófono permite al teclado grabar tu voz mientras mantienes pulsado su botón de micrófono.";
+"Microphone access lets the keyboard record your voice when you use the microphone button." = "Con este permiso, el teclado puede grabar tu voz cuando usas el botón del micrófono.";
 "Allow microphone" = "Permitir micrófono";
 "Turn on Allow Full Access in Settings › Keyboards so the keyboard can use the microphone and your speech provider. Then open the MyWhisper keyboard once." = "Activa Permitir acceso total en Ajustes › Teclados para que el teclado pueda usar el micrófono y tu proveedor de voz. Después abre el teclado MyWhisper una vez.";
 "Choose a speech provider: your own server or a cloud service." = "Elige un proveedor de voz: tu propio servidor o un servicio en la nube.";
@@ -293,7 +294,7 @@
 "Fixes punctuation and filler words for you, if you want." = "Corrige la puntuación y las muletillas por ti, si quieres.";
 "You choose where your voice is turned into text." = "Tú eliges dónde se convierte tu voz en texto.";
 "Set up the keyboard" = "Configura el teclado";
-"Add the keyboard and allow the microphone. MyWhisper only listens while you hold its mic button." = "Añade el teclado y permite el micrófono. MyWhisper solo escucha mientras mantienes pulsado su botón de micrófono.";
+"Add the keyboard and allow microphone access. Hold the microphone button while you speak, or tap once to start dictating and again to finish." = "Añade el teclado y permite el acceso al micrófono. Mantén pulsado el botón del micrófono mientras hablas o tócalo una vez para empezar a dictar y otra para terminar.";
 "Tap the box, hold the globe key and choose MyWhisper Keyboard. Type, or hold the mic button above the keys and speak." = "Toca el cuadro, mantén pulsada la tecla del globo y elige MyWhisper Keyboard. Escribe, o mantén pulsado el botón de micrófono encima de las teclas y habla.";
 "To turn speech into text, add a speech provider in Providers after this." = "Para convertir la voz en texto, añade después un proveedor de voz en Proveedores.";
 
@@ -324,8 +325,13 @@
 "Auto-deletes transcripts older than %lld days." = "Borra automáticamente las transcripciones de más de %lld días.";
 
 /* Providers */
-"Works · %lld ms · %@" = "Funciona · %lld ms · %@";
-"Failed · %lld ms · %@" = "Falló · %lld ms · %@";
+"Working · %lld ms · %@" = "Funciona · %lld ms · %@";
+"Test failed. The API key is missing or incorrect." = "La prueba ha fallado. Falta la clave de API o es incorrecta.";
+"Couldn't reach the provider. Check your connection or the server address." = "No se ha podido conectar con el proveedor. Comprueba la conexión o la dirección del servidor.";
+"The provider doesn't recognize this model, or the server address is incorrect." = "El proveedor no reconoce este modelo o la dirección del servidor es incorrecta.";
+"Test failed. The provider returned an error." = "La prueba ha fallado. El proveedor ha devuelto un error.";
+"The provider responded but returned no text." = "El proveedor ha respondido, pero no ha devuelto ningún texto.";
+"The provider took more than a minute to respond." = "El proveedor ha tardado más de un minuto en responder.";
 "Prompt · built-in" = "Instrucciones · integradas";
 "Prompt · custom" = "Instrucciones · personalizadas";
 "Write a custom prompt" = "Escribir instrucciones propias";

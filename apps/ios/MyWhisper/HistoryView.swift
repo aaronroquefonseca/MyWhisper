@@ -325,7 +325,7 @@ struct ActivityView: View {
                         .onDisappear { scrollTracker.row(item.id, shown: false) }
                 }
             } header: {
-                WhisperSectionHeading(day.title)
+                WhisperSectionHeading(verbatim: day.title)
             }
         }
         if model.searchText.isEmpty && !model.retentionFooter.isEmpty {
@@ -530,9 +530,9 @@ struct HistoryDay: Identifiable {
     let items: [HistoryItem]
 
     var title: String {
-        guard let id else { return "Unknown date" }
-        if Calendar.current.isDateInToday(id) { return "Today" }
-        if Calendar.current.isDateInYesterday(id) { return "Yesterday" }
+        guard let id else { return String(localized: "Unknown date") }
+        if Calendar.current.isDateInToday(id) { return String(localized: "Today") }
+        if Calendar.current.isDateInYesterday(id) { return String(localized: "Yesterday") }
         return id.formatted(date: .abbreviated, time: .omitted)
     }
 
