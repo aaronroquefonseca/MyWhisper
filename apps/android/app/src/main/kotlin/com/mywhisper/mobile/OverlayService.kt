@@ -1098,6 +1098,7 @@ class OverlayService : Service(), Dictation.Listener {
             hasTextFocus = FloatState.hasTextFocus,
             followKeyboard = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("float_follow_keyboard", true),
             keyboardVisible = FloatState.keyboardVisible,
+            dictating = FloatState.displayState(dictation.current, pendingDelivery.get()) != Dictation.State.IDLE,
         )
         android.util.Log.i("MwFloat", "apply show=$show holder=${holder != null}")
         // Grip pref flipped while the bubble is up: rebuild the chrome so
@@ -2170,8 +2171,8 @@ class OverlayService : Service(), Dictation.Listener {
                 ensureVizPill()
             } else if (!toggleCollapsing) hideVizPill()
             if (s != Dictation.State.RECORDING || toggleRecording || holdDelay == null) hideLockTarget()
-            // Folded or unfolded mid-dictation: apply the new screen's settings now that it is idle.
-            if (s == Dictation.State.IDLE && builtScreen != FoldScreens.active(this)) mainHandler.post { applyVisibility() }
+            // Folded, or lost its text field, mid-dictation: apply the new screen's settings or hide now that it is idle.
+            if (s == Dictation.State.IDLE) mainHandler.post { applyVisibility() }
         }
         refreshNotif(s)
     }

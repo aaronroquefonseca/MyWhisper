@@ -162,6 +162,15 @@ class FloatBubbleTest {
         assertFalse(FloatState.shouldShowBubble(true, true, false))
     }
 
+    @Test
+    fun show_keepsADictationWhoseFieldWentAway() {
+        assertTrue(FloatState.shouldShowBubble(true, true, false, dictating = true))
+        assertTrue(FloatState.shouldShowBubble(true, true, false, followKeyboard = true, keyboardVisible = false, dictating = true))
+        // Turned off, or no service to insert with: still hides.
+        assertFalse(FloatState.shouldShowBubble(false, true, false, dictating = true))
+        assertFalse(FloatState.shouldShowBubble(true, false, false, dictating = true))
+    }
+
     // -- Free drag + hold delay (grip off) --------------------------
 
     @Test
