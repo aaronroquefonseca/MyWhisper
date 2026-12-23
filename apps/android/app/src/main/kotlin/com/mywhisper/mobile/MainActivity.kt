@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -1794,14 +1795,40 @@ class MainActivity : ComponentActivity() {
             expanded = !expanded
             prefs.edit { putBoolean(prefKey, expanded) }
         }
-        SettingsCard(Modifier.fillMaxWidth().padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp)) {
+        SettingsCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
             Column(modifier = Modifier.animateContentSize()) {
                 ExpandHeader(title, summary, expanded, { toggle() })
                 if (expanded) {
-                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) { body() }
+                    Column(Modifier.padding(bottom = 4.dp)) { body() }
                 }
             }
         }
+    }
+
+    /** One downloadable model: name, size, Use, and its own details below. */
+    @Composable
+    private fun ModelRow(name: String, size: String, selected: Boolean, onUse: () -> Unit, details: @Composable ColumnScope.() -> Unit) {
+        HorizontalDivider(Modifier.padding(horizontal = PAGE_MARGIN), color = MaterialTheme.colorScheme.outlineVariant)
+        SettingsBlock {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                    if (size.isNotEmpty()) HelpText(size)
+                }
+                OutlinedButton(onClick = onUse, enabled = !selected) {
+                    Text(stringResource(if (selected) R.string.action_using else R.string.action_use))
+                }
+            }
+            details()
+        }
+    }
+
+    /** Red only when something is wrong; a model that isn't downloaded yet is not an error. */
+    @Composable
+    private fun modelStateColor(row: LocalModelDownload.RowState): Color = when (row) {
+        LocalModelDownload.RowState.PRESENT -> MaterialTheme.colorScheme.primary
+        LocalModelDownload.RowState.MISMATCH, LocalModelDownload.RowState.FAILED -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     /** Provider identity edits; enable and overflow are independent 48dp targets. */
@@ -1824,16 +1851,13 @@ class MainActivity : ComponentActivity() {
     ) {
         var menuOpen by remember { mutableStateOf(false) }
         val name = entry.optString("name").ifBlank { entry.optString("kind") }
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(48.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) { handle() }
                 Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = onEdit).heightIn(min = 64.dp)
-                    .padding(horizontal = 8.dp, vertical = 12.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall)
-                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                    HelpText(summary)
                 }
                 FeedbackSwitch(checked = entry.optBoolean("enabled", true), onCheckedChange = onToggle,
                     enabled = toggleEnabled,
@@ -1852,9 +1876,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (status != null || usingModel != null || busy || result != null || disabledReason != null) {
-                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                    status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    usingModel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                // Lined up with the name, past the drag handle.
+                Column(Modifier.fillMaxWidth().padding(start = 60.dp, end = PAGE_MARGIN, bottom = 12.dp)) {
+                    status?.let { HelpText(it) }
+                    usingModel?.let { HelpText(it) }
                     ProviderTestRow(busy, result, testEnabled, onTest, disabledReason, showButton = false)
                 }
             }
@@ -2779,9 +2804,7 @@ class MainActivity : ComponentActivity() {
             s.put("preferences", prefs)
             save()
         }
-        SettingsGroup(stringResource(R.string.mic_priority_title)) {
-            HelpText(stringResource(R.string.mic_priority_sub),
-                Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp, bottom = 4.dp))
+        SettingsGroup(stringResource(R.string.mic_priority_title), stringResource(R.string.mic_priority_sub)) {
             order.forEachIndexed { i, kind ->
                 key(kind) {
                     val (title, sub) = labels.getValue(kind)
@@ -3184,25 +3207,15 @@ class MainActivity : ComponentActivity() {
                 version++
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Section(stringResource(R.string.providers_language_title)) {
-                Text(stringResource(R.string.providers_language_help), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TaskPage {
+            SettingsGroup(stringResource(R.string.providers_language_title), stringResource(R.string.providers_language_help)) {
                 val language = stt.optString("language", "auto")
                 DropDown(getString(R.string.stt_language), langs.firstOrNull { it.first == language }?.second ?: language,
                     langs.map { it.second }) { label ->
                     stt.put("language", langs.first { it.second == label }.first); save(); version++
                 }
             }
-            Section(stringResource(R.string.stt_chain)) {
-                Text(
-                    stringResource(R.string.stt_chain_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            SettingsGroup(stringResource(R.string.stt_chain), stringResource(R.string.stt_chain_sub)) {
                 val entries = entriesOf(stt, "entries")
                 ReorderableEntries(
                     items = entryList(entries),
@@ -3245,15 +3258,9 @@ class MainActivity : ComponentActivity() {
                         usingModel = if (local && sttRunner) getString(R.string.stt_using_model, selectedModel.name) else null,
                     )
                 }
-                if (entries.length() == 0) Text(stringResource(R.string.ux_provider_empty),
-                    Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = {
-                    dialog = newSttEntry("SelfHosted")
-                }) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.stt_add))
-                }
+                if (entries.length() == 0) HelpText(stringResource(R.string.ux_provider_empty),
+                    Modifier.padding(horizontal = PAGE_MARGIN, vertical = 12.dp))
+                SettingsBlock { AddButton(stringResource(R.string.stt_add)) { dialog = newSttEntry("SelfHosted") } }
             }
             // Collapsed by default (persisted): the model cards stay
             // out of the way until the owner expands them.
@@ -3279,25 +3286,10 @@ class MainActivity : ComponentActivity() {
                 ),
                 prefKey = PREF_STT_LOCAL_EXPANDED,
             ) {
-                Text(
-                    stringResource(R.string.stt_models_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    stringResource(R.string.local_arm64_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!sttRunner) {
-                    Text(
-                        stringResource(localUnavailableRes()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                Column(Modifier.padding(horizontal = PAGE_MARGIN), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HelpText(stringResource(R.string.stt_models_sub))
+                    HelpText(stringResource(R.string.local_arm64_note))
                 }
-                val captureLang = stt.optString("language", "auto").ifBlank { "auto" }
-                val captureLabel = langs.firstOrNull { it.first == captureLang }?.second
-                    ?: captureLang
                 // Device total RAM for the flagship gate note (display only).
                 val deviceRamMb = remember { totalRamMb() }
                 // Provider filter pills (desktop local_provider
@@ -3306,7 +3298,7 @@ class MainActivity : ComponentActivity() {
                 // All) so the value stays saveable.
                 var sttProvider by rememberSaveable { mutableStateOf<String?>(null) }
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PAGE_MARGIN, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
@@ -3331,313 +3323,261 @@ class MainActivity : ComponentActivity() {
                     val row = rowOf(m)
                     val isSelected = m.id == selectedModel.id
                     val prog = dlProg[m.id]
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = if (isSelected) CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        ) else CardDefaults.cardColors(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(m.name, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        m.sizeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (isSelected) {
-                                    OutlinedButton(onClick = {}, enabled = false) {
-                                        Text(stringResource(R.string.action_using))
-                                    }
-                                } else {
-                                    OutlinedButton(onClick = {
-                                        LocalStt.setSelectedEntry(statePrefs, m.id)
-                                        version++
-                                        // Packs coexist: selecting never
-                                        // removes others. A missing pack
-                                        // just needs Download — the server
-                                        // chain covers it until verified.
-                                        if (LocalModelDownload.selectNeedsDownload(row)) {
-                                            toast(
-                                                getString(
-                                                    R.string.local_selected_needs_download,
-                                                    m.name,
-                                                ),
-                                            )
-                                        }
-                                    }) {
-                                        Text(stringResource(R.string.action_use))
-                                    }
-                                }
-                            }
-                            // Badges: languages + dictionary (prominent) —
-                            // no streaming claims (owner-waived).
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    when (m.langMode) {
-                                        LocalSttModels.LangMode.AUTO ->
-                                            stringResource(
-                                                R.string.stt_langs_auto,
-                                                m.languages.size,
-                                            )
-                                        LocalSttModels.LangMode.MANUAL ->
-                                            stringResource(
-                                                R.string.stt_lang_single,
-                                                langs.firstOrNull {
-                                                    it.first == m.languages.first()
-                                                }?.second ?: m.languages.first(),
-                                            )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (m.dictionary) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        stringResource(R.string.stt_dict_badge),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            if (m.freeRamMb > 0) {
-                                Text(
-                                    stringResource(
-                                        R.string.stt_needs_free_ram,
-                                        android.text.format.Formatter.formatShortFileSize(this@MainActivity, m.freeRamMb * 1_000_000L),
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // Measured speed: last-decode ×realtime on
-                            // THIS phone (per-model float in mw_state),
-                            // else the neutral pre-first-run copy. No
-                            // absolute speed adjectives anywhere
-                            // (owner phone-tested). Display only.
-                            run {
-                                val stored = try {
-                                    val key = LocalSttModels.speedPrefKey(m.id)
-                                    if (statePrefs.contains(key)) {
-                                        statePrefs.getFloat(key, Float.NaN)
-                                    } else {
-                                        Float.NaN
-                                    }
-                                } catch (_: Exception) {
-                                    Float.NaN
-                                }
-                                Text(
-                                    LocalSttModels.storedSpeedFactor(stored)?.let { factor ->
-                                        getString(R.string.stt_speed_measured, factor)
-                                    } ?: stringResource(R.string.stt_speed_unmeasured),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // Flagship RAM gate note (medium tier only):
-                            // requires-flagship copy with this phone's
-                            // total RAM. Display only; enablement stays
-                            // fail-closed on the verified pack.
-                            if (m.minTotalRamMb > 0) {
-                                Text(
-                                    if (deviceRamMb > 0) {
-                                        getString(
-                                            R.string.stt_ram_gate,
-                                            m.minTotalRamMb,
-                                            deviceRamMb,
-                                        )
-                                    } else {
-                                        getString(
-                                            R.string.stt_ram_gate_unknown,
-                                            m.minTotalRamMb,
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                    ModelRow(m.name, m.sizeLabel, isSelected, onUse = {
+                        LocalStt.setSelectedEntry(statePrefs, m.id)
+                        version++
+                        // Packs coexist: selecting never
+                        // removes others. A missing pack
+                        // just needs Download — the server
+                        // chain covers it until verified.
+                        if (LocalModelDownload.selectNeedsDownload(row)) {
+                            toast(
+                                getString(
+                                    R.string.local_selected_needs_download,
+                                    m.name,
+                                ),
+                            )
+                        }
+                    }) {
+                        // Badges: languages + dictionary (prominent) —
+                        // no streaming claims (owner-waived).
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 when (m.langMode) {
                                     LocalSttModels.LangMode.AUTO ->
-                                        stringResource(R.string.stt_lang_follows, captureLabel)
+                                        stringResource(
+                                            R.string.stt_langs_auto,
+                                            m.languages.size,
+                                        )
                                     LocalSttModels.LangMode.MANUAL ->
                                         stringResource(
-                                            R.string.stt_lang_fixed,
+                                            R.string.stt_lang_single,
                                             langs.firstOrNull {
                                                 it.first == m.languages.first()
                                             }?.second ?: m.languages.first(),
                                         )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(
-                                when (row) {
-                                    LocalModelDownload.RowState.PRESENT ->
-                                        stringResource(R.string.local_pack_present)
-                                    LocalModelDownload.RowState.MISMATCH ->
-                                        stringResource(R.string.local_pack_mismatch)
-                                    LocalModelDownload.RowState.CHECKING ->
-                                        stringResource(R.string.local_checking)
-                                    LocalModelDownload.RowState.DOWNLOADING,
-                                    LocalModelDownload.RowState.INCOMPLETE,
-                                    -> {
-                                        // DOWNLOADING = live worker progress;
-                                        // INCOMPLETE = interrupted set, resume from
-                                        // verified bytes already on disk.
-                                        val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                            prog?.second ?: 0L
-                                        } else {
-                                            LocalSttModels.totalBytes(m)
-                                        }
-                                        val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                            prog?.first ?: 0L
-                                        } else {
-                                            bytesOf(m.id)
-                                        }
-                                        if (total > 0) {
-                                            stringResource(
-                                                R.string.local_downloading_mb,
-                                                m.name,
-                                                received / 1_000_000,
-                                                total / 1_000_000,
-                                            )
-                                        } else {
-                                            stringResource(R.string.local_downloading, m.name)
-                                        }
-                                    }
-                                    LocalModelDownload.RowState.FAILED ->
-                                        stringResource(
-                                            R.string.local_download_failed,
-                                            dlErr[m.id] ?: "failed",
-                                        )
-                                    LocalModelDownload.RowState.MISSING ->
-                                        stringResource(R.string.local_pack_missing)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (row == LocalModelDownload.RowState.PRESENT) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
-                            )
+                            if (m.dictionary) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(R.string.stt_dict_badge),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        if (m.freeRamMb > 0) {
                             Text(
                                 stringResource(
-                                    R.string.stt_pack_dest,
-                                    LocalSttModels.dirFor(filesDir, m).absolutePath,
+                                    R.string.stt_needs_free_ram,
+                                    android.text.format.Formatter.formatShortFileSize(this@MainActivity, m.freeRamMb * 1_000_000L),
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            // Keep-warm policy (per-model resident slot).
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        // Measured speed: last-decode ×realtime on
+                        // THIS phone (per-model float in mw_state),
+                        // else the neutral pre-first-run copy. No
+                        // absolute speed adjectives anywhere
+                        // (owner phone-tested). Display only.
+                        run {
+                            val stored = try {
+                                val key = LocalSttModels.speedPrefKey(m.id)
+                                if (statePrefs.contains(key)) {
+                                    statePrefs.getFloat(key, Float.NaN)
+                                } else {
+                                    Float.NaN
+                                }
+                            } catch (_: Exception) {
+                                Float.NaN
+                            }
+                            LocalSttModels.storedSpeedFactor(stored)?.let { factor ->
                                 Text(
-                                    stringResource(R.string.keep_label),
+                                    getString(R.string.stt_speed_measured, factor),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                KeepDropdown(
-                                    LocalKeepWarm.readKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_STT,
-                                        m.id,
-                                        LocalKeepWarm.INDEFINITE,
-                                    ),
-                                ) { picked ->
-                                    LocalKeepWarm.writeKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_STT,
-                                        m.id,
-                                        picked,
-                                    )
-                                    if (picked == LocalKeepWarm.IMMEDIATE) {
-                                        try {
-                                            LocalStt.unload()
-                                        } catch (_: Throwable) {
-                                        }
-                                    }
-                                    version++
-                                }
                             }
-                            if (row == LocalModelDownload.RowState.DOWNLOADING ||
-                                row == LocalModelDownload.RowState.INCOMPLETE ||
-                                row == LocalModelDownload.RowState.CHECKING
-                            ) {
-                                Spacer(Modifier.height(4.dp))
-                                val frac = if (row == LocalModelDownload.RowState.CHECKING) {
-                                    null
-                                } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                    LocalModelDownload.progressFraction(
-                                        prog?.first ?: 0L,
-                                        prog?.second?.takeIf { it > 0 },
+                        }
+                        // Flagship RAM gate note (medium tier only):
+                        // requires-flagship copy with this phone's
+                        // total RAM. Display only; enablement stays
+                        // fail-closed on the verified pack.
+                        if (m.minTotalRamMb > 0) {
+                            Text(
+                                if (deviceRamMb > 0) {
+                                    getString(
+                                        R.string.stt_ram_gate,
+                                        m.minTotalRamMb,
+                                        deviceRamMb,
                                     )
                                 } else {
-                                    LocalModelDownload.progressFraction(
-                                        bytesOf(m.id),
-                                        LocalSttModels.totalBytes(m).takeIf { it > 0 },
+                                    getString(
+                                        R.string.stt_ram_gate_unknown,
+                                        m.minTotalRamMb,
                                     )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            when (row) {
+                                LocalModelDownload.RowState.PRESENT ->
+                                    stringResource(R.string.local_pack_present)
+                                LocalModelDownload.RowState.MISMATCH ->
+                                    stringResource(R.string.local_pack_mismatch)
+                                LocalModelDownload.RowState.CHECKING ->
+                                    stringResource(R.string.local_checking)
+                                LocalModelDownload.RowState.DOWNLOADING,
+                                LocalModelDownload.RowState.INCOMPLETE,
+                                -> {
+                                    // DOWNLOADING = live worker progress;
+                                    // INCOMPLETE = interrupted set, resume from
+                                    // verified bytes already on disk.
+                                    val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                        prog?.second ?: 0L
+                                    } else {
+                                        LocalSttModels.totalBytes(m)
+                                    }
+                                    val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                        prog?.first ?: 0L
+                                    } else {
+                                        bytesOf(m.id)
+                                    }
+                                    if (total > 0) {
+                                        stringResource(
+                                            R.string.local_downloading_mb,
+                                            m.name,
+                                            received / 1_000_000,
+                                            total / 1_000_000,
+                                        )
+                                    } else {
+                                        stringResource(R.string.local_downloading, m.name)
+                                    }
                                 }
-                                if (frac != null) {
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier.fillMaxWidth(),
+                                LocalModelDownload.RowState.FAILED ->
+                                    stringResource(
+                                        R.string.local_download_failed,
+                                        dlErr[m.id] ?: "failed",
                                     )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                LocalModelDownload.RowState.MISSING ->
+                                    stringResource(R.string.local_pack_missing)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = modelStateColor(row),
+                        )
+                        // Keep-warm policy (per-model resident slot).
+                        if (row == LocalModelDownload.RowState.PRESENT) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.keep_label),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            KeepDropdown(
+                                LocalKeepWarm.readKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_STT,
+                                    m.id,
+                                    LocalKeepWarm.INDEFINITE,
+                                ),
+                            ) { picked ->
+                                LocalKeepWarm.writeKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_STT,
+                                    m.id,
+                                    picked,
+                                )
+                                if (picked == LocalKeepWarm.IMMEDIATE) {
+                                    try {
+                                        LocalStt.unload()
+                                    } catch (_: Throwable) {
+                                    }
                                 }
+                                version++
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!sttRunner) {
-                                    // No runtime: no Download offered (could
-                                    // never run) — full-APK pointer instead.
-                                    Text(
-                                        stringResource(localUnavailableRes()),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else when (row) {
-                                    LocalModelDownload.RowState.DOWNLOADING -> {}
-                                    LocalModelDownload.RowState.CHECKING -> {}
-                                    LocalModelDownload.RowState.FAILED -> {
-                                        OutlinedButton(onClick = { startModelDownload(m) }) {
-                                            Text(stringResource(R.string.action_retry))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { deleteConfirm = m.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                        }
+                        if (row == LocalModelDownload.RowState.DOWNLOADING ||
+                            row == LocalModelDownload.RowState.INCOMPLETE ||
+                            row == LocalModelDownload.RowState.CHECKING
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            val frac = if (row == LocalModelDownload.RowState.CHECKING) {
+                                null
+                            } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                LocalModelDownload.progressFraction(
+                                    prog?.first ?: 0L,
+                                    prog?.second?.takeIf { it > 0 },
+                                )
+                            } else {
+                                LocalModelDownload.progressFraction(
+                                    bytesOf(m.id),
+                                    LocalSttModels.totalBytes(m).takeIf { it > 0 },
+                                )
+                            }
+                            if (frac != null) {
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!sttRunner) {
+                                // No runtime: no Download offered (could
+                                // never run) — full-APK pointer instead.
+                                Text(
+                                    stringResource(localUnavailableRes()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            } else when (row) {
+                                LocalModelDownload.RowState.DOWNLOADING -> {}
+                                LocalModelDownload.RowState.CHECKING -> {}
+                                LocalModelDownload.RowState.FAILED -> {
+                                    OutlinedButton(onClick = { startModelDownload(m) }) {
+                                        Text(stringResource(R.string.action_retry))
                                     }
-                                    LocalModelDownload.RowState.INCOMPLETE -> {
-                                        // Interrupted set: Resume picks up where
-                                        // the bytes stopped (verified files are
-                                        // skipped, never re-downloaded).
-                                        OutlinedButton(onClick = { startModelDownload(m) }) {
-                                            Text(stringResource(R.string.local_resume))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { deleteConfirm = m.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { deleteConfirm = m.id }) {
+                                        Text(stringResource(R.string.action_delete))
                                     }
-                                    LocalModelDownload.RowState.PRESENT,
-                                    LocalModelDownload.RowState.MISMATCH,
-                                    -> {
-                                        if (row == LocalModelDownload.RowState.MISMATCH) {
-                                            OutlinedButton(onClick = { startModelDownload(m) }) {
-                                                Text(stringResource(R.string.local_download))
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        TextButton(onClick = { deleteConfirm = m.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                }
+                                LocalModelDownload.RowState.INCOMPLETE -> {
+                                    // Interrupted set: Resume picks up where
+                                    // the bytes stopped (verified files are
+                                    // skipped, never re-downloaded).
+                                    OutlinedButton(onClick = { startModelDownload(m) }) {
+                                        Text(stringResource(R.string.local_resume))
                                     }
-                                    LocalModelDownload.RowState.MISSING -> {
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { deleteConfirm = m.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.PRESENT,
+                                LocalModelDownload.RowState.MISMATCH,
+                                -> {
+                                    if (row == LocalModelDownload.RowState.MISMATCH) {
                                         OutlinedButton(onClick = { startModelDownload(m) }) {
                                             Text(stringResource(R.string.local_download))
                                         }
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    TextButton(onClick = { deleteConfirm = m.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.MISSING -> {
+                                    OutlinedButton(onClick = { startModelDownload(m) }) {
+                                        Text(stringResource(R.string.local_download))
                                     }
                                 }
                             }
@@ -3648,26 +3588,24 @@ class MainActivity : ComponentActivity() {
             // Language lives at the top; the rarely touched capture tuning stays folded away.
             CollapsibleModelsSection(stringResource(R.string.bubble_advanced), stringResource(R.string.stt_advanced_sub), "stt_advanced_expanded") {
                 val vad = stt.optBoolean("vad_enabled", false)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.stt_vad))
-                        Text(stringResource(R.string.stt_vad_help), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_vad) }, checked = vad, onCheckedChange = {
-                        stt.put("vad_enabled", it); save(); version++
-                    })
+                ToggleSetting(stringResource(R.string.stt_vad), stringResource(R.string.stt_vad_help), vad) {
+                    stt.put("vad_enabled", it); save(); version++
                 }
-                Spacer(Modifier.height(12.dp))
                 var gate by remember { mutableStateOf(stt.optDouble("vad_threshold", 0.1).toFloat()) }
-                Text(stringResource(R.string.stt_vad_gate, gate), style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = gate, onValueChange = { gate = it },
-                    onValueChangeFinished = {
-                        stt.put("vad_threshold", gate.toDouble()); save()
-                    },
-                    valueRange = 0f..0.5f,
-                )
+                val gateLabel = stringResource(R.string.stt_vad_gate_label)
+                val gateValue = "%.2f".format(gate)
+                SettingsBlock {
+                    SliderLabel(gateLabel, gateValue)
+                    Slider(
+                        value = gate, onValueChange = { gate = it },
+                        onValueChangeFinished = {
+                            stt.put("vad_threshold", gate.toDouble()); save()
+                        },
+                        valueRange = 0f..0.5f,
+                        modifier = Modifier.semantics { contentDescription = gateLabel; stateDescription = gateValue },
+                    )
+                    HelpText(stringResource(R.string.stt_vad_gate_help))
+                }
             }
         }
         if (localInfo) {
@@ -4248,18 +4186,11 @@ class MainActivity : ComponentActivity() {
                 version++
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Section(stringResource(R.string.cleanup_title)) {
-                val on = lm.optBoolean("cleanup_enabled", true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.cleanup_enable), modifier = Modifier.weight(1f))
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.cleanup_enable) }, checked = on, onCheckedChange = {
-                        lm.put("cleanup_enabled", it); save(); version++
-                    })
+        TaskPage {
+            SettingsGroup {
+                ToggleSetting(stringResource(R.string.cleanup_enable), stringResource(R.string.cleanup_enable_help),
+                    lm.optBoolean("cleanup_enabled", true)) {
+                    lm.put("cleanup_enabled", it); save(); version++
                 }
                 // Effective prompt state: blank stored = built-in default.
                 var defaultText by remember { mutableStateOf<String?>(null) }
@@ -4285,15 +4216,12 @@ class MainActivity : ComponentActivity() {
                 val stored = lm.optString("cleanup_prompt", "")
                 val isDefault = stored.isBlank()
                 val effective = if (isDefault) (defaultText ?: "") else stored
-                var expanded by remember { mutableStateOf(false) }
                 var editor by remember { mutableStateOf(false) }
-                Text(
-                    stringResource(if (isDefault) R.string.cleanup_default_state else R.string.cleanup_custom_state),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                DestinationRow(stringResource(R.string.cleanup_instructions),
+                    stringResource(if (isDefault) R.string.cleanup_default_state else R.string.cleanup_custom_state)) { editor = true }
                 if (promptFailed) {
                     // Explicit recovery UI for the async prompt job.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = PAGE_MARGIN, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stringResource(R.string.cleanup_prompt_load_failed),
                             color = MaterialTheme.colorScheme.error,
@@ -4304,41 +4232,6 @@ class MainActivity : ComponentActivity() {
                             defaultText = null
                             promptFailed = false
                         }) { Text(stringResource(R.string.action_refresh)) }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        var overflows by remember(effective) { mutableStateOf(false) }
-                        Text(
-                            effective.ifEmpty { "…" },
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = if (expanded) Int.MAX_VALUE else 3,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
-                        )
-                        if (expanded || overflows) {
-                            TextButton(onClick = { expanded = !expanded }) {
-                                Text(stringResource(if (expanded) R.string.action_show_less else R.string.ux_read_prompt))
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row {
-                    TextButton(onClick = { editor = true }) {
-                        Text(if (isDefault) stringResource(R.string.cleanup_customize) else stringResource(R.string.cleanup_edit))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    if (!isDefault) TextButton(
-                        onClick = { lm.put("cleanup_prompt", ""); save(); version++ },
-                    ) {
-                        Text(stringResource(R.string.cleanup_reset))
                     }
                 }
                 if (editor) {
@@ -4378,16 +4271,17 @@ class MainActivity : ComponentActivity() {
                             }) { Text(stringResource(R.string.action_save)) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { editor = false }) { Text(stringResource(R.string.action_cancel)) }
+                            Row {
+                                if (!isDefault) TextButton(onClick = {
+                                    lm.put("cleanup_prompt", ""); save(); version++; editor = false
+                                }) { Text(stringResource(R.string.cleanup_reset)) }
+                                TextButton(onClick = { editor = false }) { Text(stringResource(R.string.action_cancel)) }
+                            }
                         },
                     )
                 }
             }
-            Section(stringResource(R.string.cleanup_models)) {
-                Text(
-                    stringResource(R.string.cleanup_models_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            SettingsGroup(stringResource(R.string.cleanup_models), stringResource(R.string.cleanup_models_sub)) {
                 val entries = entriesOf(lm, "entries")
                 ReorderableEntries(
                     items = entryList(entries),
@@ -4430,9 +4324,9 @@ class MainActivity : ComponentActivity() {
                         usingModel = if (local && llmRunner) getString(R.string.stt_using_model, llmSelId ?: "") else null,
                     )
                 }
-                if (entries.length() == 0) Text(stringResource(R.string.ux_provider_empty),
-                    Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = {
+                if (entries.length() == 0) HelpText(stringResource(R.string.ux_provider_empty),
+                    Modifier.padding(horizontal = PAGE_MARGIN, vertical = 12.dp))
+                SettingsBlock { AddButton(stringResource(R.string.cleanup_add)) {
                     dialog = JSONObject()
                         .put("id", "llm-${UUID.randomUUID()}")
                         .put("name", "Ollama")
@@ -4443,11 +4337,7 @@ class MainActivity : ComponentActivity() {
                         .put("provider", "OpenAI")
                         .put("api_key", "")
                         .put("keep_alive", "")
-                }) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.cleanup_add))
-                }
+                } }
             }
             // On-device model file (collapsible, collapsed by
             // default): same card-block order as the STT model cards
@@ -4476,21 +4366,9 @@ class MainActivity : ComponentActivity() {
                 ),
                 prefKey = PREF_LLM_LOCAL_EXPANDED,
             ) {
-                Text(
-                    stringResource(R.string.llm_local_models_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    stringResource(R.string.local_arm64_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!llmRunner) {
-                    Text(
-                        stringResource(localUnavailableRes()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                Column(Modifier.padding(horizontal = PAGE_MARGIN), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HelpText(stringResource(R.string.llm_local_models_sub))
+                    HelpText(stringResource(R.string.local_arm64_note))
                 }
                 // Device total RAM for the per-model warning (display only).
                 val llmRamMb = remember { totalRamMb() }
@@ -4499,312 +4377,271 @@ class MainActivity : ComponentActivity() {
                     val isSelected = a.id == llmSelId
                     val prog = llmDlProg[a.id]
                     val noPin = isPlaceholderSha(a.sha256)
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = if (isSelected) CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        ) else CardDefaults.cardColors(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(a.id, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        if (a.sizeBytes > 0) {
-                                            "≈${a.sizeBytes / 1_000_000}MB"
-                                        } else {
-                                            ""
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (isSelected) {
-                                    OutlinedButton(onClick = {}, enabled = false) {
-                                        Text(stringResource(R.string.action_using))
-                                    }
-                                } else {
-                                    OutlinedButton(onClick = { selectLlm(a) }) {
-                                        Text(stringResource(R.string.action_use))
-                                    }
-                                }
-                            }
-                            if (noPin && row != LocalModelDownload.RowState.PRESENT) {
+                    ModelRow(a.id, if (a.sizeBytes > 0) "≈${a.sizeBytes / 1_000_000} MB" else "", isSelected,
+                        onUse = { selectLlm(a) }) {
+                        if (noPin && row != LocalModelDownload.RowState.PRESENT) {
+                            Text(
+                                stringResource(R.string.llm_no_pin),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (a.minRamMb > 0) {
+                            Text(
+                                stringResource(R.string.llm_ram_need, a.minRamMb),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (llmRamMb > 0 && llmRamMb < a.minRamMb &&
+                                row != LocalModelDownload.RowState.PRESENT
+                            ) {
                                 Text(
-                                    stringResource(R.string.llm_no_pin),
+                                    stringResource(R.string.llm_ram_warn),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
                                 )
                             }
-                            if (a.minRamMb > 0) {
-                                Text(
-                                    stringResource(R.string.llm_ram_need, a.minRamMb),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (llmRamMb > 0 && llmRamMb < a.minRamMb &&
-                                    row != LocalModelDownload.RowState.PRESENT
-                                ) {
-                                    Text(
-                                        stringResource(R.string.llm_ram_warn),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                            if (llmRunner) {
-                                Text(
-                                    when (row) {
-                                        LocalModelDownload.RowState.PRESENT ->
-                                            stringResource(R.string.local_pack_present)
-                                        LocalModelDownload.RowState.MISMATCH ->
-                                            stringResource(R.string.local_pack_mismatch)
-                                        LocalModelDownload.RowState.CHECKING ->
-                                            stringResource(R.string.local_checking)
-                                        LocalModelDownload.RowState.DOWNLOADING,
-                                        LocalModelDownload.RowState.INCOMPLETE,
-                                        -> {
-                                            // DOWNLOADING = live worker progress;
-                                            // INCOMPLETE = interrupted file, resume
-                                            // from verified bytes on disk.
-                                            // Constraint-blocked (metered/offline,
-                                            // zero bytes): say "waiting" instead of
-                                            // a dead 0-byte bar — the unmetered
-                                            // WorkManager constraint holds ENQUEUED
-                                            // with no progress events at all.
-                                            val waiting = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                                netState?.takeIf {
-                                                    LocalModelDownload.needsWaiting(prog?.first, it)
-                                                }
-                                            } else {
-                                                null
+                        }
+                        if (llmRunner) {
+                            Text(
+                                when (row) {
+                                    LocalModelDownload.RowState.PRESENT ->
+                                        stringResource(R.string.local_pack_present)
+                                    LocalModelDownload.RowState.MISMATCH ->
+                                        stringResource(R.string.local_pack_mismatch)
+                                    LocalModelDownload.RowState.CHECKING ->
+                                        stringResource(R.string.local_checking)
+                                    LocalModelDownload.RowState.DOWNLOADING,
+                                    LocalModelDownload.RowState.INCOMPLETE,
+                                    -> {
+                                        // DOWNLOADING = live worker progress;
+                                        // INCOMPLETE = interrupted file, resume
+                                        // from verified bytes on disk.
+                                        // Constraint-blocked (metered/offline,
+                                        // zero bytes): say "waiting" instead of
+                                        // a dead 0-byte bar — the unmetered
+                                        // WorkManager constraint holds ENQUEUED
+                                        // with no progress events at all.
+                                        val waiting = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                            netState?.takeIf {
+                                                LocalModelDownload.needsWaiting(prog?.first, it)
                                             }
-                                            if (waiting != null) {
+                                        } else {
+                                            null
+                                        }
+                                        if (waiting != null) {
+                                            stringResource(
+                                                if (waiting == LocalModelDownload.NetState.METERED) {
+                                                    R.string.llm_wait_wifi
+                                                } else {
+                                                    R.string.llm_wait_offline
+                                                },
+                                            )
+                                        } else {
+                                            val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                                prog?.second
+                                            } else {
+                                                a.sizeBytes.takeIf { it > 0 }
+                                            }
+                                            val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                                prog?.first ?: 0L
+                                            } else {
+                                                llmBytesOf(a.id)
+                                            }
+                                            if (total != null && total > 0) {
                                                 stringResource(
-                                                    if (waiting == LocalModelDownload.NetState.METERED) {
-                                                        R.string.llm_wait_wifi
-                                                    } else {
-                                                        R.string.llm_wait_offline
-                                                    },
+                                                    R.string.local_downloading_mb,
+                                                    a.id,
+                                                    received / 1_000_000,
+                                                    total / 1_000_000,
                                                 )
                                             } else {
-                                                val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                                    prog?.second
-                                                } else {
-                                                    a.sizeBytes.takeIf { it > 0 }
-                                                }
-                                                val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                                    prog?.first ?: 0L
-                                                } else {
-                                                    llmBytesOf(a.id)
-                                                }
-                                                if (total != null && total > 0) {
-                                                    stringResource(
-                                                        R.string.local_downloading_mb,
-                                                        a.id,
-                                                        received / 1_000_000,
-                                                        total / 1_000_000,
-                                                    )
-                                                } else {
-                                                    stringResource(
-                                                        R.string.local_downloading,
-                                                        a.id,
-                                                    )
-                                                }
+                                                stringResource(
+                                                    R.string.local_downloading,
+                                                    a.id,
+                                                )
                                             }
                                         }
-                                        LocalModelDownload.RowState.FAILED ->
-                                            stringResource(
-                                                R.string.local_download_failed,
-                                                llmDlErr[a.id] ?: "failed",
-                                            )
-                                        LocalModelDownload.RowState.MISSING ->
-                                            stringResource(R.string.local_pack_missing)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (row == LocalModelDownload.RowState.PRESENT) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                                )
-                            }
+                                    }
+                                    LocalModelDownload.RowState.FAILED ->
+                                        stringResource(
+                                            R.string.local_download_failed,
+                                            llmDlErr[a.id] ?: "failed",
+                                        )
+                                    LocalModelDownload.RowState.MISSING ->
+                                        stringResource(R.string.local_pack_missing)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = modelStateColor(row),
+                            )
+                        }
+                        // Keep-warm policy (per-asset resident engine slot).
+                        if (row == LocalModelDownload.RowState.PRESENT) Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                stringResource(
-                                    R.string.llm_pack_dest,
-                                    llmTaskFileFor(filesDir, a).absolutePath,
-                                ),
+                                stringResource(R.string.keep_label),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            // Keep-warm policy (per-asset resident engine slot).
+                            Spacer(Modifier.width(8.dp))
+                            KeepDropdown(
+                                LocalKeepWarm.readKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_LLM,
+                                    a.id,
+                                    LocalKeepWarm.LLM_DEFAULT,
+                                ),
+                            ) { picked ->
+                                LocalKeepWarm.writeKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_LLM,
+                                    a.id,
+                                    picked,
+                                )
+                                if (picked == LocalKeepWarm.IMMEDIATE) {
+                                    try {
+                                        LocalLlmManager.dropCachedLlm(
+                                            llmTaskFileFor(filesDir, a),
+                                        )
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                version++
+                            }
+                        }
+                        // Thinking switch (models with a thinking mode).
+                        if (a.thinking && row == LocalModelDownload.RowState.PRESENT) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    stringResource(R.string.keep_label),
+                                    stringResource(R.string.think_label),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                KeepDropdown(
-                                    LocalKeepWarm.readKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_LLM,
-                                        a.id,
-                                        LocalKeepWarm.LLM_DEFAULT,
-                                    ),
+                                ThinkDropdown(
+                                    LocalKeepWarm.readThinkBudget(statePrefs, a.id),
                                 ) { picked ->
-                                    LocalKeepWarm.writeKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_LLM,
-                                        a.id,
-                                        picked,
-                                    )
-                                    if (picked == LocalKeepWarm.IMMEDIATE) {
-                                        try {
-                                            LocalLlmManager.dropCachedLlm(
-                                                llmTaskFileFor(filesDir, a),
-                                            )
-                                        } catch (_: Exception) {
-                                        }
-                                    }
+                                    LocalKeepWarm.writeThinkBudget(statePrefs, a.id, picked)
                                     version++
                                 }
                             }
-                            // Thinking switch (models with a thinking mode).
-                            if (a.thinking) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        stringResource(R.string.think_label),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    ThinkDropdown(
-                                        LocalKeepWarm.readThinkBudget(statePrefs, a.id),
-                                    ) { picked ->
-                                        LocalKeepWarm.writeThinkBudget(statePrefs, a.id, picked)
-                                        version++
+                        }
+                        if (row == LocalModelDownload.RowState.DOWNLOADING ||
+                            row == LocalModelDownload.RowState.INCOMPLETE ||
+                            row == LocalModelDownload.RowState.CHECKING
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            val frac = if (row == LocalModelDownload.RowState.CHECKING) {
+                                null
+                            } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                LocalModelDownload.progressFraction(
+                                    prog?.first ?: 0L, prog?.second,
+                                )
+                            } else {
+                                LocalModelDownload.progressFraction(
+                                    llmBytesOf(a.id),
+                                    a.sizeBytes.takeIf { it > 0 },
+                                )
+                            }
+                            if (frac != null) {
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!llmRunner) {
+                                // No runtime: no Download offered (could never
+                                // run) — full-APK pointer instead.
+                                Text(
+                                    stringResource(localUnavailableRes()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            } else when (row) {
+                                LocalModelDownload.RowState.DOWNLOADING -> {
+                                    // Constraint-blocked with zero bytes:
+                                    // offer explicit metered consent + a
+                                    // visible Cancel (the row otherwise
+                                    // has neither while stalled).
+                                    val waiting = netState?.takeIf {
+                                        LocalModelDownload.needsWaiting(prog?.first, it)
                                     }
-                                }
-                            }
-                            if (row == LocalModelDownload.RowState.DOWNLOADING ||
-                                row == LocalModelDownload.RowState.INCOMPLETE ||
-                                row == LocalModelDownload.RowState.CHECKING
-                            ) {
-                                Spacer(Modifier.height(4.dp))
-                                val frac = if (row == LocalModelDownload.RowState.CHECKING) {
-                                    null
-                                } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                    LocalModelDownload.progressFraction(
-                                        prog?.first ?: 0L, prog?.second,
-                                    )
-                                } else {
-                                    LocalModelDownload.progressFraction(
-                                        llmBytesOf(a.id),
-                                        a.sizeBytes.takeIf { it > 0 },
-                                    )
-                                }
-                                if (frac != null) {
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!llmRunner) {
-                                    // No runtime: no Download offered (could never
-                                    // run) — full-APK pointer instead.
-                                    Text(
-                                        stringResource(localUnavailableRes()),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else when (row) {
-                                    LocalModelDownload.RowState.DOWNLOADING -> {
-                                        // Constraint-blocked with zero bytes:
-                                        // offer explicit metered consent + a
-                                        // visible Cancel (the row otherwise
-                                        // has neither while stalled).
-                                        val waiting = netState?.takeIf {
-                                            LocalModelDownload.needsWaiting(prog?.first, it)
-                                        }
-                                        if (waiting == LocalModelDownload.NetState.METERED) {
-                                            OutlinedButton(
-                                                enabled = !noPin,
-                                                onClick = { startLlmDownloadMetered(a) },
-                                            ) {
-                                                Text(
-                                                    stringResource(
-                                                        R.string.llm_use_metered,
-                                                        (a.sizeBytes / 1_000_000).toString(),
-                                                    ),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        TextButton(onClick = {
-                                            ModelDownloadManager.cancel(
-                                                this@MainActivity,
-                                                ModelDownloadSchedule.KIND_LLM,
-                                                a.id,
+                                    if (waiting == LocalModelDownload.NetState.METERED) {
+                                        OutlinedButton(
+                                            enabled = !noPin,
+                                            onClick = { startLlmDownloadMetered(a) },
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    R.string.llm_use_metered,
+                                                    (a.sizeBytes / 1_000_000).toString(),
+                                                ),
                                             )
-                                        }) {
-                                            Text(stringResource(R.string.action_cancel))
-                                        }
-                                    }
-                                    LocalModelDownload.RowState.CHECKING -> {}
-                                    LocalModelDownload.RowState.FAILED -> {
-                                        OutlinedButton(
-                                            enabled = !noPin,
-                                            onClick = { startLlmDownload(a) },
-                                        ) {
-                                            Text(stringResource(R.string.action_retry))
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { llmDeleteConfirm = a.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
                                     }
-                                    LocalModelDownload.RowState.INCOMPLETE -> {
-                                        // Interrupted file: Resume re-downloads
-                                        // (verified bytes are skipped).
-                                        OutlinedButton(
-                                            enabled = !noPin,
-                                            onClick = { startLlmDownload(a) },
-                                        ) {
-                                            Text(stringResource(R.string.local_resume))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { llmDeleteConfirm = a.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                    TextButton(onClick = {
+                                        ModelDownloadManager.cancel(
+                                            this@MainActivity,
+                                            ModelDownloadSchedule.KIND_LLM,
+                                            a.id,
+                                        )
+                                    }) {
+                                        Text(stringResource(R.string.action_cancel))
                                     }
-                                    LocalModelDownload.RowState.PRESENT,
-                                    LocalModelDownload.RowState.MISMATCH,
-                                    -> {
-                                        if (row == LocalModelDownload.RowState.MISMATCH) {
-                                            OutlinedButton(
-                                                enabled = !noPin,
-                                                onClick = { startLlmDownload(a) },
-                                            ) {
-                                                Text(stringResource(R.string.local_download))
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        TextButton(onClick = { llmDeleteConfirm = a.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                }
+                                LocalModelDownload.RowState.CHECKING -> {}
+                                LocalModelDownload.RowState.FAILED -> {
+                                    OutlinedButton(
+                                        enabled = !noPin,
+                                        onClick = { startLlmDownload(a) },
+                                    ) {
+                                        Text(stringResource(R.string.action_retry))
                                     }
-                                    LocalModelDownload.RowState.MISSING -> {
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { llmDeleteConfirm = a.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.INCOMPLETE -> {
+                                    // Interrupted file: Resume re-downloads
+                                    // (verified bytes are skipped).
+                                    OutlinedButton(
+                                        enabled = !noPin,
+                                        onClick = { startLlmDownload(a) },
+                                    ) {
+                                        Text(stringResource(R.string.local_resume))
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { llmDeleteConfirm = a.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.PRESENT,
+                                LocalModelDownload.RowState.MISMATCH,
+                                -> {
+                                    if (row == LocalModelDownload.RowState.MISMATCH) {
                                         OutlinedButton(
                                             enabled = !noPin,
                                             onClick = { startLlmDownload(a) },
                                         ) {
                                             Text(stringResource(R.string.local_download))
                                         }
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    TextButton(onClick = { llmDeleteConfirm = a.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.MISSING -> {
+                                    OutlinedButton(
+                                        enabled = !noPin,
+                                        onClick = { startLlmDownload(a) },
+                                    ) {
+                                        Text(stringResource(R.string.local_download))
                                     }
                                 }
                             }

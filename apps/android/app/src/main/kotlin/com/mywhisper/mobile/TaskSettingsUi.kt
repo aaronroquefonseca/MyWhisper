@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
@@ -64,11 +65,14 @@ internal fun TaskPage(content: @Composable ColumnScope.() -> Unit) {
  * [ToggleSetting]) go straight in and reach the card's edges; anything else goes in a [SettingsBlock].
  */
 @Composable
-internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String? = null, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
     if (title == null) Spacer(Modifier.height(12.dp))
     else Text(title, Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 20.dp, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    SettingsCard(content = content)
+    SettingsCard {
+        if (help != null) HelpText(help, Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp, bottom = 4.dp))
+        content()
+    }
 }
 
 @Composable
@@ -82,6 +86,16 @@ internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable Co
 @Composable
 internal fun SettingsBlock(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_MARGIN, vertical = 12.dp), content = content)
+}
+
+/** The one way to add something to a list. */
+@Composable
+internal fun AddButton(label: String, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+        Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(label)
+    }
 }
 
 /** Explains a setting or a group. */
@@ -130,11 +144,9 @@ internal fun availableProviderKinds(kinds: List<String>, localSupported: Boolean
 
 @Composable
 internal fun LocalUnavailableNote() {
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.stt_models_title)) },
-        supportingContent = { Text(stringResource(localUnavailableRes())) },
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    SettingsGroup(stringResource(R.string.stt_models_title)) {
+        SettingsBlock { HelpText(stringResource(localUnavailableRes())) }
+    }
 }
 
 /** Long lists stay inside a bounded, searchable dialog, clear of system bars. */
