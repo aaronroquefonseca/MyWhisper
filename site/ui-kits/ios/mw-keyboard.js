@@ -5,7 +5,10 @@
   const k = MwKeyboard.mount(el);
   k.setState('idle' | 'recording' | 'processing')
   k.words(['The', 'I', "I'm"])     suggestions
+  k.shift(true | false)            capital or small letters
+  k.swipe('word')                  draws the swipe over the letters; resolves at the end
   k.playLevels(levels, fps) / k.setBars([11 x 0..1]) / k.stop()
+  The layout follows opts.lang or the page language: 'en' or 'es'.
 */
 (function () {
   var W = 402, PAD = 6, GAP = 6, ROW = 43, STEP = 55, TOP = 42;
@@ -34,9 +37,36 @@
       return html;
     }).join('');
   }
-  function letters(text) { return text.split('').map(function (t) { return { t: t }; }); }
+  function letters(text) { return text.split('').map(function (t) { return { t: t, c: 'letter' }; }); }
 
-  function mount(root) {
+  // Swipe trail (KeyboardViewController drawSwipeTrail): the last 0.2 s of the finger, two rounds
+  // of corner cutting, a ribbon that tapers to nothing at the tail and is 7 pt wide at the finger.
+  function ribbon(line) {
+    for (var round = 0; round < 2 && line.length > 2; round++) {
+      var next = [line[0]];
+      for (var i = 0; i < line.length - 1; i++) {
+        var a = line[i], b = line[i + 1];
+        next.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]);
+      }
+      next.push(line[line.length - 1]);
+      line = next;
+    }
+    if (line.length < 2) return '';
+    var lengths = [0], left = [], right = [], end = line[line.length - 1];
+    for (var j = 1; j < line.length; j++) lengths.push(lengths[j - 1] + Math.hypot(line[j][0] - line[j - 1][0], line[j][1] - line[j - 1][1]));
+    var total = Math.max(lengths[lengths.length - 1], 1);
+    line.forEach(function (p, n) {
+      var from = line[Math.max(n - 1, 0)], to = line[Math.min(n + 1, line.length - 1)];
+      var length = Math.max(Math.hypot(to[0] - from[0], to[1] - from[1]), .001), half = 3.5 * lengths[n] / total;
+      var x = -(to[1] - from[1]) / length * half, y = (to[0] - from[0]) / length * half;
+      left.push((p[0] + x).toFixed(2) + ' ' + (p[1] + y).toFixed(2));
+      right.unshift((p[0] - x).toFixed(2) + ' ' + (p[1] - y).toFixed(2));
+    });
+    return 'M' + left.concat(right).join('L') + 'ZM' + (end[0] - 3.5) + ' ' + end[1] + 'a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0Z';
+  }
+
+  function mount(root, opts) {
+    var spanish = (opts && opts.lang || document.documentElement.lang) === 'es';
     root.classList.add('mw-keyboard');
     root.innerHTML =
       '<span class="mwk-words"><span></span><span></span><span></span></span>' +
@@ -45,10 +75,16 @@
       '<span class="mwk-face mwk-mic"><span class="mark">' + MwFloat.MARK + '</span><span class="check">' + icon(ICONS.check) +
       '</span><span class="dots">' + icon(ICONS.dots) + '</span></span>' +
       row(0, letters('QWERTYUIOP'), 0) +
-      row(1, letters('ASDFGHJKL'), 0.5) +
+      row(1, letters(spanish ? 'ASDFGHJKLÑ' : 'ASDFGHJKL'), spanish ? 0 : 0.5) +
       row(2, [{ i: 'shift', w: 1.35, c: 'special shift' }].concat(letters('ZXCVBNM'), [{ i: 'back', w: 1.35, c: 'special' }]), 0) +
-      row(3, [{ t: '123', w: 1.15, c: 'special' }, { i: 'smile', c: 'special' }, { t: '\u2039  English  \u203a', w: 4.6, c: 'space' }, { i: 'enter', w: 2.1, c: 'special' }], 0);
+      row(3, [{ t: '123', w: 1.15, c: 'special' }, { i: 'smile', c: 'special' }, { t: '\u2039  ' + (spanish ? 'Español' : 'English') + '  \u203a', w: 4.6, c: 'space' }, { i: 'enter', w: 2.1, c: 'special' }], 0) +
+      '<svg class="mwk-trail" viewBox="0 0 402 250" aria-hidden="true"><path/></svg>';
     var wave = root.querySelector('.mwk-bars path'), slots = root.querySelectorAll('.mwk-words span');
+    var trail = root.querySelector('.mwk-trail'), centers = {};
+    root.querySelectorAll('.letter').forEach(function (key) {
+      var at = function (name) { return parseFloat(key.style.getPropertyValue(name)); };
+      centers[key.textContent.toLowerCase()] = [at('--x') + at('--w') / 2, at('--y') + ROW / 2];
+    });
     var bloom = new MwFloat.Bloom(7), player = 0, raf = 0, last = 0;
 
     // KeyboardBarsView: 2..18 pt half height, capped by its 24 pt view.
@@ -68,6 +104,28 @@
         root.dataset.state = state;
       },
       words: function (list) { slots.forEach(function (slot, i) { slot.textContent = list[i] || ''; }); },
+      shift: function (on) { root.dataset.shift = on ? 'on' : 'off'; },
+      swipe: function (word) {
+        var stops = word.toLowerCase().split('').map(function (c) { return centers[c]; });
+        var points = [], begin = performance.now(), leg = 0, legStart = 0;
+        // A finger slows down at each letter; longer moves take longer.
+        function time(n) { return 90 + 1.1 * Math.hypot(stops[n + 1][0] - stops[n][0], stops[n + 1][1] - stops[n][1]); }
+        trail.classList.remove('gone');
+        return new Promise(function (resolve) {
+          requestAnimationFrame(function step(now) {
+            var t = now - begin;
+            while (leg < stops.length - 1 && t - legStart > time(leg)) { legStart += time(leg); leg++; }
+            var done = leg >= stops.length - 1, p = done ? 1 : Math.max(0, (t - legStart) / time(leg));
+            var ease = .5 * p + .5 * p * p * (3 - 2 * p), a = stops[leg], b = stops[done ? leg : leg + 1];
+            points.push([a[0] + (b[0] - a[0]) * ease, a[1] + (b[1] - a[1]) * ease, now]);
+            points = points.filter(function (q) { return now - q[2] <= 200; });
+            trail.firstChild.setAttribute('d', ribbon(points));
+            if (!done) return requestAnimationFrame(step);
+            trail.classList.add('gone');
+            resolve();
+          });
+        });
+      },
       setBars: draw,
       playLevels: function (levels, fps) {
         api.stop();
@@ -78,7 +136,8 @@
       },
       stop: function () { clearInterval(player); cancelAnimationFrame(raf); }
     };
-    api.words(['I', 'The', 'I\u2019m']);
+    api.words(spanish ? ['El', 'La', 'No'] : ['I', 'The', 'I\u2019m']);
+    api.shift(true);
     api.setState('idle');
     return api;
   }

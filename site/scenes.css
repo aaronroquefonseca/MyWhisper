@@ -29,8 +29,13 @@
 .scene.iphone .ph { --su: calc(100cqw / 402); }
 .an-head { --su: calc(100cqw / 411.4286); position: absolute; z-index: 1; inset: 0 0 auto; height: calc(64 * var(--su)); padding: calc(10 * var(--su)) calc(16 * var(--su)) 0; display: flex; align-items: center; gap: calc(14 * var(--su));
   background: #1f2123; color: #e2e2e9; font: 400 calc(18 * var(--su))/1 'Google Sans', Roboto, system-ui, sans-serif; }
+/* The demo's buttons, over the drawn ones: 6 dp larger than the button, and 48 dp for the X. */
+.try-main, .try-discard { position: absolute; border: 0; padding: 0; background: none; cursor: pointer; border-radius: calc(18 * var(--su)); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.try-main { inset: calc(-6 * var(--su)); }
+.try-discard { right: calc(120 * var(--su)); top: 0; width: calc(52 * var(--su)); height: calc(52 * var(--su)); }
+.try-main:focus-visible, .try-discard:focus-visible { outline: 3px solid var(--cyan); outline-offset: 0; }
 .an-head svg { width: calc(22 * var(--su)); fill: currentColor; }
-.an-head i { width: calc(36 * var(--su)); height: calc(36 * var(--su)); border-radius: 50%; background: #ff63b8; }
+.an-head i { width: calc(36 * var(--su)); height: calc(36 * var(--su)); border-radius: 50%; background: #6b57a8; color: #fff; display: grid; place-items: center; font-style: normal; font-weight: 500; }
 .an-head b { flex: 1; font-weight: 400; }
 .ip-head { --su: calc(100cqw / 402); position: absolute; inset: 0 0 auto; height: calc(100 * var(--su)); border-bottom: 1px solid #dcdce0; background: #f8f8f9; display: grid; justify-items: center; align-content: center; gap: calc(3 * var(--su)); padding-top: calc(12 * var(--su)); font-size: calc(12 * var(--su)) !important; }
 .ip-head svg { position: absolute; left: calc(12 * var(--su)); top: calc(40 * var(--su)); width: calc(26 * var(--su)); fill: none; stroke: #0a7aff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -38,7 +43,7 @@
 .an-chat { position: relative; aspect-ratio: 1080 / 582; }
 .an-chat .mw-chat { position: absolute; inset: 0; overflow: visible; }
 /* Scrolled up behind the header, so the button doesn't cover the message. */
-.an-chat .mc-scroll { translate: 0 calc((var(--lift) + 74) * -1 * var(--dp)); }
+.an-chat .mc-scroll { translate: 0 calc((var(--lift) + 62) * -1 * var(--dp)); }
 /* The app docks the button at (983.5, 280.5) px of the 1080 px wide capture. */
 .an-chat .mw-float { position: absolute; left: 91.06%; top: 48.2%; translate: -50% -50%; --mw-dp: var(--su); }
 /* Gboard, measured from docs/screenshots/pill-ready.png (1.3125 px per dp) */

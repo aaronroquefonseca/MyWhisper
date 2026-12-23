@@ -6,10 +6,14 @@
   <title>MyWhisper | Open-source dictation for Linux, Android and iPhone</title>
   <meta name="description" content="Free, open-source dictation for Linux, Android and iPhone. Sync your dictionary, snippets and history directly between devices without an account.">
   <link rel="canonical" href="https://aaronroquefonseca.github.io/MyWhisper/">
+  <link rel="alternate" hreflang="en" href="https://aaronroquefonseca.github.io/MyWhisper/">
+  <link rel="alternate" hreflang="es" href="https://aaronroquefonseca.github.io/MyWhisper/es/">
+  <link rel="alternate" hreflang="x-default" href="https://aaronroquefonseca.github.io/MyWhisper/">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a1118">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <meta property="og:locale" content="en_US">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="MyWhisper">
   <meta property="og:title" content="MyWhisper types what you say in any app">
@@ -40,6 +44,7 @@
     <a href="#sync">Sync</a>
     <a href="#transcription">Transcription</a>
     <a href="#features">Features</a>
+    <a class="lang" href="es/" lang="es" hreflang="es">Español</a>
     <a class="button small" href="#download">Download</a>
   </nav>
 </header>
@@ -65,14 +70,30 @@
       <p class="combo" aria-hidden="true"></p>
       <p>Pick any key or combination. Hold it while you speak and release to insert the text. Or tap once to start and again to stop.</p>
     </article>
-    <article class="tile phone-tile">
-      <div><h2>Android</h2><p>Tap the floating microphone beside your usual keyboard. Speak, then tap the checkmark to insert the text.</p></div>
-      <div class="phone" data-scene="android" role="img" aria-label="On Android, a floating button records a reply above the usual keyboard"></div>
+    <article class="tile about">
+      <h2>Android</h2>
+      <p>Tap the floating microphone beside your usual keyboard. Speak, then tap the checkmark to insert the text.</p>
+      <ul class="points">
+        <li><h3>Hold to talk</h3><p>Release to insert the text. Slide up to keep recording hands free or down to cancel.</p></li>
+        <li><h3>Make room</h3><p>Drag the button where you want it. It can shrink to a dot between dictations and still respond to taps.</p></li>
+        <li><h3>Switch text fields</h3><p>Keep talking as you switch fields. MyWhisper inserts the text wherever the cursor is when transcription finishes.</p></li>
+      </ul>
     </article>
-    <article class="tile phone-tile">
-      <div><h2>iPhone</h2><p>Switch to the MyWhisper keyboard and tap the microphone key to dictate. The keyboard also supports swipe typing.</p></div>
-      <div class="phone" data-scene="iphone" role="img" aria-label="On iPhone, the MyWhisper keyboard records a reply with its microphone key"></div>
+    <div class="tile stage">
+      <div class="try"><h3>Try the Android button</h3><p class="status" role="status"></p><p class="note">This demo uses sample text and leaves your microphone off.</p></div>
+      <div class="phone" data-scene="android"></div>
+    </div>
+    <article class="tile about iphone-about">
+      <h2>iPhone</h2>
+      <p>Switch to the MyWhisper keyboard. Tap the microphone or hold it while you speak. Slide up to keep recording or down to cancel.</p>
+      <ul class="points">
+        <li><h3>Swipe to type</h3><p>Slide your finger from letter to letter to type a word. The keyboard also offers suggestions and autocorrection.</p></li>
+        <li><h3>Switch languages</h3><p>Swipe between English and Spanish layouts. You can also add a number row and search for emoji.</p></li>
+      </ul>
     </article>
+    <div class="tile stage iphone-stage">
+      <div class="phone" data-scene="iphone" role="img" aria-label="On iPhone, the MyWhisper keyboard types a message by voice, then another one by swiping"></div>
+    </div>
     <button class="pause" id="pause" type="button" hidden>Pause animation</button>
   </section>
 

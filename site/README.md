@@ -1,6 +1,8 @@
 # Landing website
 
-Static page: plain HTML, CSS and a little JavaScript, no build step. All paths are
+Static page in English (`index.html`) and Spanish (`es/index.html`): plain HTML, CSS
+and a little JavaScript, no build step. Both share every other file. Change text in
+both pages; text inside the live scenes is in `TEXT` at the top of `scenes.js`. All paths are
 relative, so the page works at
 `https://aaronroquefonseca.github.io/MyWhisper/`.
 
@@ -29,16 +31,19 @@ cached files from two versions.
 
 ```
 site/
-├── index.html
+├── index.html                   English
+├── es/index.html                Spanish, same structure
 ├── style.css                    page layout
 ├── scenes.{css,js}              live desktop, Android and iPhone scenes, played in turn;
-│                                the shortcut keys change on every desktop turn
+│                                the shortcut keys change on every desktop turn, and
+│                                visitors can press the Android button themselves
 ├── ui-kits/
 │   ├── android/                 Android UI kit (gallery: ui-kits/android/)
 │   │   ├── mw-float.{css,js}    floating button and recording bar
 │   │   └── mw-chat.css          messaging app backdrop (markup: #mwChat in index.html)
 │   ├── ios/
-│   │   └── mw-keyboard.{css,js} keyboard with its microphone key (uses MwFloat.Bloom)
+│   │   └── mw-keyboard.{css,js} keyboard with its microphone key and swipe typing,
+│   │                            English and Spanish layouts (uses MwFloat.Bloom)
 │   └── linux/
 │       └── mw-pill.{css,js}     recording pill (uses MwFloat.Bloom)
 └── assets/
@@ -48,7 +53,8 @@ site/
     ├── fonts/                   the four fonts, their CSS and licence
     └── shots/                   crops of real screens: `linux-*` from the `ui_preview`
                                  example, `android-dictionary` from an emulator. The two
-                                 dictionaries must list the same words.
+                                 dictionaries must list the same words. `*.es.webp` are
+                                 the same screens in Spanish.
 ```
 
 `mw-chat.css` is a web rebuild of a Google Messages capture (1080×582 px at

@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
       # New URLs per release, so browsers never mix cached files from two versions.
-      - run: sed -Ei "s/((href|src)=\"[^\":]+\.(css|js))\"/\1?v=${GITHUB_SHA::8}\"/g" site/index.html
+      - run: sed -Ei "s/((href|src)=\"[^\":]+\.(css|js))\"/\1?v=${GITHUB_SHA::8}\"/g" site/index.html site/es/index.html
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
