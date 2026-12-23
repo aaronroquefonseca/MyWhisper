@@ -136,14 +136,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(SttChain.canAddLocal([]))
     }
 
-    func testSttGeminiDetection() {
-        XCTAssertTrue(sttEntry(id: "g", kind: .cloud, provider: "Gemini").isGemini)
-        XCTAssertTrue(sttEntry(id: "g", kind: .cloud, provider: "  gemini ").isGemini)
-        XCTAssertFalse(sttEntry(id: "o", kind: .cloud, provider: "OpenAI").isGemini)
-        XCTAssertFalse(sttEntry(id: "l", kind: .local).isGemini)
-        XCTAssertFalse(sttEntry(id: "s", kind: .selfHosted).isGemini)
-    }
-
     // MARK: - Cleanup schema golden (desktop serde shape)
 
     func testCleanupSchemaKeysExact() {

@@ -94,8 +94,6 @@ struct SttEntryForm: View {
                         LabeledField(label: "Base URL", text: $url, prompt: "Vendor default", isURL: true)
                     } header: {
                         Text("Provider")
-                    } footer: {
-                        if provider == "Gemini" { Text(geminiUnsupportedCopy) }
                     }
                 }
                 if kind != .local {

@@ -4081,13 +4081,6 @@ class MainActivity : ComponentActivity() {
                             listOf("OpenAI", "Groq", "Mistral", "Deepgram", "Gemini")) {
                             provider = it
                         }
-                        if (provider == "Gemini") {
-                            Text(
-                                stringResource(R.string.stt_gemini_note),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
                     }
                     if (!isLocalKind) {
                         OutlinedTextField(value = url, onValueChange = { url = it; draftResult = null },

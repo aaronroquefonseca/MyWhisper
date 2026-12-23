@@ -44,6 +44,5 @@ it. The key is reserved for optional SQLCipher
 - Streaming partials (sherpa WS online pump while held).
 - Optional SQLCipher on Android (needs vendored OpenSSL; currently
   plaintext `bundled`), tracked in #111.
-- Gemini cloud STT.
 - Foreground service for always-on sync (currently runs while the app
   or IME process lives, plus manual/auto rounds).

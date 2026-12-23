@@ -212,7 +212,6 @@
     <string name="stt_streaming">Streaming (ws servers)</string>
     <string name="stt_streaming_note">http(s) URLs always use request/response; ws(s) URLs use the sherpa-onnx streaming protocol.</string>
     <string name="stt_enabled">Enabled</string>
-    <string name="stt_gemini_note">Gemini speech is not implemented in this build yet.</string>
     <string name="stt_dialog_title">Speech service</string>
 
     <!-- Cleanup -->

@@ -9,8 +9,6 @@ import SwiftUI
 /// - `Local` without its verified model pack is skipped in favor of the
 ///   server chain — the row stays, with a Why-dialog (same copy as
 ///   `localSkippedCopy` in `Transcription.swift`).
-/// - Cloud `Gemini` speech is unimplemented — the row stays, with a
-///   Why-dialog (`geminiUnsupportedCopy`).
 /// - Reorder is up/down buttons; drag deferred (no `EditMode` yet).
 /// - Delete guard: the last remaining row cannot be removed (disable it
 ///   instead) — the chain must keep at least one row; every other delete
@@ -99,11 +97,6 @@ struct SttChainEntry: Equatable, Identifiable {
     }
 
     var isLocal: Bool { kind == .local }
-
-    /// Cloud Gemini rows never run (see `mapSttError` gemini branch).
-    var isGemini: Bool {
-        kind == .cloud && provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "gemini"
-    }
 }
 
 /// Pure chain helpers (no bridge — unit-tested in SettingsTests).
@@ -451,9 +444,6 @@ private struct SttRow: View {
             if entry.isLocal {
                 Button("Why skipped?") { onWhy(localSkippedCopy) }
             }
-            if entry.isGemini {
-                Button("Why unsupported?") { onWhy(geminiUnsupportedCopy) }
-            }
         }
     }
 }
@@ -462,6 +452,6 @@ private struct SttRow: View {
     SttSettingsView(store: SttSettingsStore(entries: [
         SttChainEntry(id: "a", name: "Local", kind: .local, enabled: true, provider: "", url: "", model: "", apiKey: ""),
         SttChain.selfHostedEntry(url: "http://192.168.1.10:8000", model: "whisper"),
-        SttChain.cloudEntry(provider: "Gemini", model: "gemini-2.0-flash")
+        SttChain.cloudEntry(provider: "Gemini", model: "gemini-3.8-flash")
     ]))
 }

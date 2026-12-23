@@ -350,7 +350,7 @@ fn cloud_plan_for(provider: &str, model: &str, key: &str, lang: &str) -> Result<
 fn default_cloud_model(provider: &str) -> String {
     match provider {
         "Deepgram" => "nova-3".to_string(),
-        "Gemini" => "gemini-2.0-flash".to_string(),
+        "Gemini" => "gemini-3.8-flash".to_string(),
         "Mistral" => "voxtral-mini-latest".to_string(),
         "Groq" => "whisper-large-v3-turbo".to_string(),
         _ => "whisper-1".to_string(),

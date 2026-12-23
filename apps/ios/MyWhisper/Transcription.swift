@@ -49,8 +49,6 @@ enum SttFailureCategory: Equatable {
     case server
     /// Chain has no usable remote entry (Local-only or unconfigured).
     case localSkipped
-    /// Gemini cloud STT: explicitly unimplemented.
-    case geminiUnsupported
 }
 
 /// A mapped failure: machine category + user string + raw core text.
@@ -69,12 +67,6 @@ let localSkippedCopy = "Local on-device speech is experimental and off by defaul
 /// Spanish twin (Android values-es `stt_chain_sub` skip clause).
 let localSkippedCopyEs = "La voz local es experimental y está apagada por defecto — "
     + "sin su pack verificado la entrada se omite y se usa la cadena del servidor."
-
-/// Same user-facing copy as Android `stt_gemini_note`.
-let geminiUnsupportedCopy = "Gemini speech is not implemented in this build yet."
-
-/// Spanish twin (Android values-es `stt_gemini_note`).
-let geminiUnsupportedCopyEs = "La voz de Gemini aún no está disponible en esta versión."
 
 /// Empty-state hint for genuine stop-with-silence (not an error).
 let silenceEmptyCopy = "No speech captured — try again."
@@ -95,7 +87,6 @@ struct SttStrings: Equatable {
     let tryAgain: String
     let emptyHint: String
     let localSkipped: String
-    let geminiUnsupported: String
 
     static let english = SttStrings(
         transcribing: "Transcribing…",
@@ -104,8 +95,7 @@ struct SttStrings: Equatable {
         retry: "Retry",
         tryAgain: "Try again",
         emptyHint: silenceEmptyCopy,
-        localSkipped: localSkippedCopy,
-        geminiUnsupported: geminiUnsupportedCopy
+        localSkipped: localSkippedCopy
     )
     static let spanish = SttStrings(
         transcribing: "Transcribiendo…",
@@ -114,8 +104,7 @@ struct SttStrings: Equatable {
         retry: "Reintentar",
         tryAgain: "Inténtalo de nuevo",
         emptyHint: silenceEmptyCopyEs,
-        localSkipped: localSkippedCopyEs,
-        geminiUnsupported: geminiUnsupportedCopyEs
+        localSkipped: localSkippedCopyEs
     )
 
     /// `languageCode` is `Locale.current.languageCode` at call sites;
@@ -139,9 +128,6 @@ func mapSttError(_ raw: String, languageCode: String? = nil) -> SttFailure {
     let lower = raw.lowercased()
     if lower.contains("too short") || lower.contains("silence") || lower.contains("empty transcript") {
         return SttFailure(category: .routineDrop, userMessage: strings.emptyHint, raw: raw)
-    }
-    if lower.contains("gemini") {
-        return SttFailure(category: .geminiUnsupported, userMessage: strings.geminiUnsupported, raw: raw)
     }
     if lower.contains("no server stt configured")
         || lower.contains("on-device inference not supported")

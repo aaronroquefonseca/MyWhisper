@@ -214,7 +214,6 @@
     <string name="stt_streaming">Streaming (servidores ws)</string>
     <string name="stt_streaming_note">Las URL http(s) siempre usan petición/respuesta; las ws(s) usan el protocolo de streaming de sherpa-onnx.</string>
     <string name="stt_enabled">Activada</string>
-    <string name="stt_gemini_note">La voz de Gemini aún no está disponible en esta versión.</string>
     <string name="stt_dialog_title">Servicio de voz</string>
 
     <!-- Cleanup -->
