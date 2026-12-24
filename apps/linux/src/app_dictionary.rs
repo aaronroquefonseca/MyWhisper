@@ -502,8 +502,8 @@ fn scrolled_tab(content: &GtkBox) -> gtk4::ScrolledWindow {
 
 pub fn page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 16);
-    root.add_css_class("page");
-    let col = super::app::centered_column(&root, 860);
+    let col = super::app::centered_column(&root, super::app::COLUMN_WIDTH);
+    col.add_css_class("page");
     page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
     let devices = super::app::destination_list();
     devices.append(&super::app::devices_destination());

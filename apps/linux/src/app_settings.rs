@@ -53,15 +53,18 @@ fn section_box(title: &str, subtitle: &str) -> GtkBox {
     root
 }
 
+/// A heading with a card of rows below it. Rows are separated by lines;
+/// anything else in the card (notes, buttons) belongs to the row above.
 fn group(title: &str) -> (GtkBox, GtkBox) {
-    let card = GtkBox::new(Orientation::Vertical, 4);
-    card.add_css_class("card");
+    let card = GtkBox::new(Orientation::Vertical, 8);
     card.add_css_class("settings-group");
     let t = Label::new(Some(title));
     t.add_css_class("section-title");
     t.set_xalign(0.0);
     card.append(&t);
-    let rows = GtkBox::new(Orientation::Vertical, 14);
+    let rows = GtkBox::new(Orientation::Vertical, 0);
+    rows.add_css_class("card");
+    rows.add_css_class("settings-rows");
     card.append(&rows);
     (card, rows)
 }
@@ -70,7 +73,6 @@ fn append_collapsible(root: &GtkBox, card: &GtkBox, title: &str) -> gtk4::Expand
     if let Some(heading) = card.first_child() {
         card.remove(&heading);
     }
-    card.remove_css_class("card");
     card.remove_css_class("settings-group");
     card.add_css_class("expanded-content");
     let expander = gtk4::Expander::new(Some(title));
@@ -103,7 +105,12 @@ fn row(label: &str) -> (GtkBox, Label) {
                     &accessible_label.text(),
                 )]);
                 if let Some(entry) = control.downcast_ref::<Entry>() {
-                    entry.set_width_chars(12);
+                    entry.set_width_chars(6);
+                    // A field on its own takes the right half, so fields line up.
+                    row.set_homogeneous(
+                        row.last_child().as_ref() == Some(&control)
+                            && row.first_child() == control.prev_sibling(),
+                    );
                 }
             }
             child = control.next_sibling();
@@ -112,26 +119,28 @@ fn row(label: &str) -> (GtkBox, Label) {
     (b, l)
 }
 
-/// Buttons at the end of a row. They stack instead of overflowing when
+/// Several controls at the end of a row. They stack instead of overflowing when
 /// the window is narrow.
-fn row_actions(row: &GtkBox, buttons: &[&Button]) {
+fn row_actions(row: &GtkBox, controls: &[&gtk4::Widget]) {
     let actions = gtk4::FlowBox::new();
     actions.add_css_class("row-actions");
     actions.set_selection_mode(gtk4::SelectionMode::None);
-    actions.set_max_children_per_line(buttons.len() as u32);
+    actions.set_max_children_per_line(controls.len() as u32);
     actions.set_halign(gtk4::Align::End);
     actions.set_valign(gtk4::Align::Center);
     actions.set_column_spacing(6);
     actions.set_row_spacing(6);
-    for button in buttons {
+    for control in controls {
         let slot = gtk4::FlowBoxChild::new();
-        if let Some(label) = button.child().and_downcast::<Label>() {
+        if let Some(button) = control.downcast_ref::<Button>()
+            && let Some(label) = button.child().and_downcast::<Label>()
+        {
             label.set_wrap(true);
             label.set_justify(gtk4::Justification::Center);
         }
-        // The button takes the focus, not its slot.
+        // The control takes the focus, not its slot.
         slot.set_focusable(false);
-        slot.set_child(Some(*button));
+        slot.set_child(Some(*control));
         actions.append(&slot);
     }
     row.append(&actions);
@@ -3905,7 +3914,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         let (b, _) = row(tr("row.serverstatus"));
         let status = Label::new(None);
         status.set_xalign(0.0);
-        status.set_hexpand(true);
+        status.set_wrap(true);
         b.append(&status);
         let stop = Button::with_label(tr("action.stop"));
         {
@@ -3926,7 +3935,6 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                 }));
             });
         }
-        b.append(&stop);
         let cold = Button::with_label(tr("action.coldstart"));
         {
             let state = state.clone();
@@ -3938,7 +3946,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                 }));
             });
         }
-        b.append(&cold);
+        row_actions(&b, &[stop.upcast_ref(), cold.upcast_ref()]);
         rows.append(&b);
         (status, stop, cold)
     };
@@ -4573,10 +4581,8 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     }
     {
         let (b, _) = row(tr("row.keepalive"));
-        b.append(&keepalive_dd);
         let update_btn = Button::with_label(tr("action.updatenow"));
-        update_btn.set_valign(gtk4::Align::Center);
-        b.append(&update_btn);
+        row_actions(&b, &[keepalive_dd.upcast_ref(), update_btn.upcast_ref()]);
         ollama_box.append(&b);
         {
             let (b, _) = row(tr("row.thinking"));
@@ -4733,7 +4739,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     let list = GtkBox::new(Orientation::Vertical, 8);
     model_rows.append(&list);
     let cleanup_link = Button::with_label(tr("action.cleanupsettings"));
-    cleanup_link.add_css_class("flat");
+    cleanup_link.add_css_class("text-link");
     cleanup_link.set_halign(gtk4::Align::Start);
     cleanup_link.connect_clicked(|button| {
         super::app::navigate(button, "providers", "Text Cleanup");
@@ -5093,8 +5099,8 @@ fn open_prompt_editor(from: &Button, state: &Rc<AppState>, status: &Label, previ
     actions.append(&full_screen);
     content.append(&actions);
     let clamp = libadwaita::Clamp::new();
-    clamp.set_maximum_size(760);
-    clamp.set_tightening_threshold(760);
+    clamp.set_maximum_size(super::app::COLUMN_WIDTH);
+    clamp.set_tightening_threshold(super::app::COLUMN_WIDTH);
     clamp.set_vexpand(true);
     clamp.set_child(Some(&content));
     layout.append(&clamp);
@@ -5231,7 +5237,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
         list.connect_map(move |list| fill_cleanup_chain(list, &state));
     }
     let manage = Button::with_label(tr("action.managelm"));
-    manage.add_css_class("flat");
+    manage.add_css_class("text-link");
     manage.set_halign(gtk4::Align::Start);
     manage.connect_clicked(|button| {
         super::app::navigate(button, "providers", "Language Models");
@@ -5351,7 +5357,7 @@ fn privacy_page(state: &Rc<AppState>) -> GtkBox {
                 },
             );
         }
-        row_actions(&b, &[&open, &clear]);
+        row_actions(&b, &[open.upcast_ref(), clear.upcast_ref()]);
         rows.append(&b);
     }
     root.append(&card);
@@ -5685,7 +5691,7 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
             },
         );
     }
-    row_actions(&b, &[&open, &clear]);
+    row_actions(&b, &[open.upcast_ref(), clear.upcast_ref()]);
     rows.append(&b);
     root.append(&card);
 
@@ -5741,7 +5747,8 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
 
 fn scrolled_section(content: &GtkBox) -> gtk4::ScrolledWindow {
     let clamp = libadwaita::Clamp::new();
-    clamp.set_maximum_size(800);
+    clamp.set_maximum_size(super::app::COLUMN_WIDTH);
+    clamp.set_tightening_threshold(super::app::COLUMN_WIDTH);
     clamp.set_child(Some(content));
     let scrolled = gtk4::ScrolledWindow::new();
     scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
@@ -5755,7 +5762,7 @@ pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
     let header_slot = GtkBox::new(Orientation::Vertical, 0);
     header_slot.set_vexpand(false);
     // Same clamp and padding as the scrolled sections, so tabs line up with the cards.
-    let heading = super::app::centered_column(&header_slot, 800);
+    let heading = super::app::centered_column(&header_slot, super::app::COLUMN_WIDTH);
     heading.add_css_class("providers-header");
     super::app::page_heading(&heading, tr("nav.providers"), "");
 
@@ -5851,6 +5858,7 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
         ),
     ] {
         let group = GtkBox::new(Orientation::Vertical, 8);
+        group.add_css_class("settings-group");
         let label = Label::new(Some(title));
         label.add_css_class("section-title");
         label.set_xalign(0.0);

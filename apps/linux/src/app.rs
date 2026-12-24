@@ -145,6 +145,7 @@ const DARK_CSS: &str = r#"
 @define-color app_accent_fg #14274e;
 @define-color app_selection #293853;
 @define-color app_entry_bg #171a1d;
+@define-color app_switch_off #7b858f;
 @define-color app_entry_border #424b53;
 @define-color app_success #83d6a0;
 @define-color app_danger #ffa1aa;
@@ -466,6 +467,10 @@ pub fn update_button() -> Button {
     button
 }
 
+/// Every page is this wide at most, page padding included, so nothing
+/// moves sideways when you switch pages.
+pub const COLUMN_WIDTH: i32 = 760;
+
 /// Centered, width-capped content column: the reference look on wide
 /// windows (title included). An `AdwClamp` caps the width but shrinks
 /// on narrow windows instead of forcing a phantom horizontal
@@ -473,6 +478,8 @@ pub fn update_button() -> Button {
 pub fn centered_column(outer: &GtkBox, width: i32) -> GtkBox {
     let clamp = libadwaita::Clamp::new();
     clamp.set_maximum_size(width);
+    // Same number: the default eases in, which gives each page its own width.
+    clamp.set_tightening_threshold(width);
     clamp.set_hexpand(true);
     outer.append(&clamp);
     let col = GtkBox::new(Orientation::Vertical, 18);

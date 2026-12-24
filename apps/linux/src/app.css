@@ -12,6 +12,7 @@
 @define-color app_entry_border #cbd2dd;
 @define-color app_success #247344;
 @define-color app_danger #b32635;
+@define-color app_switch_off #868f9c;
 /* libadwaita's own surfaces (header bar, dialogs, menus) follow the palette.
    Desktop themes set them by color name and, since 1.6, by variable. */
 @define-color window_bg_color @app_bg;
@@ -62,21 +63,25 @@ label { color: @app_fg; }
 .page-title { color: @app_fg; font-size: 1.8em; font-weight: 700; }
 .providers-header { padding: 20px 20px 0; }
 .provider-page { padding-top: 12px; }
-.provider-page .settings-group { padding: 14px 16px; }
-.provider-page .settings-group > label { margin-bottom: 4px; }
 .speech-engine { padding: 12px; }
 .provider-tabs button:checked, .filter-pill:checked { background: @app_selection; border-color: @app_borders; }
 .provider-tabs button:checked label, .filter-pill:checked label { color: @app_accent; }
-.destinations { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
+.destinations { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; box-shadow: none; }
 .destinations row.activatable:hover { background: @app_selection; }
 .destinations .subtitle { color: @app_muted; opacity: 1; }
 .page-subtitle { color: @app_muted; font-size: 1em; }
-.card { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; background-clip: padding-box; padding: 18px; }
-.settings-group { padding: 18px 20px; }
-.settings-group > label { margin-bottom: 10px; }
-.settings-expander { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; padding: 16px 18px; }
-.settings-expander > title { color: @app_fg; font-weight: 600; min-height: 24px; }
-.expanded-content { padding: 18px 0 0; }
+.card { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; background-clip: padding-box; padding: 16px; box-shadow: none; }
+.settings-group { margin-top: 8px; }
+/* A card of rows: every row reaches the edges and has a line above it. */
+.settings-rows { padding: 0; }
+.settings-rows > .setting-row { padding: 9px 16px; }
+.settings-rows > .setting-row:not(:first-child) { border-top: 1px solid @app_borders; }
+.settings-rows > *:not(.setting-row) { margin: 0 16px 14px; }
+.settings-rows > *:not(.setting-row):first-child { margin-top: 14px; }
+.expanded-content > .settings-rows { background: transparent; border: none; border-radius: 0; }
+.settings-expander { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
+.settings-expander > box > title { color: @app_fg; font-weight: 600; min-height: 24px; padding: 15px 16px; }
+.expanded-content { border-top: 1px solid @app_borders; }
 .setting-row { min-height: 38px; }
 .setting-row > label { margin-right: 8px; }
 .section-title { color: @app_fg; font-size: 1.15em; font-weight: 700; }
@@ -96,7 +101,7 @@ label { color: @app_fg; }
 .raw-transcript { background: @app_bg; border-radius: 8px; padding: 12px; margin-top: 8px; }
 .empty-state { padding: 40px 24px; }
 .empty-state image { color: @app_muted; margin-bottom: 8px; }
-button { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 8px; padding: 7px 12px; min-height: 20px; box-shadow: none; }
+button { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 8px; padding: 0 12px; min-height: 34px; box-shadow: none; }
 button:hover { background: @app_sidebar; border-color: @app_entry_border; }
 button:active { background: @app_selection; }
 button.suggested-action { background: @app_accent; color: @app_accent_fg; border-color: @app_accent; font-weight: 600; }
@@ -106,18 +111,25 @@ button.destructive-action { color: @app_danger; }
 button.destructive-action label { color: @app_danger; }
 button.flat { background: transparent; border-color: transparent; }
 button.flat:hover { background: @app_borders; }
+/* Opens another page: accent text, lined up with what is above it. */
+button.text-link { background: transparent; border-color: transparent; padding: 0; }
+button.text-link label { color: @app_accent; }
+button.text-link:hover label { text-decoration-line: underline; }
 button.flat:active { background: @app_selection; }
 /* Window controls already draw their own circular icon background. */
 headerbar windowcontrols button { background: transparent; border: none; box-shadow: none; padding: 0; min-width: 32px; min-height: 32px; border-radius: 50%; }
 headerbar windowcontrols button:hover, headerbar windowcontrols button:active { background: transparent; }
 button:disabled { opacity: 0.5; }
 button:focus-visible, entry:focus-within, dropdown:focus-visible, textview:focus-within { outline: 2px solid @app_accent; outline-offset: 2px; }
-entry, textview { background: @app_entry_bg; color: @app_fg; border: 1px solid @app_entry_border; border-radius: 8px; padding: 8px 10px; }
+entry, spinbutton, textview { background: @app_entry_bg; color: @app_fg; border: 1px solid @app_entry_border; border-radius: 8px; }
+entry, spinbutton { min-height: 34px; box-shadow: none; }
+entry { padding: 0 10px; }
+textview { padding: 8px 10px; }
 entry.error { border-color: @app_danger; }
 textview text { background: @app_entry_bg; color: @app_fg; }
-entry placeholder { color: @app_muted; }
+entry placeholder { color: @app_muted; opacity: 1; }
 dropdown > button { background: @app_entry_bg; border-color: @app_entry_border; }
-switch { background: @app_borders; border: none; }
+switch { background: @app_switch_off; border: none; }
 switch:checked { background: @app_accent; }
 switch slider { background: @app_card; }
 notebook, notebook > stack, scrolledwindow, viewport { background: transparent; color: @app_fg; }
