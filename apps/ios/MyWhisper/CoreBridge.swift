@@ -194,6 +194,14 @@ enum CoreBridge {
         _ = try dataOf(raw)
     }
 
+    /// Feeds a saved recording (16-bit samples) to the running utterance.
+    static func pushRecording(at url: URL) throws {
+        let file = try FileHandle(forReadingFrom: url)
+        while let data = try file.read(upToCount: 1 << 16), !data.isEmpty {
+            try pushPcm(data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) })
+        }
+    }
+
     /// Blocks on the server chain. Returns (text, engine) or throws.
     static func finishUtterance() throws -> (text: String, engine: String) {
         guard let obj = try dataOf(call(ffiFinishUtterance())) as? [String: Any],

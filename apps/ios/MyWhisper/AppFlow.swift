@@ -158,6 +158,49 @@ final class AppFlow: ObservableObject {
         return legacy.path
     }
 
+    // MARK: - Last dictation
+
+    /// Sends the keyboard's failed recording again. The text, empty when nothing was heard, or nil
+    /// when it failed again; the saved problem is up to date either way.
+    func retryLastDictation(sampleRate: UInt32) async -> String? {
+        await Task.detached(priority: .userInitiated) {
+            let recording = DictationIssue.recordingURL
+            let modified: () -> Date? = {
+                try? FileManager.default.attributesOfItem(atPath: recording.path)[.modificationDate] as? Date
+            }
+            let recordedAt = modified()
+            // The keyboard may have recorded again meanwhile: then the files are about that dictation.
+            let settle: (DictationIssue?) -> Void = { issue in
+                guard modified() == recordedAt else { return }
+                if issue == nil { DictationIssue.discardRecording() }
+                DictationIssue.save(issue)
+            }
+            do {
+                do {
+                    guard try CoreBridge.startUtterance(sampleRate: sampleRate) else {
+                        throw CoreError.coreError("no server stt configured")
+                    }
+                    try CoreBridge.pushRecording(at: recording)
+                } catch {
+                    try? CoreBridge.cancelUtterance()
+                    throw error
+                }
+                let text = try CoreBridge.finishUtterance().text
+                settle(nil)
+                return text
+            } catch {
+                let failure = mapSttError(CoreError.displayMessage(for: error))
+                guard shouldSurfaceSttError(failure) else {
+                    settle(nil)
+                    return ""
+                }
+                settle(DictationIssue(
+                    cause: .init(failure), detail: failure.raw, sampleRate: recordedAt == nil ? nil : sampleRate))
+                return nil
+            }
+        }.value
+    }
+
     // MARK: - Setup actions
 
     func refreshMicPermission() {
@@ -215,5 +258,29 @@ final class AppFlow: ObservableObject {
         } catch {
             coreError = CoreError.displayMessage(for: error)
         }
+    }
+}
+
+/// Sideloaded copies stop opening when their signing profile ends (a week with a free Apple ID).
+/// App Store and simulator builds have no profile in the bundle.
+enum AppSignature {
+    /// The end date when it is two days away or less.
+    static func endingSoon(now: Date = Date()) -> Date? {
+        guard let expiry, expiry.timeIntervalSince(now) < 2 * 24 * 3600 else { return nil }
+        return expiry
+    }
+
+    static let expiry: Date? = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
+        .flatMap { try? Data(contentsOf: $0) }
+        .flatMap(endDate(inProfile:))
+
+    /// The profile is a signed envelope around a plain XML property list.
+    static func endDate(inProfile data: Data) -> Date? {
+        guard let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any]
+        else { return nil }
+        return plist["ExpirationDate"] as? Date
     }
 }

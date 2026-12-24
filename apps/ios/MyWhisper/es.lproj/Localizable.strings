@@ -274,11 +274,11 @@
 "Allow Full Access" = "Permite el acceso total";
 "Microphone access" = "Acceso al micrófono";
 "Speech provider" = "Proveedor de voz";
-"In Settings, tap Keyboards and turn on MyWhisper Keyboard." = "En Ajustes, toca Teclados y activa MyWhisper Keyboard.";
+"In Settings, tap “Keyboards”. Turn on “MyWhisper Keyboard”, then “Allow Full Access” so the keyboard can use the microphone and your speech provider." = "En Ajustes, toca «Teclados». Activa «MyWhisper Keyboard» y luego «Permitir acceso total» para que el teclado pueda usar el micrófono y tu proveedor de voz.";
 "Open Settings" = "Abrir Ajustes";
 "Microphone access lets the keyboard record your voice when you use the microphone button." = "Con este permiso, el teclado puede grabar tu voz cuando usas el botón del micrófono.";
 "Allow microphone" = "Permitir micrófono";
-"Turn on Allow Full Access in Settings › Keyboards so the keyboard can use the microphone and your speech provider. Then open the MyWhisper keyboard once." = "Activa Permitir acceso total en Ajustes › Teclados para que el teclado pueda usar el micrófono y tu proveedor de voz. Después abre el teclado MyWhisper una vez.";
+"Open the MyWhisper keyboard once so the app can check for full access. If you haven’t granted it yet, turn on “Allow Full Access” in Settings › Keyboards." = "Abre el teclado de MyWhisper una vez para que la aplicación compruebe si tiene acceso total. Si aún no lo has permitido, activa «Permitir acceso total» en Ajustes › Teclados.";
 "Choose a speech provider: your own server or a cloud service." = "Elige un proveedor de voz: tu propio servidor o un servicio en la nube.";
 "Setup complete" = "Configuración completa";
 "Done" = "Hecho";
@@ -293,7 +293,7 @@
 "Fixes punctuation and filler words for you, if you want." = "Corrige la puntuación y las muletillas por ti, si quieres.";
 "You choose where your voice is turned into text." = "Tú eliges dónde se convierte tu voz en texto.";
 "Set up the keyboard" = "Configura el teclado";
-"Add the keyboard and allow microphone access. Hold the microphone button while you speak, or tap once to start dictating and again to finish." = "Añade el teclado y permite el acceso al micrófono. Mantén pulsado el botón del micrófono mientras hablas o tócalo una vez para empezar a dictar y otra para terminar.";
+"Add the keyboard, allow microphone access and choose a speech provider. Then hold the microphone button while you speak, or tap once to start and again to finish." = "Añade el teclado, permite el acceso al micrófono y elige un proveedor de voz. Después, mantén pulsado el botón del micrófono mientras hablas o tócalo una vez para empezar y otra para terminar.";
 "Tap the box, hold the globe key and choose MyWhisper Keyboard. Type, or hold the mic button above the keys and speak." = "Toca el cuadro, mantén pulsada la tecla del globo y elige MyWhisper Keyboard. Escribe, o mantén pulsado el botón de micrófono encima de las teclas y habla.";
 "To turn speech into text, add a speech provider in Providers after this." = "Para convertir la voz en texto, añade después un proveedor de voz en Proveedores.";
 
@@ -353,3 +353,8 @@
 "Unload after each use" = "Descargar tras cada uso";
 "Model behavior" = "Comportamiento del modelo";
 "Thinking off is usually faster for cleanup." = "Sin razonamiento la limpieza suele ser más rápida.";
+"Transcribing…" = "Transcribiendo…";
+"Here’s your dictation" = "Aquí tienes tu dictado";
+"Copied to the clipboard." = "Texto copiado al portapapeles.";
+"MyWhisper won’t open after %@" = "A partir del %@ no podrás abrir MyWhisper";
+"The app’s signature expires then. Renew it with the tool you used to install MyWhisper." = "La firma de la aplicación caduca en ese momento. Renuévala con la herramienta que usaste para instalar MyWhisper.";

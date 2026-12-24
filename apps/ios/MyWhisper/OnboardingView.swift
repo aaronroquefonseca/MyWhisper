@@ -112,6 +112,7 @@ struct OnboardingView: View {
     @State private var page: Int
     @State private var practiceText = ""
     @State private var setup = SetupState(keyboardAdded: false, fullAccess: false, micGranted: false, speechReady: false)
+    @State private var choosingProvider = false
     let strings: OnboardingStrings
     @ObservedObject var flow: AppFlow
     let onDone: () -> Void
@@ -168,6 +169,13 @@ struct OnboardingView: View {
         .background(WhisperColors.brandInk.ignoresSafeArea())
         // Always dark on the brand background; the app's theme sets the window's scheme above this.
         .environment(\.colorScheme, .dark)
+        // Outside the dark environment: the providers look like in the rest of the app.
+        .sheet(isPresented: $choosingProvider, onDismiss: {
+            flow.reloadSettings()
+            setup = .current(settings: flow.settings)
+        }) {
+            OnboardingProvidersSheet()
+        }
     }
 
     private var primaryTitle: String {
@@ -196,8 +204,8 @@ struct OnboardingView: View {
         step(String(localized: "Set up the keyboard")) {
             stepIcon("keyboard")
         } details: {
-            Text("Add the keyboard and allow microphone access. Hold the microphone button while you speak, or tap once to start dictating and again to finish.")
-            SetupChecklistView(flow: flow, includesSpeech: false, state: $setup)
+            Text("Add the keyboard, allow microphone access and choose a speech provider. Then hold the microphone button while you speak, or tap once to start and again to finish.")
+            SetupChecklistView(flow: flow, inOnboarding: true, onOpenProviders: { choosingProvider = true }, state: $setup)
                 .foregroundStyle(.primary)
         }
     }
@@ -263,6 +271,27 @@ struct OnboardingView: View {
     private func movePage(to next: Int) {
         practicing = false
         withAnimation(reduceMotion ? nil : .default) { page = next }
+    }
+}
+
+/// The Speech list from Providers, before the main screens exist.
+private struct OnboardingProvidersSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var store = SttSettingsStore()
+
+    var body: some View {
+        NavigationStack {
+            SttSettingsView(store: store)
+                .navigationTitle("Speech provider")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+        .tint(WhisperColors.primary(colorScheme))
     }
 }
 

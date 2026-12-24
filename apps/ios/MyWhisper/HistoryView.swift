@@ -8,6 +8,9 @@ struct ActivityView: View {
     @State private var expandedID: String?
     @State private var lastCopied: String?
     @State private var issue: DictationIssue?
+    @State private var retrying = false
+    /// The text of a failed dictation that worked on a second try.
+    @State private var recovered: String?
     @State private var setup = SetupState(keyboardAdded: true, fullAccess: true, micGranted: true, speechReady: true)
     @ObservedObject var flow: AppFlow
     let keyboardStrings: OnboardingStrings
@@ -46,6 +49,8 @@ struct ActivityView: View {
     private var list: some View {
         List {
             inputSection
+            if let expiry = AppSignature.endingSoon() { expirySection(expiry) }
+            if let recovered { recoveredSection(recovered) }
             if let issue { issueSection(issue) }
             pagesSection
             historyHeader
@@ -119,15 +124,56 @@ struct ActivityView: View {
                 if !issue.detail.isEmpty {
                     Text(issue.detail).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                 }
+                if let rate = issue.sampleRate {
+                    Button(retrying ? String(localized: "Transcribing…") : String(localized: "Retry")) { retry(sampleRate: rate) }
+                        .buttonStyle(.bordered)
+                }
                 HStack {
                     Button("Check speech providers", action: onOpenProviders)
                     Spacer()
                     Button("Dismiss") {
+                        DictationIssue.discardRecording()
                         DictationIssue.save(nil)
                         self.issue = nil
                     }
                 }
                 .buttonStyle(.borderless)
+            }
+            .disabled(retrying)
+        }
+    }
+
+    private func retry(sampleRate: UInt32) {
+        retrying = true
+        Task { @MainActor in
+            let text = await flow.retryLastDictation(sampleRate: sampleRate)
+            retrying = false
+            issue = DictationIssue.load()
+            // The clipboard too: with history off the text is saved nowhere else.
+            if let text, Delivery.copyToClipboard(text) {
+                recovered = text
+                model.refresh()
+            }
+        }
+    }
+
+    private func recoveredSection(_ text: String) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Here’s your dictation").font(.headline)
+                Text(text).textSelection(.enabled)
+                Text("Copied to the clipboard.").font(.caption).foregroundStyle(.secondary)
+                Button("Dismiss") { recovered = nil }.buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private func expirySection(_ expiry: Date) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("MyWhisper won’t open after \(expiry.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock.badge.exclamationmark")
+                    .font(.headline)
+                Text("The app’s signature expires then. Renew it with the tool you used to install MyWhisper.")
             }
         }
     }
