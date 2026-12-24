@@ -254,11 +254,22 @@ fn a_model_on_the_processor_returns_to_the_card_after_a_rest() {
     assert!(rested(CARD_REST));
     assert!(!rested(CARD_REST));
     assert!(rested(CARD_REST * 2));
+    // Nobody used it, so it still leaves the memory on time.
+    assert!(lock(&engine.state).used.elapsed() >= CARD_REST * 2);
+    // Loading on the card is not enough if it then fails at work.
+    run(&engine, "weak-card").unwrap();
+    assert!(rested(CARD_REST));
+    assert_eq!(engine.status().device.as_deref(), Some("gpu"));
+    assert!(!rested(CARD_REST * 100));
+    run(&engine, "weak-card").unwrap();
+    assert!(!rested(CARD_REST));
+    assert!(rested(CARD_REST * 2));
     // It works again: the model stays there.
     drop(engine.acquire(&spec("a"), 0, true).unwrap());
     assert!(rested(CARD_REST));
     assert_eq!(engine.status().device.as_deref(), Some("gpu"));
-    assert!(!rested(CARD_REST * 100));
+    run(&engine, "a").unwrap();
+    assert_eq!(lock(&engine.state).card_failures, 0);
     // Chosen by the user, the processor is not a failure.
     let chosen = Spec {
         cpu_only: true,

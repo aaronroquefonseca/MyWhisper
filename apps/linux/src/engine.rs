@@ -98,7 +98,7 @@ struct State {
     spec: Option<Spec>,
     worker: Option<Arc<Worker>>,
     device: Option<String>,
-    /// Falls back to the processor in a row; 0 while the card works.
+    /// Falls back to the processor since the card last did its work.
     card_failures: u32,
     used: Instant,
     /// Model to leave off until something asks for it.
@@ -218,6 +218,7 @@ impl State {
     /// Fell back to the processor, and the card had time to recover.
     fn card_is_due(&self) -> bool {
         self.card_failures > 0
+            && self.on_processor()
             && self.used.elapsed() >= CARD_REST * (1 << (self.card_failures - 1).min(6))
     }
 
@@ -327,8 +328,9 @@ impl Engine {
         let Ok(_changing) = self.changing.try_lock() else {
             return;
         };
-        let ticket = {
+        let (ticket, unused_since) = {
             let mut state = lock(&self.state);
+            let mut unused_since = None;
             if let Some(worker) = state.worker.clone() {
                 if worker.jobs.load(Ordering::SeqCst) > 0 {
                     return;
@@ -339,6 +341,8 @@ impl Engine {
                 } else if expired || state.spec.as_ref() != wanted || state.card_is_due() {
                     if expired {
                         state.resting = state.spec.clone();
+                    } else if state.spec.as_ref() == wanted {
+                        unused_since = Some(state.used);
                     }
                     self.enter(&mut state, Phase::Stopping);
                     state.unload();
@@ -353,12 +357,16 @@ impl Engine {
             if state.worker.is_some() || state.resting.as_ref() == wanted {
                 return;
             }
-            self.ticket()
+            (self.ticket(), unused_since)
         };
         if let Some(spec) = wanted
             && let Err(e) = self.load(spec, ticket, false)
         {
             eprintln!("[engine] {}: {e}", spec.id);
+        }
+        if let Some(used) = unused_since {
+            // Trying the card again is not use of the model.
+            lock(&self.state).used = used;
         }
     }
 
@@ -448,11 +456,13 @@ impl Engine {
                 Ok(Reply::Loaded { device }) => {
                     eprintln!("[engine] {} ready on {device}", spec.id);
                     state.device = Some(device);
-                    state.card_failures = if cpu_only && !spec.cpu_only {
-                        state.card_failures.saturating_add(1)
-                    } else {
-                        0
-                    };
+                    // Loading on the card proves little: it can still fail
+                    // at work, so only `worked` clears the count.
+                    if cpu_only && !spec.cpu_only {
+                        state.card_failures = state.card_failures.saturating_add(1);
+                    } else if state.on_processor() {
+                        state.card_failures = 0;
+                    }
                     state.resting = None;
                     state.used = Instant::now();
                     state.phase = Phase::Ready;
@@ -470,6 +480,13 @@ impl Engine {
         }
         self.fail(&mut state, &error);
         Err(error)
+    }
+
+    fn worked(&self, worker: &Arc<Worker>) {
+        let mut state = lock(&self.state);
+        if state.is_current(worker) && !state.on_processor() {
+            state.card_failures = 0;
+        }
     }
 
     /// `worker` stopped answering. False when it was replaced or stopped
@@ -502,7 +519,10 @@ impl Engine {
             let job = self.acquire(spec, ticket, losses == 2)?;
             let on_card = !lock(&self.state).on_processor();
             match job.worker.text(&request, audio) {
-                Ok(text) => return Ok(text),
+                Ok(text) => {
+                    self.worked(&job.worker);
+                    return Ok(text);
+                }
                 Err(Fault::Refused(e)) => return Err(e),
                 Err(Fault::Lost(e)) if self.lost(&job.worker, &e) => {
                     // A graphics card may work again in a new process;
@@ -547,7 +567,10 @@ pub struct Stream<'a> {
 impl Stream<'_> {
     fn ask(&self, request: &Request, audio: &[f32]) -> Result<String, String> {
         match self.job.worker.text(request, audio) {
-            Ok(text) => Ok(text.text),
+            Ok(text) => {
+                self.job.engine.worked(&self.job.worker);
+                Ok(text.text)
+            }
             Err(Fault::Refused(e)) => Err(e),
             Err(Fault::Lost(e)) if self.job.engine.lost(&self.job.worker, &e) => Err(e),
             Err(Fault::Lost(_)) => Err(STOPPED.to_string()),
