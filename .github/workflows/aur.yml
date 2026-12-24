@@ -1,0 +1,81 @@
+name: AUR package
+
+# Builds and installs mywhisper-bin from a stable release, and publishes it
+# when asked. release.yml calls this after each stable release.
+on:
+  pull_request:
+    paths:
+      - 'apps/linux/packaging/arch/**'
+      - '.github/workflows/aur.yml'
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: false
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version without v; empty means the latest
+        type: string
+        default: ''
+      publish:
+        description: Publish to the AUR after the package installs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # One at a time: two pushes to the AUR would race.
+  group: aur-${{ inputs.publish && 'publish' || github.ref }}
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git openssh python github-cli
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build and install the package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+              --exclude-drafts --exclude-pre-releases --json tagName \
+              --jq '[.[].tagName | select(test("^v[0-9]"))][0][1:]')
+          fi
+          # makepkg refuses to run as root.
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          install -d -o builder /tmp/aur
+          runuser -u builder -- env GH_TOKEN="$GH_TOKEN" \
+            bash apps/linux/packaging/arch/aur.sh render "$VERSION" /tmp/aur/package
+          cp -r /tmp/aur/package /tmp/aur/publish
+          runuser -u builder -- bash -c 'cd /tmp/aur/package && makepkg --syncdeps --install --noconfirm'
+          test "$(mywhisper --version)" = "mywhisper $VERSION"
+          if ldd /usr/bin/mywhisper | grep 'not found'; then exit 1; fi
+          cat /tmp/aur/publish/PKGBUILD
+      - name: Publish
+        if: inputs.publish
+        shell: bash
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$AUR_SSH_PRIVATE_KEY" ]]; then
+            echo '::warning::The AUR_SSH_PRIVATE_KEY secret is missing, so nothing was published to the AUR.'
+            exit 0
+          fi
+          bash apps/linux/packaging/arch/aur.sh push /tmp/aur/publish
