@@ -1590,6 +1590,7 @@ class MainActivity : ComponentActivity() {
             val titles = mapOf(
                 0 to getString(R.string.tab_activity), 1 to getString(R.string.nav_providers),
                 2 to getString(R.string.nav_providers), 3 to getString(R.string.tab_dict),
+                4 to getString(R.string.stats_title), 5 to getString(R.string.hist_page),
                 6 to getString(R.string.ux_devices_sync),
                 9 to getString(R.string.setup_float),
                 8 to getString(R.string.new_notifications), 10 to getString(R.string.setup_mic_button),
@@ -1744,7 +1745,9 @@ class MainActivity : ComponentActivity() {
                             18 -> SetupScreen(s)
                             1, 2 -> ProvidersScreen(s, tab) { tab = it }
                             3 -> DictionaryScreen(s, onSync = { navigate(6) })
-                            17 -> SettingsHome(onNavigate = ::navigate)
+                            17 -> SettingsHome(s, onNavigate = ::navigate)
+                            4 -> StatsScreen()
+                            5 -> HistorySettings(s)
                             6 -> SyncScreen(s)
                             8 -> NotificationSettings()
                             10 -> MicrophoneSettings(s)
@@ -2211,7 +2214,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SettingsHome(onNavigate: (Int) -> Unit) {
+    private fun SettingsHome(s: JSONObject, onNavigate: (Int) -> Unit) {
         TaskPage {
             SettingsGroup {
                 DestinationRow(getString(R.string.settings_guide), getString(R.string.settings_guide_sub), { onNavigate(16) })
@@ -2224,6 +2227,8 @@ class MainActivity : ComponentActivity() {
                 DestinationRow(getString(R.string.ux_devices_sync), getString(R.string.task_sync_description), { onNavigate(6) })
             }
             SettingsGroup(getString(R.string.task_app)) {
+                val historyOn = s.optJSONObject("privacy")?.optBoolean("history_enabled", true) ?: true
+                DestinationRow(getString(R.string.hist_page), getString(if (historyOn) R.string.hist_page_on else R.string.hist_page_off), { onNavigate(5) })
                 DestinationRow(getString(R.string.new_notifications), getString(if (notificationsAllowed.value) R.string.new_notifications_enabled else R.string.new_notifications_description), { onNavigate(8) })
                 DestinationRow(getString(R.string.new_appearance), getString(R.string.new_appearance_description), { onNavigate(11) })
                 DestinationRow(getString(R.string.diag_title), getString(R.string.new_diagnostics_description), { onNavigate(13) })
@@ -4880,8 +4885,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun StatCard(label: String, value: String?, caption: String, modifier: Modifier = Modifier) {
-        Surface(modifier = modifier, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(modifier = Modifier.padding(14.dp)) {
+        Surface(modifier = modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(modifier = Modifier.padding(PAGE_MARGIN)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 // null: still loading. A pulsing bar at the number's height, not a misleading 0.
                 if (value == null) LoadingBar(Modifier.padding(vertical = 6.dp).width(56.dp).height(20.dp))
@@ -5064,33 +5069,14 @@ class MainActivity : ComponentActivity() {
         val words: Int,
     )
 
-    /**
-     * Default tab: floating button quick toggle, last-dictation problems,
-     * usage stats, then searchable history grouped by day. Reloads on every
-     * resume / focus regain ([resumeTick]) instead of a refresh button.
-     */
-    @OptIn(ExperimentalLayoutApi::class)
+    /** Totals and daily counts of the saved history; [stats] is null until the first load lands. */
+    private class Usage(val stats: JSONObject?, val days: List<Day>, val error: String)
+
+    /** Reloads whenever a key changes. */
     @Composable
-    private fun ActivityHome(s: JSONObject, onNavigate: (Int) -> Unit, onOpenProviders: (Int) -> Unit) {
-        var stats by remember { mutableStateOf<JSONObject?>(null) }
-        var days by remember { mutableStateOf<List<Day>>(emptyList()) }
-        var statsErr by remember { mutableStateOf("") }
-        var statsVersion by remember { mutableIntStateOf(0) }
-        var items by remember { mutableStateOf(emptyList<Hist>()) }
-        // False until the first history load lands: an empty list means "loading", not "no history".
-        var histLoaded by remember { mutableStateOf(false) }
-        var hasMore by remember { mutableStateOf(false) }
-        var loadingMore by remember { mutableStateOf(false) }
-        // Advances whenever a page load or reload ends, success or not (the fast scroller waits on it).
-        var pagingDone by remember { mutableIntStateOf(0) }
-        var confirmClear by remember { mutableStateOf(false) }
-        var privOpen by rememberSaveable { mutableStateOf(false) }
-        var expanded by rememberSaveable { mutableStateOf<String?>(null) }
-        var histQuery by rememberSaveable { mutableStateOf("") }
-        // Resume / focus regain, or a dictation saved while the app is open.
-        val saved by OverlayService.historyChanged.collectAsState()
-        val tick = resumeTick.intValue + saved
-        LaunchedEffect(tick, statsVersion) {
+    private fun rememberUsage(vararg keys: Any?): Usage {
+        var usage by remember { mutableStateOf(Usage(null, emptyList(), "")) }
+        LaunchedEffect(*keys) {
             val gen = CoreBridge.SettingsJobs.nextJobGen(activityGen.get()).also { activityGen.set(it) }
             workers.execute {
                 try {
@@ -5102,18 +5088,215 @@ class MainActivity : ComponentActivity() {
                     }
                     runOnUiThread {
                         if (!jobApplies(activityGen.get(), gen)) return@runOnUiThread
-                        stats = st
-                        days = d
-                        statsErr = ""
+                        usage = Usage(st, d, "")
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
                         if (!jobApplies(activityGen.get(), gen)) return@runOnUiThread
-                        statsErr = e.message ?: "failed"
+                        usage = Usage(usage.stats, usage.days, e.message ?: "failed")
                     }
                 }
             }
         }
+        return usage
+    }
+
+    /** The four totals and the activity chart. */
+    @Composable
+    private fun StatsContent(usage: Usage) {
+        val stats = usage.stats
+        val days = usage.days
+        val statsErr = usage.error
+        val statsLoading = stats == null && statsErr.isEmpty()
+        val u = stats?.optLong("dictations", 0L) ?: 0L
+        val w = stats?.optLong("wordsSpoken", 0L) ?: 0L
+        val wpm = stats?.optDouble("wordsPerMinute", 0.0) ?: 0.0
+        val streak = stats?.optInt("streakDays", 0) ?: 0
+        fun <T> shown(v: T): T? = if (statsLoading) null else v
+        val cards: List<@Composable (Modifier) -> Unit> = listOf(
+            { m -> StatCard(stringResource(R.string.act_words), shown(compactWords(w)), stringResource(R.string.act_saved), m) },
+            { m -> StatCard(stringResource(R.string.act_wpm), shown(if (wpm > 0) "${wpm.toInt()}" else stringResource(R.string.act_wpm_none)),
+                stringResource(R.string.act_wpm_cap), m) },
+            { m -> StatCard(stringResource(R.string.act_dictations), shown("$u"), stringResource(R.string.act_saved), m) },
+            { m -> StatCard(stringResource(R.string.act_streak),
+                shown(if (streak == 1) stringResource(R.string.act_streak_one) else stringResource(R.string.act_streak_n, streak)),
+                stringResource(R.string.act_streak_cap), m) },
+        )
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Four across when there is room, else two rows of two. Intrinsic
+            // height: cards in a row match the tallest one.
+            val perRow = if (maxWidth >= 560.dp) 4 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                cards.chunked(perRow).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { card -> card(Modifier.weight(1f).fillMaxHeight()) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.act_chart), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    if (days.isNotEmpty()) HeatmapLegend()
+                }
+                Spacer(Modifier.height(8.dp))
+                if (statsErr.isNotEmpty()) {
+                    Text(statsErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (statsLoading) {
+                    LoadingBar(Modifier.fillMaxWidth().height(96.dp))
+                } else if (days.isEmpty()) {
+                    Text(stringResource(R.string.act_empty), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    var tapped by remember { mutableStateOf<Day?>(null) }
+                    Heatmap(days, onDayTap = { tapped = it })
+                    tapped?.let { d ->
+                        val date = try {
+                            java.time.LocalDate.ofEpochDay(d.dayStart / 86400)
+                                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        AlertDialog(
+                            onDismissRequest = { tapped = null },
+                            title = { Text(date.ifEmpty { "·" }) },
+                            text = {
+                                Text(stringResource(R.string.act_day_body,
+                                    d.words,
+                                    if (d.words == 1) getString(R.string.act_word_one) else getString(R.string.act_word_many),
+                                    d.utterances,
+                                    if (d.utterances == 1) getString(R.string.act_dict_one) else getString(R.string.act_dict_many),
+                                ))
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { tapped = null }) { Text(stringResource(R.string.action_close)) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun StatsScreen() {
+        val saved by OverlayService.historyChanged.collectAsState()
+        val usage = rememberUsage(resumeTick.intValue, saved)
+        TaskPage {
+            HelpText(stringResource(R.string.act_sub), Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 4.dp, bottom = 16.dp))
+            StatsContent(usage)
+        }
+    }
+
+    /** "1.2K words · 56 dictations · 3-day streak" */
+    private fun statsLine(stats: JSONObject): String {
+        val dictations = stats.optInt("dictations")
+        if (dictations == 0) return getString(R.string.stats_empty)
+        val words = stats.optLong("wordsSpoken")
+        val streak = stats.optInt("streakDays")
+        return listOfNotNull(
+            resources.getQuantityString(R.plurals.stats_words, words.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), compactWords(words)),
+            resources.getQuantityString(R.plurals.stats_dictations, dictations, dictations),
+            if (streak > 0) resources.getQuantityString(R.plurals.stats_streak, streak, streak) else null,
+        ).joinToString(" · ")
+    }
+
+    /** What is saved, for how long, and clearing it. */
+    @Composable
+    private fun HistorySettings(s: JSONObject) {
+        val priv = s.optJSONObject("privacy") ?: JSONObject().also { s.put("privacy", it) }
+        // Settings are edited in place; this redraws before the committed reload lands.
+        var version by remember { mutableIntStateOf(0) }
+        fun set(key: String, value: Any) { priv.put(key, value); save(); version++ }
+        var confirmDays by remember { mutableStateOf<Int?>(null) }
+        var confirmClear by remember { mutableStateOf(false) }
+        fun change(failed: Int, work: () -> Int, done: (Int) -> Unit) = workers.execute {
+            try {
+                val removed = work()
+                kickSync()
+                runOnUiThread { done(removed) }
+            } catch (e: Exception) {
+                runOnUiThread { toast(getString(failed, e.message ?: "failed")) }
+            }
+        }
+        fun daysLabel(days: Int) = if (days == 0) getString(R.string.hist_auto_never)
+            else resources.getQuantityString(R.plurals.hist_auto_days, days, days)
+        TaskPage {
+            @Suppress("UNUSED_EXPRESSION") version
+            SettingsGroup {
+                ToggleSetting(stringResource(R.string.hist_keep), stringResource(R.string.hist_keep_sub),
+                    priv.optBoolean("history_enabled", true)) { set("history_enabled", it) }
+                ToggleSetting(stringResource(R.string.hist_cancelled), stringResource(R.string.hist_cancelled_sub),
+                    priv.optBoolean("save_discarded_transcriptions", false)) { set("save_discarded_transcriptions", it) }
+                val days = priv.optInt("transcript_auto_delete_days", 0)
+                val choices = retentionChoices(days)
+                ChoiceSetting(stringResource(R.string.hist_auto), daysLabel(days), choices.map(::daysLabel)) { picked ->
+                    val next = choices.first { daysLabel(it) == picked }
+                    // Keeping less deletes right away, so that needs a yes; keeping more doesn't.
+                    if (next != 0 && (days == 0 || next < days)) confirmDays = next else set("transcript_auto_delete_days", next)
+                }
+            }
+            TextButton(onClick = { confirmClear = true }, modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text(stringResource(R.string.home_clear_all))
+            }
+        }
+        confirmDays?.let { days ->
+            ConfirmDialog(R.string.hist_auto_title, resources.getQuantityString(R.plurals.hist_auto_body, days, days),
+                R.string.action_delete, onDismiss = { confirmDays = null }) {
+                set("transcript_auto_delete_days", days)
+                // Queued behind the save on the same worker, so it applies whatever was committed.
+                change(R.string.hist_purge_failed, {
+                    val committed = CoreBridge.getSettings().getOrThrow().optJSONObject("privacy")?.optInt("transcript_auto_delete_days", 0) ?: 0
+                    if (committed > 0) CoreBridge.purgeHistory(committed).getOrThrow() else 0
+                }) { if (it > 0) toast(resources.getQuantityString(R.plurals.hist_purged, it, it)) }
+            }
+        }
+        if (confirmClear) ConfirmDialog(R.string.home_clear_title, stringResource(R.string.home_clear_body),
+            R.string.action_clear, onDismiss = { confirmClear = false }) {
+            change(R.string.hist_clear_failed, { CoreBridge.dataOf(CoreBridge.nativeClearHistory()); 0 }) { toast(getString(R.string.hist_cleared)) }
+        }
+    }
+
+    @Composable
+    private fun ConfirmDialog(title: Int, body: String, confirm: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(title)) },
+            text = { Text(body) },
+            confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(stringResource(confirm)) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+
+    /**
+     * Default tab: floating button quick toggle, last-dictation problems,
+     * one line of stats, then searchable history grouped by day. Reloads on every
+     * resume / focus regain ([resumeTick]) instead of a refresh button.
+     */
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ActivityHome(s: JSONObject, onNavigate: (Int) -> Unit, onOpenProviders: (Int) -> Unit) {
+        var statsVersion by remember { mutableIntStateOf(0) }
+        var items by remember { mutableStateOf(emptyList<Hist>()) }
+        // False until the first history load lands: an empty list means "loading", not "no history".
+        var histLoaded by remember { mutableStateOf(false) }
+        var hasMore by remember { mutableStateOf(false) }
+        var loadingMore by remember { mutableStateOf(false) }
+        // Advances whenever a page load or reload ends, success or not (the fast scroller waits on it).
+        var pagingDone by remember { mutableIntStateOf(0) }
+        var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+        var histQuery by rememberSaveable { mutableStateOf("") }
+        // Resume / focus regain, or a dictation saved while the app is open.
+        val saved by OverlayService.historyChanged.collectAsState()
+        val tick = resumeTick.intValue + saved
+        val usage = rememberUsage(tick, statsVersion)
+        val stats = usage.stats
+        val days = usage.days
         // Generation-aware history jobs (desktop reset parity): each op
         // runs off-thread, then reflects the committed store state; stale
         // generations drop, failures keep an explicit retryable error.
@@ -5170,12 +5353,6 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        fun purgeHist(n: Int) {
-            var purged = 0
-            histJob({ purged = CoreBridge.purgeHistory(n).getOrThrow(); kickSync() },
-                onOk = { statsVersion++; bgToast(resources.getQuantityString(R.plurals.hist_purged, purged, purged)) },
-                onFail = { bgToast(getString(R.string.hist_purge_failed, it)) })
-        }
         // The engine purges only on open and after a dictation, so History applies the
         // committed auto-delete setting itself (0 = keep). Read on the worker: after any queued save.
         fun applyRetention() = histJob({
@@ -5187,9 +5364,6 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { statsVersion++ }
             }
         })
-        fun clearHist() = histJob({ CoreBridge.dataOf(CoreBridge.nativeClearHistory()); kickSync() },
-            onOk = { statsVersion++; toast(getString(R.string.hist_cleared)) },
-            onFail = { toast(getString(R.string.hist_clear_failed, it)) })
         fun deleteHist(uuid: String) = histJob({ CoreBridge.dataOf(CoreBridge.nativeDeleteHistory(uuid)); kickSync() },
             onOk = { statsVersion++; if (expanded == uuid) expanded = null },
             onFail = { toast(getString(R.string.hist_delete_failed, it)) })
@@ -5228,13 +5402,10 @@ class MainActivity : ComponentActivity() {
         val grouped = remember(items, today) {
             items.groupBy { historyDayLabel(it.recordedAt, today, zone, todayWord, yesterdayWord) }
         }
-        val priv = s.optJSONObject("privacy") ?: JSONObject().also { s.put("privacy", it) }
-        // Toggles write into [priv] before the committed reload lands; this re-reads them now.
-        var privVersion by remember { mutableIntStateOf(0) }
+        val historyOn = s.optJSONObject("privacy")?.optBoolean("history_enabled", true) ?: true
         // Overview (button, problems, stats) and history: one list on narrow
         // windows, two independently scrolling panes on wide ones.
-        val statsLoading = stats == null && statsErr.isEmpty()
-        val overview: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+        val overview: androidx.compose.foundation.lazy.LazyListScope.(Boolean) -> Unit = { wide ->
             item(key = "float") { FloatingButtonQuick(s, setup, onNavigate, onOpenProviders) }
             val kind = issueKind
             if (kind != null) item(key = "issue") {
@@ -5260,142 +5431,27 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
-            item(key = "activityHeader") {
-                Column(Modifier.padding(top = 16.dp, start = 4.dp)) {
-                    Text(stringResource(R.string.tab_activity), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(R.string.act_sub), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
             item(key = "stats") {
-                val u = stats?.optLong("dictations", 0L) ?: 0L
-                val w = stats?.optLong("wordsSpoken", 0L) ?: 0L
-                val wpm = stats?.optDouble("wordsPerMinute", 0.0) ?: 0.0
-                val streak = stats?.optInt("streakDays", 0) ?: 0
-                fun <T> shown(v: T): T? = if (statsLoading) null else v
-                val cards: List<@Composable (Modifier) -> Unit> = listOf(
-                    { m -> StatCard(stringResource(R.string.act_words), shown(compactWords(w)), stringResource(R.string.act_saved), m) },
-                    { m -> StatCard(stringResource(R.string.act_wpm), shown(if (wpm > 0) "${wpm.toInt()}" else stringResource(R.string.act_wpm_none)),
-                        stringResource(R.string.act_wpm_cap), m) },
-                    { m -> StatCard(stringResource(R.string.act_dictations), shown("$u"), stringResource(R.string.act_saved), m) },
-                    { m -> StatCard(stringResource(R.string.act_streak),
-                        shown(if (streak == 1) stringResource(R.string.act_streak_one) else stringResource(R.string.act_streak_n, streak)),
-                        stringResource(R.string.act_streak_cap), m) },
-                )
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    // Four across when there is room, else two rows of two. Intrinsic
-                    // height: cards in a row match the tallest one.
-                    val perRow = if (maxWidth >= 560.dp) 4 else 2
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        cards.chunked(perRow).forEach { row ->
-                            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { card -> card(Modifier.weight(1f).fillMaxHeight()) }
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "heatmap") {
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.act_chart), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            if (days.isNotEmpty()) HeatmapLegend()
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        if (statsErr.isNotEmpty()) {
-                            Text(statsErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (statsLoading) {
-                            LoadingBar(Modifier.fillMaxWidth().height(96.dp))
-                        } else if (days.isEmpty()) {
-                            Text(stringResource(R.string.act_empty), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            var tapped by remember { mutableStateOf<Day?>(null) }
-                            Heatmap(days, onDayTap = { tapped = it })
-                            tapped?.let { d ->
-                                val date = try {
-                                    java.time.LocalDate.ofEpochDay(d.dayStart / 86400)
-                                        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
-                                } catch (_: Exception) {
-                                    ""
-                                }
-                                AlertDialog(
-                                    onDismissRequest = { tapped = null },
-                                    title = { Text(date.ifEmpty { "·" }) },
-                                    text = {
-                                        Text(stringResource(R.string.act_day_body,
-                                            d.words,
-                                            if (d.words == 1) getString(R.string.act_word_one) else getString(R.string.act_word_many),
-                                            d.utterances,
-                                            if (d.utterances == 1) getString(R.string.act_dict_one) else getString(R.string.act_dict_many),
-                                        ))
-                                    },
-                                    confirmButton = {
-                                        TextButton(onClick = { tapped = null }) { Text(stringResource(R.string.action_close)) }
-                                    },
-                                )
-                            }
-                        }
-                    }
+                if (wide) StatsContent(usage)
+                else SettingsCard {
+                    DestinationRow(stringResource(R.string.stats_title),
+                        stats?.let(::statsLine) ?: usage.error, { onNavigate(4) })
                 }
             }
         }
         val history: androidx.compose.foundation.lazy.LazyListScope.(Boolean) -> Unit = { paned ->
             item(key = "historyHeader") {
-                Row(Modifier.fillMaxWidth().padding(top = if (paned) 0.dp else 16.dp, start = 4.dp), verticalAlignment = Alignment.Bottom) {
+                Row(Modifier.fillMaxWidth().padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = if (paned) 0.dp else 16.dp),
+                    verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.tab_history), style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(R.string.home_history_hint), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.tab_history), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                        HelpText(stringResource(if (historyOn) R.string.home_history_hint else R.string.hist_page_off))
                     }
                     // Total from stats: the list only holds the pages loaded so far.
                     val total = stats?.optLong("dictations", -1L)?.takeIf { it >= 0 && histQuery.isBlank() }?.toInt()
                         ?: items.size.takeIf { histLoaded }
                     if (total != null) Text(resources.getQuantityString(R.plurals.hist_count, total, total), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            item(key = "privacy") {
-                CollapsibleCard(
-                    title = stringResource(R.string.hist_privacy),
-                    summary = stringResource(if (priv.optBoolean("history_enabled", true)) R.string.home_privacy_on else R.string.home_privacy_off),
-                    open = privOpen, onToggle = { privOpen = !privOpen },
-                ) {
-                    @Suppress("UNUSED_EXPRESSION") privVersion
-                    ToggleSetting(stringResource(R.string.hist_keep), stringResource(R.string.hist_keep_sub),
-                        priv.optBoolean("history_enabled", true)) { priv.put("history_enabled", it); save(); privVersion++ }
-                    ToggleSetting(stringResource(R.string.hist_cancelled), stringResource(R.string.hist_cancelled_sub),
-                        priv.optBoolean("save_discarded_transcriptions", false)) { priv.put("save_discarded_transcriptions", it); save(); privVersion++ }
-                    Column(Modifier.padding(horizontal = 16.dp)) {
-                        var daysStr by remember { mutableStateOf(priv.optInt("transcript_auto_delete_days", 0).toString()) }
-                        OutlinedTextField(
-                            value = daysStr,
-                            onValueChange = { daysStr = it.filter(Char::isDigit).take(4) },
-                            label = { Text(stringResource(R.string.hist_days)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                priv.put("transcript_auto_delete_days", daysStr.toIntOrNull() ?: 0)
-                                save()
-                                // Queued behind the save on the same worker; applies whatever committed.
-                                applyRetention()
-                            }) { Text(stringResource(R.string.action_save)) }
-                            TextButton(onClick = {
-                                val n = daysStr.toIntOrNull() ?: 0
-                                if (n > 0) purgeHist(n) else toast(getString(R.string.hist_set_days))
-                            }) { Text(stringResource(R.string.hist_delete_older)) }
-                            TextButton(
-                                enabled = items.isNotEmpty() && !histBusy.value,
-                                onClick = { confirmClear = true },
-                                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            ) { Text(stringResource(R.string.home_clear_all)) }
-                        }
-                    }
                 }
             }
             item(key = "search") {
@@ -5408,7 +5464,7 @@ class MainActivity : ComponentActivity() {
                             Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_clear))
                         }
                     },
-                    shape = MaterialTheme.shapes.extraLarge,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -5453,7 +5509,7 @@ class MainActivity : ComponentActivity() {
         }
         // Fast scroller rows: each day header plus its entries, in list order. The
         // history section starts after the overview items (single list only), then
-        // historyHeader, privacy, search and the optional error / empty rows.
+        // historyHeader, search and the optional error / empty rows.
         val rowLabels = remember(grouped) { grouped.flatMap { (label, group) -> List(group.size + 1) { label } } }
         // Plus the unloaded rest from per-day counts, so the thumb holds still as pages
         // load. Search results have no per-day counts: those map loaded rows only.
@@ -5471,8 +5527,8 @@ class MainActivity : ComponentActivity() {
             // Live counter, not the composed one: a page may have ended since this frame.
             if (loadMore((historyReloadCount(historyEntriesThrough(scrollerRows, row)) - items.size).coerceAtLeast(HISTORY_PAGE))) pagingDone else null
         }
-        val historyLead = 3 + (if (histError.value.isNotEmpty()) 1 else 0) + (if (items.isEmpty()) 1 else 0)
-        val overviewCount = 4 + (if (issueKind != null) 1 else 0)
+        val historyLead = 2 + (if (histError.value.isNotEmpty()) 1 else 0) + (if (items.isEmpty()) 1 else 0)
+        val overviewCount = 2 + (if (issueKind != null) 1 else 0)
         val scrollerPadding = Modifier.padding(top = 8.dp, bottom = 72.dp)
         val listPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
         val singleState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -5510,7 +5566,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Row(Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.weight(0.42f).fillMaxHeight(), state = overviewState, contentPadding = listPadding,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) { overview() }
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) { overview(true) }
                     Box(Modifier.weight(0.58f).fillMaxHeight()) {
                         LazyColumn(Modifier.fillMaxSize(), state = historyState, contentPadding = listPadding,
                             verticalArrangement = Arrangement.spacedBy(8.dp)) { history(true) }
@@ -5528,7 +5584,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { activityScrollTop.collect { launch { singleState.scrollToTopTimed() } } }
                 LazyColumn(Modifier.fillMaxSize(), state = singleState, contentPadding = listPadding,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    overview()
+                    overview(false)
                     history(false)
                 }
                 androidx.compose.runtime.key(histQuery.trim()) {
@@ -5538,19 +5594,6 @@ class MainActivity : ComponentActivity() {
                 BackToTopButton(showTop, { scope.launch { singleState.scrollToTopTimed() } },
                     Modifier.align(Alignment.BottomEnd).padding(16.dp))
             }
-        }
-        if (confirmClear) {
-            AlertDialog(
-                onDismissRequest = { confirmClear = false },
-                title = { Text(stringResource(R.string.home_clear_title)) },
-                text = { Text(stringResource(R.string.home_clear_body)) },
-                confirmButton = {
-                    TextButton(onClick = { confirmClear = false; clearHist() }) { Text(stringResource(R.string.action_clear)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.action_cancel)) }
-                },
-            )
         }
     }
 

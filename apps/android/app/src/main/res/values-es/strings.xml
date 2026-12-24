@@ -246,7 +246,7 @@
     <string name="dict_tab_snippets">Fragmentos</string>
 
     <!-- Activity -->
-    <string name="act_sub">Tus dictados guardados, calculados en este dispositivo. Borrar el historial también cambia estos totales.</string>
+    <string name="act_sub">Las estadísticas se calculan en este dispositivo a partir de los dictados guardados. Si borras dictados del historial, las estadísticas también se actualizan.</string>
     <string name="act_words">Palabras dictadas</string>
     <string name="act_saved">Historial guardado</string>
     <string name="act_wpm">Palabras por minuto</string>
@@ -269,28 +269,24 @@
     <string name="act_wpm_none">–</string>
 
     <!-- History + privacy -->
-    <string name="hist_privacy">Privacidad y retención</string>
-    <string name="hist_keep">Guardar historial</string>
-    <string name="hist_keep_sub">Apagado = dicta sin guardar.</string>
-    <string name="hist_cancelled">Guardar dictados cancelados</string>
-    <string name="hist_cancelled_sub">Guarda filas de grabaciones canceladas.</string>
-    <string name="hist_days">Borrar transcripciones tras N días (0 = guardar)</string>
-    <string name="hist_delete_older">Borrar antiguas ahora</string>
-    <string name="hist_set_days">indica N días primero</string>
+    <string name="hist_keep">Guardar el historial de dictados</string>
+    <string name="hist_keep_sub">Si desactivas esta opción, MyWhisper escribe lo que dictas sin guardarlo.</string>
+    <string name="hist_cancelled">Guardar los dictados cancelados</string>
+    <string name="hist_cancelled_sub">Guarda también el texto de los dictados que canceles.</string>
     <plurals name="hist_purged">
         <item quantity="one">%1$d entrada antigua borrada</item>
         <item quantity="many">%1$d entradas antiguas borradas</item>
         <item quantity="other">%1$d entradas antiguas borradas</item>
     </plurals>
-    <string name="hist_purge_failed">falló el borrado: %1$s</string>
+    <string name="hist_purge_failed">No se han podido borrar los dictados antiguos. %1$s</string>
     <plurals name="hist_count">
         <item quantity="one">%1$d entrada</item>
         <item quantity="many">%1$d entradas</item>
         <item quantity="other">%1$d entradas</item>
     </plurals>
-    <string name="hist_cleared">historial borrado</string>
-    <string name="hist_clear_failed">falló el borrado: %1$s</string>
-    <string name="hist_delete_failed">falló al eliminar: %1$s</string>
+    <string name="hist_cleared">Historial borrado</string>
+    <string name="hist_clear_failed">No se ha podido borrar el historial. %1$s</string>
+    <string name="hist_delete_failed">No se ha podido borrar el dictado. %1$s</string>
     <string name="hist_search">Buscar transcripciones</string>
     <plurals name="hist_words">
         <item quantity="one">%1$d palabra</item>
@@ -572,14 +568,12 @@
     <string name="home_copied">Copiado</string>
     <string name="home_copied_original">Original copiado</string>
     <string name="home_history_hint">Toca para copiar · Mantén pulsado para ver el original</string>
-    <string name="home_privacy_on">Guardando tus dictados en este dispositivo</string>
-    <string name="home_privacy_off">Historial desactivado; no se guarda nada</string>
     <string name="home_clear_all">Borrar todo el historial</string>
     <string name="home_history_empty">Tus dictados aparecerán aquí.</string>
     <string name="home_today">Hoy</string>
     <string name="home_yesterday">Ayer</string>
     <string name="home_clear_title">¿Borrar todo el historial?</string>
-    <string name="home_clear_body">Se borrarán todos los dictados guardados en este dispositivo. No se puede deshacer.</string>
+    <string name="home_clear_body">Se borrarán todos los dictados guardados en este dispositivo y en los demás dispositivos sincronizados. Esta acción no se puede deshacer.</string>
     <string name="issue_speech_title">Tu último dictado no funcionó</string>
     <string name="issue_cleanup_title">La limpieza de texto no funciona</string>
     <string name="issue_cleanup_body">Tus palabras se escribieron tal cual se oyeron porque ninguno de tus proveedores de limpieza respondió.</string>
@@ -717,4 +711,37 @@
     <string name="form_discard_confirm">Descartar cambios</string>
     <string name="form_discard_keep">Seguir editando</string>
     <string name="llm_keepalive_help">Tiempo que el servidor mantiene el modelo en memoria tras usarlo (5m para 5 minutos, -1 para siempre, 0 para liberarlo de inmediato). Deja el campo en blanco para que lo decida el servidor.</string>
+    <plurals name="stats_words">
+        <item quantity="one">%1$s palabra</item>
+        <item quantity="many">%1$s palabras</item>
+        <item quantity="other">%1$s palabras</item>
+    </plurals>
+    <plurals name="stats_dictations">
+        <item quantity="one">%1$d dictado</item>
+        <item quantity="many">%1$d dictados</item>
+        <item quantity="other">%1$d dictados</item>
+    </plurals>
+    <plurals name="stats_streak">
+        <item quantity="one">racha de %1$d día</item>
+        <item quantity="many">racha de %1$d días</item>
+        <item quantity="other">racha de %1$d días</item>
+    </plurals>
+    <plurals name="hist_auto_days">
+        <item quantity="one">Al cabo de %1$d día</item>
+        <item quantity="many">Al cabo de %1$d días</item>
+        <item quantity="other">Al cabo de %1$d días</item>
+    </plurals>
+    <plurals name="hist_auto_body">
+        <item quantity="one">Los dictados de hace más de %1$d día se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.</item>
+        <item quantity="many">Los dictados de hace más de %1$d días se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.</item>
+        <item quantity="other">Los dictados de hace más de %1$d días se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.</item>
+    </plurals>
+    <string name="stats_title">Estadísticas</string>
+    <string name="stats_empty">Verás las estadísticas después de tu primer dictado.</string>
+    <string name="hist_page">Historial y privacidad</string>
+    <string name="hist_page_on">Tus dictados se guardan en este dispositivo</string>
+    <string name="hist_page_off">El historial está desactivado. No se guardan tus dictados.</string>
+    <string name="hist_auto">Borrar dictados antiguos</string>
+    <string name="hist_auto_never">Nunca</string>
+    <string name="hist_auto_title">¿Borrar los dictados más antiguos?</string>
 </resources>
