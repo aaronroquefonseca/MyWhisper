@@ -62,6 +62,7 @@ struct SetupState: Equatable {
 /// The setup steps, one at a time, shared by onboarding and Activity's "Finish setup".
 struct SetupChecklistView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var flow: AppFlow
     /// Speech providers live in Providers, outside onboarding (like Android).
     var includesSpeech = true
@@ -78,21 +79,25 @@ struct SetupChecklistView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 16))
+            // Outside onboarding it is a card like on every other screen.
+            .background(
+                includesSpeech ? AnyShapeStyle(WhisperColors.surface(colorScheme)) : AnyShapeStyle(.fill.quaternary),
+                in: RoundedRectangle(cornerRadius: 16)
+            )
 
             VStack(alignment: .leading, spacing: 12) {
                 if !state.keyboardAdded {
                     Text("In Settings, tap Keyboards and turn on MyWhisper Keyboard.")
-                    Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent)
+                    Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
                 } else if !state.micGranted {
                     Text("Microphone access lets the keyboard record your voice when you use the microphone button.")
-                    Button("Allow microphone", action: flow.requestMic).buttonStyle(.borderedProminent)
+                    Button("Allow microphone", action: flow.requestMic).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
                 } else if !state.fullAccess {
                     Text("Turn on Allow Full Access in Settings › Keyboards so the keyboard can use the microphone and your speech provider. Then open the MyWhisper keyboard once.")
-                    Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent)
+                    Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
                 } else if includesSpeech && !state.speechReady {
                     Text("Choose a speech provider: your own server or a cloud service.")
-                    Button("Set up speech provider", action: onOpenProviders).buttonStyle(.borderedProminent)
+                    Button("Set up speech provider", action: onOpenProviders).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
                 } else {
                     Label("Setup complete", systemImage: "checkmark.circle.fill").foregroundStyle(.tint)
                 }
@@ -103,6 +108,9 @@ struct SetupChecklistView: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
         .onChange(of: flow.micGranted) { _, _ in refresh() }
     }
+
+    /// The accent is light in dark mode: white text on it can't be read.
+    private var onAccent: Color { colorScheme == .dark ? .black : .white }
 
     private func refresh() {
         flow.refreshMicPermission()
@@ -122,6 +130,7 @@ struct SetupChecklistView: View {
 
 /// Activity's "Finish setup": the same steps outside onboarding.
 struct SetupScreen: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var flow: AppFlow
     let onOpenProviders: () -> Void
     @State private var state = SetupState(keyboardAdded: false, fullAccess: false, micGranted: false, speechReady: false)
@@ -131,6 +140,7 @@ struct SetupScreen: View {
             SetupChecklistView(flow: flow, onOpenProviders: onOpenProviders, state: $state)
                 .padding()
         }
+        .background(WhisperColors.background(colorScheme).ignoresSafeArea())
         .navigationTitle("Finish setup")
         .navigationBarTitleDisplayMode(.inline)
     }

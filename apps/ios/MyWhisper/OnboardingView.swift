@@ -211,10 +211,15 @@ struct OnboardingView: View {
                 Text("To turn speech into text, add a speech provider in Providers after this.")
                     .font(.footnote)
             }
-            TextField(strings.practicePlaceholder, text: $practiceText, axis: .vertical)
-                .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
-                .focused($practicing)
+            TextField(
+                strings.practicePlaceholder, text: $practiceText,
+                prompt: Text(strings.practicePlaceholder).foregroundStyle(.white.opacity(0.7)), axis: .vertical
+            )
+            .lineLimit(3...6)
+            .foregroundStyle(.white)
+            .padding(12)
+            .background(WhisperColors.brandNavy, in: RoundedRectangle(cornerRadius: 12))
+            .focused($practicing)
         }
     }
 
