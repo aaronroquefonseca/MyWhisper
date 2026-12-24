@@ -3,13 +3,11 @@ import SwiftUI
 struct ActivityView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var model = HistoryViewModel()
     @State private var confirmingClear = false
-    @State private var expandedOriginalID: String?
+    @State private var expandedID: String?
     @State private var lastCopied: String?
     @State private var issue: DictationIssue?
-    @State private var privacyOpen = false
     @State private var setup = SetupState(keyboardAdded: true, fullAccess: true, micGranted: true, speechReady: true)
     @ObservedObject var flow: AppFlow
     let keyboardStrings: OnboardingStrings
@@ -36,9 +34,7 @@ struct ActivityView: View {
                     }
                 }
         }
-        .confirmationDialog("Delete all saved dictations?", isPresented: $confirmingClear, titleVisibility: .visible) {
-            Button("Delete everything", role: .destructive, action: model.clearAll)
-        }
+        .confirmClearHistory($confirmingClear, clear: model.clearAll)
         .onAppear(perform: reload)
         .onChange(of: flow.storeGeneration) { _, _ in model.refresh() }
         .onChange(of: scenePhase) { _, phase in
@@ -51,8 +47,7 @@ struct ActivityView: View {
         List {
             inputSection
             if let issue { issueSection(issue) }
-            usageSection
-            privacySection
+            pagesSection
             historyHeader
             if let message = model.errorMessage {
                 Section {
@@ -146,128 +141,35 @@ struct ActivityView: View {
         }
     }
 
-    private var usageSection: some View {
+    /// The history starts right below; totals and saving options have their own pages.
+    private var pagesSection: some View {
         Section {
-            VStack(spacing: 8) {
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 2)
-                let stats = model.stats
-                LazyVGrid(columns: columns, spacing: 8) {
-                    usageMetric("Words spoken", Self.compact(stats?.wordsSpoken ?? 0), caption: "Saved history")
-                    usageMetric("Words per minute", stats.flatMap {
-                        $0.wordsPerMinute > 0 ? $0.wordsPerMinute.formatted(.number.precision(.fractionLength(0))) : nil
-                    } ?? "–", caption: "Dictations with a recorded duration")
-                    usageMetric("Dictations", (stats?.dictations ?? 0).formatted(), caption: "Saved history")
-                    let streak = stats?.streakDays ?? 0
-                    usageMetric("Current streak", streak == 1 ? String(localized: "1 day") : String(localized: "\(streak) days"),
-                                caption: "Consecutive active days")
-                }
-
-                SpeakingActivityView(activity: model.activity)
-                    .padding(16)
-                    .background(WhisperColors.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
-            }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        } header: {
-            WhisperSectionHeading("Activity")
-        } footer: {
-            Text("Your saved dictations, calculated on this device. Deleting history also updates these totals.")
-        }
-    }
-
-    /// 1.5K style, like Android, so large totals fit a half-width card.
-    static func compact(_ value: UInt64) -> String {
-        guard value >= 1_000 else { return value.formatted() }
-        let thousands = Double(value) / 1_000
-        return thousands >= 100 ? "\(Int(thousands))K" : thousands.formatted(.number.precision(.fractionLength(1))) + "K"
-    }
-
-    private func usageMetric(_ title: LocalizedStringKey, _ value: String, caption: LocalizedStringKey) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(value)
-                .font(.title2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(WhisperColors.primary(colorScheme))
-            Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(12)
-        .background(WhisperColors.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
-        .accessibilityElement(children: .combine)
-    }
-
-    private var privacySection: some View {
-        Section {
-            DisclosureGroup(isExpanded: $privacyOpen) {
-                Toggle(isOn: privacyBinding("history_enabled", default: true)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Keep history")
-                        Text("Off = dictate without storing.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Toggle(isOn: privacyBinding("save_discarded_transcriptions", default: false)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Keep cancelled dictations")
-                        Text("Store rows for cancelled recordings.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Picker("Delete dictations after", selection: autoDeleteBinding) {
-                    ForEach(Self.autoDeleteChoices(including: Int(model.policy.autoDeleteDays)), id: \.self) { days in
-                        Text(Self.autoDeleteLabel(days)).tag(days)
-                    }
-                }
-                Button("Clear all history", role: .destructive) { confirmingClear = true }
-                    .disabled(model.items.isEmpty || model.isBusy)
+            NavigationLink {
+                StatisticsView(model: model)
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Privacy & retention")
-                    Text(model.policy.historyEnabled ? "Saving your dictations on this device" : "History is off; nothing is saved")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                WhisperDestinationLabel(title: String(localized: "Statistics"), summary: statsSummary, symbol: "chart.bar")
+            }
+            NavigationLink {
+                HistoryPrivacyView(model: model, flow: flow)
+            } label: {
+                WhisperDestinationLabel(
+                    title: String(localized: "History and privacy"),
+                    summary: model.policy.historyEnabled
+                        ? String(localized: "Your dictations are saved on this device")
+                        : String(localized: "History is off. Your dictations aren't saved."),
+                    symbol: "lock"
+                )
             }
         }
     }
 
-    /// Android takes any number of days; offer the usual ones plus whatever is already set.
-    static func autoDeleteChoices(including current: Int) -> [Int] {
-        Array(Set([0, 1, 7, 30, 90, 365, current])).sorted { ($0 == 0 ? Int.max : $0) < ($1 == 0 ? Int.max : $1) }
-    }
-
-    static func autoDeleteLabel(_ days: Int) -> String {
-        switch days {
-        case 0: return String(localized: "Never")
-        case 1: return String(localized: "1 day")
-        case 365: return String(localized: "1 year")
-        default: return String(localized: "\(days) days")
+    private var statsSummary: String {
+        guard let stats = model.stats, stats.dictations > 0 else {
+            return String(localized: "Your totals will appear after your first dictation.")
         }
-    }
-
-    private func privacyBinding(_ key: String, default fallback: Bool) -> Binding<Bool> {
-        Binding {
-            (flow.settings?["privacy"] as? [String: Any])?[key] as? Bool ?? fallback
-        } set: { value in
-            flow.updateSettings { settings in
-                var privacy = settings["privacy"] as? [String: Any] ?? [:]
-                privacy[key] = value
-                settings["privacy"] = privacy
-            }
-            model.refresh()
-        }
-    }
-
-    /// Applied on change, like Android after #139: shorter retention deletes older rows right away.
-    private var autoDeleteBinding: Binding<Int> {
-        Binding {
-            Int(model.policy.autoDeleteDays)
-        } set: { days in
-            flow.updateSettings { settings in
-                var privacy = settings["privacy"] as? [String: Any] ?? [:]
-                privacy["transcript_auto_delete_days"] = days
-                settings["privacy"] = privacy
-            }
-            model.applyRetention()
-        }
+        let words = stats.wordsSpoken == 1 ? String(localized: "1 word") : String(localized: "\(StatisticsView.compact(stats.wordsSpoken)) words")
+        let dictations = stats.dictations == 1 ? String(localized: "1 dictation") : String(localized: "\(Int(stats.dictations)) dictations")
+        return "\(words) · \(dictations)"
     }
 
     private var historyHeader: some View {
@@ -279,7 +181,7 @@ struct ActivityView: View {
             } else if model.isBusy {
                 ProgressView()
             } else if model.errorMessage == nil {
-                Text("No saved dictations yet.").foregroundStyle(.secondary)
+                Text("Your dictations will show up here.").foregroundStyle(.secondary)
             }
         } header: {
             HStack {
@@ -339,16 +241,17 @@ struct ActivityView: View {
     }
 
     private func historyRow(_ item: HistoryItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let expanded = expandedID == item.id
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 Button {
                     if Delivery.copyToClipboard(item.text) { lastCopied = item.id }
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(item.discarded ? "Discarded recording" : item.text)
+                        Text(item.discarded ? String(localized: "Discarded recording") : item.text)
                             .foregroundStyle(.primary)
-                            .lineLimit(3)
-                        Text(lastCopied == item.id ? "Copied" : subtitle(for: item))
+                            .lineLimit(expanded ? nil : 3)
+                        Text(lastCopied == item.id ? String(localized: "Copied") : subtitle(for: item))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -357,18 +260,18 @@ struct ActivityView: View {
                 }
                 .disabled(item.text.isEmpty)
                 .accessibilityHint("Copies the transcript")
-                if item.rawText?.isEmpty == false {
-                    let expanded = expandedOriginalID == item.id
+                // A long text without its original can still be cut off.
+                if item.rawText?.isEmpty == false || item.text.count > 100 {
                     Button {
-                        toggleOriginal(item)
+                        toggle(item)
                     } label: {
-                        Label(expanded ? "Hide original" : "Show original", systemImage: expanded ? "chevron.up" : "chevron.down")
+                        Label(expanded ? "Show less" : "Show all", systemImage: expanded ? "chevron.up" : "chevron.down")
                             .labelStyle(.iconOnly)
                             .frame(width: 44, height: 44)
                     }
                 }
             }
-            if expandedOriginalID == item.id, let raw = item.rawText {
+            if expanded, let raw = item.rawText, !raw.isEmpty {
                 Divider()
                 Text("Original").font(.subheadline.weight(.semibold))
                 if raw == item.text {
@@ -381,7 +284,7 @@ struct ActivityView: View {
         .buttonStyle(.borderless)
         .contextMenu {
             if item.rawText?.isEmpty == false {
-                Button("Original transcription", systemImage: "doc.text.magnifyingglass") { toggleOriginal(item) }
+                Button("Original transcription", systemImage: "doc.text.magnifyingglass") { toggle(item) }
             }
             if !item.text.isEmpty {
                 Button("Copy", systemImage: "doc.on.doc") {
@@ -400,15 +303,189 @@ struct ActivityView: View {
         }
     }
 
-    private func toggleOriginal(_ item: HistoryItem) {
-        expandedOriginalID = expandedOriginalID == item.id ? nil : item.id
+    private func toggle(_ item: HistoryItem) {
+        expandedID = expandedID == item.id ? nil : item.id
     }
 
     private func subtitle(for item: HistoryItem) -> String {
-        let words = item.wordCount == 1 ? "1 word" : "\(item.wordCount) words"
+        let words = item.wordCount == 1 ? String(localized: "1 word") : String(localized: "\(item.wordCount) words")
         guard item.recordedAt > 0 else { return item.dateLabel.isEmpty ? words : item.dateLabel }
         let date = Date(timeIntervalSince1970: TimeInterval(item.recordedAt))
         return "\(date.formatted(date: .omitted, time: .shortened)) · \(words)"
+    }
+}
+
+private struct StatisticsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ObservedObject var model: HistoryViewModel
+
+    var body: some View {
+        List { usageSection }
+            .whisperListStyle()
+            .navigationTitle("Statistics")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var usageSection: some View {
+        Section {
+            VStack(spacing: 8) {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 2)
+                let stats = model.stats
+                LazyVGrid(columns: columns, spacing: 8) {
+                    usageMetric("Words spoken", Self.compact(stats?.wordsSpoken ?? 0), caption: "Saved history")
+                    usageMetric("Words per minute", stats.flatMap {
+                        $0.wordsPerMinute > 0 ? $0.wordsPerMinute.formatted(.number.precision(.fractionLength(0))) : nil
+                    } ?? "–", caption: "Dictations with a recorded duration")
+                    usageMetric("Dictations", (stats?.dictations ?? 0).formatted(), caption: "Saved history")
+                    let streak = stats?.streakDays ?? 0
+                    usageMetric("Current streak", streak == 1 ? String(localized: "1 day") : String(localized: "\(streak) days"),
+                                caption: "Consecutive active days")
+                }
+
+                SpeakingActivityView(activity: model.activity)
+                    .padding(16)
+                    .background(WhisperColors.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } footer: {
+            Text("These totals are calculated on this device using your saved dictations. Deleting dictations also updates the totals.")
+        }
+    }
+
+    /// 1.5K style, like Android, so large totals fit a half-width card.
+    static func compact(_ value: UInt64) -> String {
+        guard value >= 1_000 else { return value.formatted() }
+        let thousands = Double(value) / 1_000
+        return thousands >= 100 ? "\(Int(thousands))K" : thousands.formatted(.number.precision(.fractionLength(1))) + "K"
+    }
+
+    private func usageMetric(_ title: LocalizedStringKey, _ value: String, caption: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(value)
+                .font(.title2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(WhisperColors.primary(colorScheme))
+            Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(12)
+        .background(WhisperColors.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct HistoryPrivacyView: View {
+    @ObservedObject var model: HistoryViewModel
+    @ObservedObject var flow: AppFlow
+    @State private var confirmingClear = false
+    /// A shorter time waiting for the user's OK.
+    @State private var pendingDays: Int?
+
+    var body: some View {
+        List {
+            Section {
+                Toggle(isOn: privacyBinding("history_enabled", default: true)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Save dictation history")
+                        Text("When this is off, MyWhisper types what you dictate without saving it.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: privacyBinding("save_discarded_transcriptions", default: false)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep cancelled dictations")
+                        Text("Also saves the text of dictations you cancel.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Picker("Delete old dictations", selection: autoDeleteBinding) {
+                    ForEach(Self.autoDeleteChoices(including: Int(model.policy.autoDeleteDays)), id: \.self) { days in
+                        Text(Self.autoDeleteLabel(days)).tag(days)
+                    }
+                }
+            }
+            Section {
+                Button("Clear all history", role: .destructive) { confirmingClear = true }
+                    .disabled(model.items.isEmpty || model.isBusy)
+            }
+        }
+        .whisperListStyle()
+        .navigationTitle("History and privacy")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmClearHistory($confirmingClear, clear: model.clearAll)
+        .confirmationDialog(
+            "Delete older dictations?",
+            isPresented: Binding(get: { pendingDays != nil }, set: { if !$0 { pendingDays = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingDays
+        ) { days in
+            Button("Delete", role: .destructive) { setAutoDelete(days) }
+        } message: { days in
+            Text(days == 1
+                ? "Dictations older than 1 day will be deleted now from this device and your other synced devices. This can't be undone."
+                : "Dictations older than \(days) days will be deleted now from this device and your other synced devices. This can't be undone.")
+        }
+    }
+
+    /// Android takes any number of days; offer the usual ones plus whatever is already set.
+    static func autoDeleteChoices(including current: Int) -> [Int] {
+        Array(Set([0, 1, 7, 30, 90, 365, current])).sorted { ($0 == 0 ? Int.max : $0) < ($1 == 0 ? Int.max : $1) }
+    }
+
+    static func autoDeleteLabel(_ days: Int) -> String {
+        switch days {
+        case 0: return String(localized: "Never")
+        case 1: return String(localized: "1 day")
+        case 365: return String(localized: "1 year")
+        default: return String(localized: "\(days) days")
+        }
+    }
+
+    private func privacyBinding(_ key: String, default fallback: Bool) -> Binding<Bool> {
+        Binding {
+            (flow.settings?["privacy"] as? [String: Any])?[key] as? Bool ?? fallback
+        } set: { value in
+            flow.updateSettings { settings in
+                var privacy = settings["privacy"] as? [String: Any] ?? [:]
+                privacy[key] = value
+                settings["privacy"] = privacy
+            }
+            model.refresh()
+        }
+    }
+
+    /// Applied on change; a shorter time deletes older rows right away, so it asks first.
+    private var autoDeleteBinding: Binding<Int> {
+        Binding {
+            Int(model.policy.autoDeleteDays)
+        } set: { days in
+            let current = Int(model.policy.autoDeleteDays)
+            if days > 0, current == 0 || days < current {
+                pendingDays = days
+            } else {
+                setAutoDelete(days)
+            }
+        }
+    }
+
+    private func setAutoDelete(_ days: Int) {
+        flow.updateSettings { settings in
+            var privacy = settings["privacy"] as? [String: Any] ?? [:]
+            privacy["transcript_auto_delete_days"] = days
+            settings["privacy"] = privacy
+        }
+        model.applyRetention()
+    }
+}
+
+private extension View {
+    func confirmClearHistory(_ isPresented: Binding<Bool>, clear: @escaping () -> Void) -> some View {
+        confirmationDialog("Clear all history?", isPresented: isPresented, titleVisibility: .visible) {
+            Button("Delete everything", role: .destructive, action: clear)
+        } message: {
+            Text("This will delete all saved dictations from this device and your other synced devices. This can't be undone.")
+        }
     }
 }
 
