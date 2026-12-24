@@ -200,6 +200,22 @@ pub fn run_reset(
     });
 }
 
+/// A server of your own needs neither a model nor an engine.
+pub fn seed_ready(state: &AppState) {
+    use mywhisper::settings::{SttChainEntry, SttEntryKind};
+    state.settings.borrow_mut().stt.entries.push(SttChainEntry {
+        id: "own-server".to_string(),
+        name: "Home server".to_string(),
+        kind: SttEntryKind::SelfHosted,
+        enabled: true,
+        provider: String::new(),
+        url: "http://192.0.2.20:8080".to_string(),
+        model: String::new(),
+        api_key: String::new(),
+        streaming: false,
+    });
+}
+
 pub fn seed_transcription_language(state: &AppState) {
     use mywhisper::settings::{LocalSttProvider, SttChainEntry, SttEntryKind};
     let mut settings = state.settings.borrow_mut();
@@ -219,6 +235,142 @@ pub fn seed_transcription_language(state: &AppState) {
             streaming: false,
         },
     );
+}
+
+/// Move through a long history (`--history 400`) the ways a person can.
+pub fn run_history(
+    app: &gtk4::Application,
+    state: &Rc<AppState>,
+    window: &gtk4::ApplicationWindow,
+) {
+    fn controller<T: IsA<gtk4::EventController> + IsA<gtk4::glib::Object>>(
+        widget: &impl IsA<gtk4::Widget>,
+    ) -> T {
+        widget
+            .observe_controllers()
+            .iter::<gtk4::glib::Object>()
+            .find_map(|controller| controller.unwrap().downcast::<T>().ok())
+            .unwrap()
+    }
+    let wait = |ms| gtk4::glib::timeout_future(std::time::Duration::from_millis(ms));
+    let app = app.clone();
+    let state = state.clone();
+    let root: gtk4::Widget = window.clone().upcast();
+    gtk4::glib::spawn_future_local(async move {
+        wait(600).await;
+        let scroll: gtk4::ScrolledWindow = named(&root, "activity-scroll");
+        let search: gtk4::SearchEntry = named(&root, "activity-search");
+        let scroller: gtk4::Widget = named(&root, "history-scroller");
+        let page = scroll.vadjustment();
+        // In a narrow window the names are above the entries, and scroll away.
+        let beside = root.width() > 800;
+        let end = || page.upper() - page.page_size();
+        let press = |key: gtk4::gdk::Key| {
+            controller::<gtk4::EventControllerKey>(&scroller).emit_by_name::<bool>(
+                "key-pressed",
+                &[
+                    &gtk4::glib::translate::IntoGlib::into_glib(key),
+                    &0u32,
+                    &gtk4::gdk::ModifierType::empty(),
+                ],
+            );
+        };
+        let with_class = |class: &str| {
+            descendants(&root)
+                .into_iter()
+                .filter(|widget| widget.has_css_class(class))
+                .collect::<Vec<_>>()
+        };
+        // How far below the search a day of the list is.
+        let below_search = |day: &gtk4::Widget| {
+            let covered = search.parent().unwrap().compute_bounds(&scroll).unwrap();
+            day.compute_bounds(&scroll).unwrap().y() - covered.y() - covered.height()
+        };
+        let days = with_class("history-day");
+        assert!(days.len() > 250, "{} days", days.len());
+        let built = || with_class("history-entry").len();
+        assert!(built() < 100, "{} rows built at the start", built());
+
+        press(gtk4::gdk::Key::End);
+        wait(200).await;
+        assert!((page.value() - end()).abs() < 2.0, "End goes to the end");
+        let last = days.last().unwrap();
+        assert!(last.compute_bounds(&scroll).unwrap().y() < scroll.height() as f32);
+        assert!(built() < 200, "{} rows built at the end", built());
+        press(gtk4::gdk::Key::Home);
+        wait(200).await;
+        assert_eq!(page.value(), 0.0);
+        press(gtk4::gdk::Key::Down);
+        wait(200).await;
+        assert!(
+            below_search(&days[1]).abs() < 2.0,
+            "Down goes to the next day"
+        );
+
+        // A search shows only what it finds; a day of the calendar ends it.
+        search.set_text("dentist");
+        search.emit_by_name::<()>("search-changed", &[]);
+        wait(200).await;
+        let found = with_class("history-day").len();
+        assert!(found > 0 && found < days.len());
+        let cell = with_class("heat-2")
+            .into_iter()
+            .find(|cell| cell.tooltip_text().is_some())
+            .unwrap();
+        let calendar = cell.parent().unwrap().parent().unwrap();
+        let place = cell.compute_bounds(&calendar).unwrap();
+        controller::<gtk4::GestureClick>(&calendar).emit_by_name::<()>(
+            "released",
+            &[&1i32, &(place.x() as f64 + 4.0), &(place.y() as f64 + 4.0)],
+        );
+        wait(200).await;
+        assert_eq!(search.text(), "");
+        assert!(cell.has_css_class("current"), "the calendar shows the day");
+        let opened = with_class("opened").pop().expect("day of the calendar");
+        let day = opened.parent().unwrap();
+        assert!(below_search(&day).abs() < 2.0, "{}", below_search(&day));
+
+        // What comes in meanwhile neither moves the list nor closes a menu.
+        let more = descendants(&day)
+            .into_iter()
+            .find_map(|widget| widget.downcast::<gtk4::MenuButton>().ok())
+            .unwrap();
+        more.popup();
+        wait(200).await;
+        state
+            .store
+            .add_history("new one", "New one", 2, 1, "preview")
+            .unwrap();
+        wait(1800).await;
+        assert!(more.popover().unwrap().is_visible());
+        assert!(below_search(&day).abs() < 2.0, "{}", below_search(&day));
+        more.popdown();
+
+        // Scrolling builds more rows without a jump.
+        for _ in 0..60 {
+            let entry = with_class("history-entry")
+                .into_iter()
+                .find(|row| row.compute_bounds(&scroll).unwrap().y() > 200.0)
+                .unwrap();
+            let before = entry.compute_bounds(&scroll).unwrap().y();
+            page.set_value(page.value() - 97.0);
+            wait(60).await;
+            let moved = entry.compute_bounds(&scroll).unwrap().y() - before;
+            assert!((moved - 97.0).abs() < 2.0, "moved {moved}");
+            // The name of the day that is being read stays below the search.
+            let reading = with_class("history-day").into_iter().find(|day| {
+                below_search(day) < 0.0 && below_search(day) + day.height() as f32 > 120.0
+            });
+            if let Some(name) = reading
+                .and_then(|day| day.first_child())
+                .and_then(|heading| heading.first_child())
+            {
+                assert!(!beside || below_search(&name) > 0.0, "the name is hidden");
+            }
+        }
+        println!("History smoke passed: scroller keys, search, calendar, new entries, rows.");
+        app.quit();
+    });
 }
 
 pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::ApplicationWindow) {
@@ -417,6 +569,28 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 assert_eq!(selected.unwrap().string(), "ja");
                 picker.set_selected(0);
                 assert_eq!(state.store.load_settings().stt.language, "auto");
+                let arrow = |label: &str| {
+                    descendants(&settings.visible_child().unwrap())
+                        .into_iter()
+                        .filter_map(|widget| widget.downcast::<gtk4::Button>().ok())
+                        .find(|button| {
+                            button.label().as_deref() == Some(label) && button.is_sensitive()
+                        })
+                        .unwrap()
+                };
+                let first = || state.store.load_settings().stt.entries[0].id.clone();
+                arrow("↓").emit_clicked();
+                assert_ne!(first(), "remote-speech-smoke");
+                arrow("↑").emit_clicked();
+                assert_eq!(first(), "remote-speech-smoke");
+                let more = descendants(&settings.visible_child().unwrap())
+                    .into_iter()
+                    .find_map(|widget| widget.downcast::<gtk4::MenuButton>().ok())
+                    .unwrap();
+                button_in(&more.popover().unwrap(), "action.edit").emit_clicked();
+                let form: gtk4::Expander = named(&root, "remote-engine-form");
+                assert!(form.is_expanded());
+                button(&root, "action.cancel").emit_clicked();
                 settings.set_visible_child_name("Language Models");
             }
             14 => button(&root, "action.edit").emit_clicked(),

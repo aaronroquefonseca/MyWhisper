@@ -19,8 +19,8 @@ The Linux app uses GTK4 and Rust. For Android and iPhone, see the
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="../../docs/screenshots/home.png" alt="Activity page with service status, shortcuts, usage, and recent dictations" /><br />
-      <sub><b>Activity</b><br />service status, usage, and searchable history</sub>
+      <img src="../../docs/screenshots/home.png" alt="Activity page: how to dictate, the history by day with a scroller, usage and a calendar" /><br />
+      <sub><b>Activity</b><br />your history by day, and how much you dictate</sub>
     </td>
     <td align="center" width="50%">
       <img src="../../docs/screenshots/providers.png" alt="Providers page with speech recognition and text cleanup tabs" /><br />

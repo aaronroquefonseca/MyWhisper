@@ -224,8 +224,10 @@ fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
     clear_box(card);
     if editing {
         card.add_css_class("editing");
+        card.remove_css_class("link-buttons");
     } else {
         card.remove_css_class("editing");
+        card.add_css_class("link-buttons");
     }
     if !editing {
         let label = Label::new(Some(word));
@@ -407,8 +409,10 @@ fn snippet_card(
     clear_box(card);
     if editing {
         card.add_css_class("editing");
+        card.remove_css_class("link-buttons");
     } else {
         card.remove_css_class("editing");
+        card.add_css_class("link-buttons");
     }
     if !editing {
         let row = GtkBox::new(Orientation::Horizontal, 8);
@@ -618,7 +622,7 @@ fn scrolled_tab(content: &GtkBox) -> gtk4::ScrolledWindow {
 
 pub fn page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 16);
-    let col = super::app::centered_column(&root, super::app::COLUMN_WIDTH);
+    let col = super::app::page_column(&root);
     col.add_css_class("page");
     page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
     let devices = super::app::destination_list();

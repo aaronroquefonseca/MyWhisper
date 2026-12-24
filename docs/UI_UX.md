@@ -42,23 +42,25 @@ Shared layout and component rules live in `apps/linux/src/app.css`; dark mode ov
 
 | Token | Light | Dark |
 | --- | --- | --- |
-| Background | `#f7f8fa` | `#1b1e24` |
-| Card | `#ffffff` | `#242830` |
-| Primary text | `#202631` | `#edf0f5` |
-| Secondary text | `#5b6472` | `#aab3c2` |
-| Accent | `#315fcb` | `#91b4ff` |
-| Selection | `#e5ecfc` | `#2d3c58` |
+| Background | `#f7fafc` | `#0d141b` |
+| Card, hovered row | `#ffffff` | `#17222c` |
+| Primary text | `#13222d` | `#eaf1f6` |
+| Secondary text | `#526573` | `#9aabb8` |
+| Accent | `#0b6b80` | `#5cd9ec` |
+| Selection | `#d6ebf1` | `#1d3540` |
 
-The system font is inherited. Body copy uses the native size, titles use `2em`, section headings `1.15em`, and secondary captions approximately `0.93em`. Page padding is 28px; related controls use 12–16px spacing; cards have 12px corners. Focus outlines, persistent labels, selectable text, wrapping descriptions, and accessible names complement color cues. This remains a desktop layout, with vertical scrolling and a horizontally scrollable heatmap where needed.
+The app reads like a journal: text on the page background, lines between rows, and no boxes around them. Filled surfaces are for what can be pressed, a row under the pointer, and menus. Actions repeated in every row are only text in the accent color.
+
+The system font is inherited. Page titles are 1.95rem, section headings 1.25em, and dictations 1.18em. Every page starts at the same left edge and is at most 840px wide; what is left over stays on the right, where Activity and Providers have a 344px column. Under 980sp that column moves into the page, and under 700sp rows stack. Focus outlines, persistent labels, selectable text, wrapping descriptions, and accessible names complement color cues.
 
 ## Control and behavior map
 
 ### Window and navigation
 
 - Header controls provide normal drag, minimize, maximize, and close behavior.
-- A sidebar switches destinations in wide windows. In compact windows, the same destinations are in a bottom navigation bar.
+- A sidebar of icons with tooltips switches destinations in wide windows. In compact windows, the same destinations are in a bottom navigation bar with labels. Activity pressed again goes back to the top of the history.
 - The monochrome app mark uses MyWhisper's existing symbolic asset. The embedded SVG also works in development builds without installing the app's icon theme files.
-- Settings groups links by task. Activity setup links open the relevant destination directly. Providers has Speech recognition and Text cleanup tabs.
+- Settings groups links by task. Activity setup links open the relevant destination directly. On Providers, the titles Speech recognition and Text cleanup are the tabs.
 - Language models manages connections, credentials, and model parameters. Text cleanup owns its toggle, prompt, and selected models/fallback order. This follows the separation between reusable model configuration and feature tasks in [Open WebUI task settings](https://docs.openwebui.com/features/administration/task-models/) and [AnythingLLM LLM setup](https://docs.anythingllm.com/setup/llm-configuration/overview). Both pages link to each other. Existing settings and cleanup behavior remain compatible; no database migration is required.
 - Theme applies immediately and persists. Interface language rebuilds the window at the current destination and section; repeated app activation presents the active window.
 
@@ -67,13 +69,18 @@ The system font is inherited. Body copy uses the native size, titles use `2em`, 
 | Control | Behavior |
 | --- | --- |
 | Start service | Requests `systemctl --user start mywhisper.service` asynchronously; reports command success/failure. Heartbeat determines the displayed running state. Running does not guarantee a configured engine or working microphone. |
+| Page title | Says how to dictate with the first shortcut, or what is missing. |
 | Enable shortcuts | Persists the global shortcut enable flag. The service observes preferences. |
-| Set up dictation / Edit shortcuts / History settings | Opens Transcription / Shortcuts / Privacy & storage respectively. |
-| Search recent dictations | Filters final and original text, case-insensitively, in the latest 200 loaded recordings. |
+| Set up dictation / Change shortcut / History settings | Opens Transcription / Shortcuts / Privacy & storage respectively. |
+| Search dictations | Filters final and original text of the whole history, case-insensitively, and marks what it found. Stays at the top while the history scrolls. |
+| History scroller | Covers the days in the list, or only the search results. A mark for each day and the name of each month; pointing previews a day, dragging or clicking goes there. Arrow keys move by day, Page Up/Down by week, Home/End to the ends. |
+| Day in the calendar | Goes to that day, and clears a search first. The day at the top of the history has an outline. |
 | Show canceled recordings | Includes discarded recording metadata in the list. Discarded recordings have no transcript to copy. |
-| Copy | Copies the finished text using the configured clipboard backend and reports its result. |
+| Copy and ⋮ | Take the place of time and speed when the pointer or the keyboard reaches a dictation. Copy copies the finished text using the configured clipboard backend and reports its result. |
 | More → Show original / Hide original | Expands/collapses the original transcription, preserving disclosure state during live refresh. Identical original/final text is described without inferring whether a model ran. |
-| More → Delete | Confirms, tombstones the history record, hides the successful deletion, and requests sync. |
+| More → Delete | Tombstones the history record, offers Undo, and requests sync. |
+
+The list holds the whole history. Rows are only built near the screen; the height of the other days is measured from their texts, so the scroller is exact and nothing jumps while scrolling.
 
 Empty states distinguish no history yet, history saving disabled, and a search without matches. Shortcut instructions describe Hold, Toggle, or Smart behavior rather than assuming every shortcut requires holding.
 
@@ -81,7 +88,7 @@ Empty states distinguish no history yet, history saving disabled, and a search w
 
 There are no mutation controls. Words and dictations count retained, non-deleted, non-discarded records. WPM excludes recordings without measured duration. Current streak describes consecutive active local calendar days. The 24-week chart uses retained activity; hovering a cell shows its actual date and word count. Deleting history changes these totals.
 
-The calendar shares the heading's left edge and grows square cells to fit the card, rather than centering a fixed-size chart inside an oversized panel. Its 24-week range remains unchanged on resize; smaller windows retain readable cells and horizontal scrolling where needed. The intensity key sits at the chart's lower right. This preserves the existing [GitHub contribution-calendar model](https://docs.github.com/en/account-and-profile/concepts/contributions-on-your-profile) while making its layout responsive. Flat secondary actions retain visible hover/pressed feedback, following [Libadwaita's flat-button behavior](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html#flat). Header controls retain their native circular treatment without an extra button frame, consistent with [GNOME header bars](https://developer.gnome.org/hig/patterns/containers/header-bars.html).
+The totals are one sentence instead of tiles, and the calendar has a fixed size in the right column. It follows the [GitHub contribution-calendar model](https://docs.github.com/en/account-and-profile/concepts/contributions-on-your-profile).
 
 ### Dictionary
 
@@ -166,10 +173,11 @@ cargo run --example ui_preview -- settings dark es 'Language Models'
 cargo run --example ui_preview -- settings light en 'Text Cleanup'
 cargo run --example ui_preview -- dictionary dark es Preferences empty
 cargo run --example ui_preview -- home light en Preferences --smoke
+cargo run --example ui_preview -- home dark en --history 400 --ready
 ```
 
-The native smoke sequence exercises required/duplicate validation, Enter submission, edit preservation across a data refresh, Cancel/confirm deletion, multiline snippet creation/editing and alias conflicts, recent-history search, setup deep links, separate model/cleanup navigation, cleanup toggle and prompt persistence/restoration, prompt draft Save/Cancel and window-close semantics with a 100-line prompt, default restoration and summary refresh, editor resizing and Escape dismissal in both themes/languages, native full-screen entry/exit at 1920×1080, model add/edit/remove reflected across pages, cleanup selection and priority persistence, bulk history Cancel/confirm, persisted theme changes, and language rebuilding against disposable data. It is run in English/light and Spanish/dark.
+The native smoke sequence exercises required/duplicate validation, Enter submission, edit preservation across a data refresh, Cancel/confirm deletion, multiline snippet creation/editing and alias conflicts, history search, setup deep links, separate model/cleanup navigation, cleanup toggle and prompt persistence/restoration, prompt draft Save/Cancel and window-close semantics with a 100-line prompt, default restoration and summary refresh, editor resizing and Escape dismissal in both themes/languages, native full-screen entry/exit at 1920×1080, model add/edit/remove reflected across pages, cleanup selection and priority persistence, bulk history Cancel/confirm, persisted theme changes, and language rebuilding against disposable data. It is run in English/light and Spanish/dark.
 
-Visual inspection covers all five destinations and all eight settings sections, expanded forms, dark/light styles, English/Spanish, empty states, and narrower desktop windows. The activity layout is also checked at 1920×1080 and through repeated wide/narrow resizing. `cargo check --all-targets --locked` passes. `cargo test --locked` passes 77 tests, with five existing opt-in model/inference tests ignored. Tests cover translation-tag availability and placeholder parity, shortcut conflicts, provider/address validation, responsive calendar sizing, full-history statistics, and sync-safe deletion. Live microphone capture, downloaded inference runtimes, cloud credentials, real peer-device networking, and compositor-specific overlay placement need their normal hardware/integration tests.
+Visual inspection covers all five destinations and all eight settings sections, expanded forms, dark/light styles, English/Spanish, empty states, and narrower desktop windows. The activity layout is also checked at 1920×1080 and through repeated wide/narrow resizing. `cargo check --all-targets --locked` passes. `cargo test --locked` passes 77 tests, with five existing opt-in model/inference tests ignored. Tests cover translation-tag availability and placeholder parity, shortcut conflicts, provider/address validation, full-history statistics, and sync-safe deletion. Live microphone capture, downloaded inference runtimes, cloud credentials, real peer-device networking, and compositor-specific overlay placement need their normal hardware/integration tests.
 
 Live Wayland/OpenGL captures on the review machine showed intermittent marks above headings and missing text strokes. Cairo captures rendered the text cleanly. The GUI was relaunched with `GSK_RENDERER=cairo` for review; this is a per-launch rendering workaround, documented in the README, rather than a claim to fix GTK or graphics drivers. [GTK's renderer documentation](https://docs.gtk.org/gtk4/running.html#gsk-renderer) describes the supported renderer selections.

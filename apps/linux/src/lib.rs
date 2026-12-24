@@ -1,11 +1,14 @@
 pub mod app;
 pub mod app_dictionary;
+pub mod app_history;
 pub mod app_home;
 pub mod app_insights;
+pub mod app_scroller;
 pub mod app_settings;
 pub mod app_sync;
 pub mod audio;
 pub mod clipboard;
+pub mod dates;
 pub mod device;
 pub mod failed_audio;
 mod focus;

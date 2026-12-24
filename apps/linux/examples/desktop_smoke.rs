@@ -131,7 +131,7 @@ pub fn toast_proof(app: &gtk4::Application, window: &gtk4::ApplicationWindow, da
                 })
                 .unwrap();
             let expected =
-                gtk4::gdk::RGBA::parse(if dark { "#e7e9ec" } else { "#202631" }).unwrap();
+                gtk4::gdk::RGBA::parse(if dark { "#eaf1f6" } else { "#13222d" }).unwrap();
             assert_eq!(close.color(), expected);
             let label = descendants(&toast)
                 .into_iter()
@@ -155,7 +155,7 @@ pub fn toast_proof(app: &gtk4::Application, window: &gtk4::ApplicationWindow, da
                     "hover must not invert the toast surface"
                 );
                 let card =
-                    gtk4::gdk::RGBA::parse(if dark { "#1b1e21" } else { "#ffffff" }).unwrap();
+                    gtk4::gdk::RGBA::parse(if dark { "#17222c" } else { "#ffffff" }).unwrap();
                 let expected = [card.red(), card.green(), card.blue()]
                     .map(|value| (value * 255.0).round() as u8);
                 // The translated label can overlap (24, 12). Sample the
