@@ -3260,7 +3260,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (entries.length() == 0) HelpText(stringResource(R.string.ux_provider_empty),
                     Modifier.padding(horizontal = PAGE_MARGIN, vertical = 12.dp))
-                SettingsBlock { AddButton(stringResource(R.string.stt_add)) { dialog = newSttEntry("SelfHosted") } }
+                SettingsBlock { AddButton(stringResource(R.string.stt_add)) { dialog = newProvider("stt") } }
             }
             // Collapsed by default (persisted): the model cards stay
             // out of the way until the owner expands them.
@@ -3712,41 +3712,41 @@ class MainActivity : ComponentActivity() {
             )
         }
         dialog?.let {
-            EntryDialog(
-                getString(R.string.stt_dialog_title),
-                it,
+            ProviderForm(
+                ProviderJob.SPEECH, it, isNew = hasNoEntry(stt, it), localSupported = sttRunnerSupported(),
+                testAllowed = ::sttServerTestAllowed,
+                test = { draft, done -> testDraft("stt", draft, done) },
+                testRow = { kind, url, model, busy, result, enabled, onTest ->
+                    ProviderTestRow(busy, result, enabled, onTest, sttTestDisabledReason(kind, url, model))
+                },
                 onClose = { dialog = null },
                 onSave = { edited ->
                     upsertEntry(stt, "entries", edited)
                     save(); version++; dialog = null
                 },
-                hasOtherLocal = run {
-                    val arr = entriesOf(stt, "entries")
-                    val id = it.optString("id")
-                    var found = false
-                    for (i in 0 until arr.length()) {
-                        val en = arr.optJSONObject(i) ?: continue
-                        if (en.optString("kind") == "Local" && en.optString("id") != id) {
-                            found = true
-                            break
-                        }
-                    }
-                    found
+                hasOtherLocal = entryList(entriesOf(stt, "entries")).any { other ->
+                    other.optString("kind") == "Local" && other.optString("id") != it.optString("id")
                 },
             )
         }
     }
 
-    private fun newSttEntry(kind: String): JSONObject = JSONObject()
-        .put("id", "stt-${UUID.randomUUID()}")
-        .put("name", when (kind) { "Cloud" -> "Cloud"; "Local" -> "Local"; else -> "Server" })
-        .put("kind", kind)
+    /** A blank cloud provider; the form fills in the rest. */
+    private fun newProvider(prefix: String): JSONObject = JSONObject()
+        .put("id", "$prefix-${UUID.randomUUID()}")
+        .put("kind", "Cloud")
         .put("enabled", true)
-        .put("provider", "OpenAI")
-        .put("url", "")
-        .put("model", "")
-        .put("api_key", "")
-        .put("streaming", true)
+
+    private fun hasNoEntry(parent: JSONObject, entry: JSONObject): Boolean =
+        entryList(entriesOf(parent, "entries")).none { it.optString("id") == entry.optString("id") }
+
+    /** Tries an unsaved provider with a real request. */
+    private fun testDraft(kind: String, draft: JSONObject, done: (ProviderTest.Result) -> Unit) {
+        workers.execute {
+            val result = probeProvider(kind, draft)
+            runOnUiThread { done(result) }
+        }
+    }
 
     private fun upsertEntry(parent: JSONObject, key: String, edited: JSONObject) {
         val arr = entriesOf(parent, key)
@@ -3763,188 +3763,6 @@ class MainActivity : ComponentActivity() {
         }
         if (!replaced) next.put(edited)
         parent.put(key, next)
-    }
-
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun EntryDialog(
-        title: String,
-        e: JSONObject,
-        onClose: () -> Unit,
-        onSave: (JSONObject) -> Unit,
-        hasOtherLocal: Boolean = false,
-    ) {
-        val originalKind = remember { e.optString("kind", "SelfHosted") }
-        val isLocalEdit = remember { localEditHidesKindPicker(originalKind) }
-        var name by remember { mutableStateOf(e.optString("name")) }
-        var kind by remember {
-            mutableStateOf(
-                e.optString("kind", "SelfHosted").takeIf {
-                    it == "Cloud" || it == "Local"
-                } ?: "SelfHosted",
-            )
-        }
-        val isLocalKind = kind == "Local"
-        val nameLocked = localNameLocked(kind)
-        val singletonBlocked = hasOtherLocal && isLocalKind && !isLocalEdit
-        var url by remember { mutableStateOf(e.optString("url")) }
-        var model by remember { mutableStateOf(e.optString("model")) }
-        var provider by remember { mutableStateOf(e.optString("provider", "OpenAI")) }
-        var key by remember { mutableStateOf(e.optString("api_key")) }
-        var streaming by remember { mutableStateOf(e.optBoolean("streaming", true)) }
-        var enabled by remember { mutableStateOf(e.optBoolean("enabled", true)) }
-        // Draft test: same ONE ProviderTestRow pattern as the chain
-        // rows (same button + latency/excerpt inline), run against the
-        // unsaved draft values. Draft edits clear the stale result.
-        var draftBusy by remember { mutableStateOf(false) }
-        var draftResult by remember { mutableStateOf<ProviderTest.Result?>(null) }
-        val urlRequired = kind == "SelfHosted"
-        val urlBlank = url.isBlank() && urlRequired
-        val modelBlank = model.isBlank() && !isLocalKind
-        val keyMissing = enabled && cloudCredentialsMissing(kind, url, key)
-        val canSave = !urlBlank && !modelBlank && !singletonBlocked && !keyMissing && providerKindAvailable(kind, sttRunnerSupported())
-        /** Writes the form into [target]. New Local entries always start off: the list toggle enables them only with a verified pack. */
-        fun putDraft(target: JSONObject): JSONObject =
-            // Local-kind rows always persist as "Local" (rename-migrate).
-            target.put("name", normalizedEntryName(kind, name)).put("kind", kind).put("url", url.trim())
-                .put("model", model.trim()).put("provider", provider)
-                .put("api_key", key).put("streaming", streaming)
-                .put("enabled", enabled && !isLocalKind)
-        fun startDraftTest() {
-            if (!sttServerTestAllowed(kind, url, model) || draftBusy) return
-            draftBusy = true
-            draftResult = null
-            val draft = putDraft(JSONObject(e.toString()))
-            workers.execute {
-                val result = probeProvider("stt", draft)
-                runOnUiThread {
-                    draftBusy = false
-                    draftResult = result
-                }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text("${stringResource(R.string.stt_dialog_title)} · $kind") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(
-                        value = if (nameLocked) LOCAL_ENTRY_NAME else name,
-                        onValueChange = { if (!nameLocked) name = it },
-                        enabled = !nameLocked,
-                        label = { Text(stringResource(R.string.stt_name)) },
-                        supportingText = {
-                            if (nameLocked) Text(stringResource(R.string.local_name_locked))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!isLocalEdit) {
-                        ChoiceSetting(getString(R.string.llm_kind), kind, availableProviderKinds(listOf("SelfHosted", "Cloud", "Local"), sttRunnerSupported())) {
-                            kind = it
-                            if (it == "Local") name = LOCAL_ENTRY_NAME
-                            draftResult = null
-                        }
-                    }
-                    if (singletonBlocked) {
-                        Text(
-                            stringResource(R.string.local_singleton_blocked),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        OutlinedButton(onClick = onClose) {
-                            Text(stringResource(R.string.local_show_existing))
-                        }
-                    }
-                    if (isLocalKind) {
-                        Text(
-                            stringResource(if (sttRunnerSupported()) R.string.stt_local_note else localUnavailableRes()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (kind == "Cloud") {
-                        DropDown(getString(R.string.stt_provider), provider,
-                            listOf("OpenAI", "Groq", "Mistral", "Deepgram", "Gemini")) {
-                            provider = it
-                        }
-                    }
-                    if (!isLocalKind) {
-                        OutlinedTextField(value = url, onValueChange = { url = it; draftResult = null },
-                            label = {
-                                Text(
-                                    if (kind == "Cloud") stringResource(R.string.stt_url_cloud)
-                                    else stringResource(R.string.stt_url_server),
-                                )
-                            },
-                            isError = urlBlank,
-                            supportingText = {
-                                if (urlBlank) Text(stringResource(R.string.provider_test_server_url_required))
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    if (kind == "SelfHosted") {
-                        Text(
-                            stringResource(R.string.stt_selfhosted_compat),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (!isLocalKind) {
-                        OutlinedTextField(value = model, onValueChange = { model = it; draftResult = null },
-                            label = { Text(stringResource(R.string.stt_model)) },
-                            isError = modelBlank,
-                            supportingText = {
-                                if (modelBlank) Text(stringResource(R.string.provider_test_model_required))
-                            },
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    if (!isLocalKind) {
-                        ApiKeyField(key, { key = it; draftResult = null },
-                            isError = keyMissing, errorText = stringResource(R.string.task_api_key_required))
-                    }
-                    if (kind == "SelfHosted") {
-                        Text(
-                            stringResource(R.string.stt_apikey_note),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (kind == "SelfHosted") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.stt_streaming), modifier = Modifier.weight(1f))
-                            FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_streaming) }, checked = streaming, onCheckedChange = { streaming = it })
-                        }
-                        Text(
-                            stringResource(R.string.stt_streaming_note),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.stt_enabled), modifier = Modifier.weight(1f))
-                        FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_enabled) }, checked = enabled, onCheckedChange = { enabled = it })
-                    }
-                    if (!isLocalKind) {
-                        // Draft probe: same ONE row pattern (button +
-                        // latency/excerpt), same gate as the saved rows.
-                        ProviderTestRow(
-                            busy = draftBusy,
-                            result = draftResult,
-                            enabled = sttServerTestAllowed(kind, url, model),
-                            onTest = { startDraftTest() },
-                            disabledReason = sttTestDisabledReason(kind, url, model),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = canSave,
-                    onClick = {
-                        onSave(putDraft(e))
-                    },
-                ) { Text(stringResource(R.string.action_save)) }
-            },
-            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.action_cancel)) } },
-        )
     }
 
     // -- Text Cleanup ---------------------------------------------------
@@ -4327,16 +4145,7 @@ class MainActivity : ComponentActivity() {
                 if (entries.length() == 0) HelpText(stringResource(R.string.ux_provider_empty),
                     Modifier.padding(horizontal = PAGE_MARGIN, vertical = 12.dp))
                 SettingsBlock { AddButton(stringResource(R.string.cleanup_add)) {
-                    dialog = JSONObject()
-                        .put("id", "llm-${UUID.randomUUID()}")
-                        .put("name", "Ollama")
-                        .put("kind", "Ollama")
-                        .put("enabled", true)
-                        .put("url", "http://127.0.0.1:11434")
-                        .put("model", "")
-                        .put("provider", "OpenAI")
-                        .put("api_key", "")
-                        .put("keep_alive", "")
+                    dialog = newProvider("llm")
                 } }
             }
             // On-device model file (collapsible, collapsed by
@@ -4785,206 +4594,23 @@ class MainActivity : ComponentActivity() {
             )
         }
         dialog?.let { d ->
-            LlmDialog(
-                d,
+            ProviderForm(
+                ProviderJob.CLEANUP, d, isNew = hasNoEntry(lm, d), localSupported = llmRunnerSupported(),
+                testAllowed = ::llmRemoteTestAllowed,
+                test = { draft, done -> testDraft("llm", draft, done) },
+                testRow = { kind, url, model, busy, result, enabled, onTest ->
+                    ProviderTestRow(busy, result, enabled, onTest, llmTestDisabledReason(kind, url, model))
+                },
                 onClose = { dialog = null },
                 onSave = { edited ->
                     upsertEntry(lm, "entries", edited)
                     save(); version++; dialog = null
                 },
-                hasOtherLocal = run {
-                    val arr = entriesOf(lm, "entries")
-                    val id = d.optString("id")
-                    var found = false
-                    for (i in 0 until arr.length()) {
-                        val en = arr.optJSONObject(i) ?: continue
-                        if (en.optString("kind") == "Local" && en.optString("id") != id) {
-                            found = true
-                            break
-                        }
-                    }
-                    found
+                hasOtherLocal = entryList(entriesOf(lm, "entries")).any { other ->
+                    other.optString("kind") == "Local" && other.optString("id") != d.optString("id")
                 },
             )
         }
-    }
-
-    @Composable
-    private fun LlmDialog(
-        e: JSONObject,
-        onClose: () -> Unit,
-        onSave: (JSONObject) -> Unit,
-        hasOtherLocal: Boolean = false,
-    ) {
-        val originalKind = remember { e.optString("kind", "Ollama") }
-        val isLocalEdit = remember { localEditHidesKindPicker(originalKind) }
-        var name by remember { mutableStateOf(e.optString("name")) }
-        var kind by remember { mutableStateOf(e.optString("kind", "Ollama")) }
-        val isLocalKind = kind == "Local"
-        val nameLocked = localNameLocked(kind)
-        val singletonBlocked = hasOtherLocal && isLocalKind && !isLocalEdit
-        var url by remember { mutableStateOf(e.optString("url")) }
-        var model by remember { mutableStateOf(e.optString("model")) }
-        var provider by remember { mutableStateOf(e.optString("provider", "OpenAI")) }
-        var key by remember { mutableStateOf(e.optString("api_key")) }
-        var keepAlive by remember { mutableStateOf(e.optString("keep_alive", "")) }
-        // Internal values stay English (persisted); display is localized.
-        val thinkLabels = mapOf(
-            "Default" to getString(R.string.llm_thinking_default),
-            "On" to getString(R.string.llm_thinking_on),
-            "Off" to getString(R.string.llm_thinking_off),
-        )
-        var thinking by remember {
-            mutableStateOf(
-                when {
-                    e.isNull("thinking") -> "Default"
-                    e.optBoolean("thinking") -> "On"
-                    else -> "Off"
-                },
-            )
-        }
-        var enabled by remember { mutableStateOf(e.optBoolean("enabled", true)) }
-        val urlMissing = kind == "Ollama" && url.isBlank()
-        val modelMissing = !isLocalKind && model.isBlank()
-        val keyMissing = enabled && cloudCredentialsMissing(kind, url, key)
-        val canSave = !singletonBlocked && providerKindAvailable(kind, llmRunnerSupported()) && !urlMissing && !modelMissing && !keyMissing
-        // Draft test: same ONE ProviderTestRow pattern as the chain
-        // rows (same button + latency/excerpt inline), run against the
-        // unsaved draft values. Local-kind rows have no endpoint to
-        // probe — the on-device test lives on the chain row instead.
-        var draftBusy by remember { mutableStateOf(false) }
-        var draftResult by remember { mutableStateOf<ProviderTest.Result?>(null) }
-        /** Writes the form into [target]. New Local entries always start off: the list toggle enables them only with a verified pack. */
-        fun putDraft(target: JSONObject): JSONObject {
-            // Local-kind rows always persist as "Local" (rename-migrate).
-            target.put("name", normalizedEntryName(kind, name)).put("kind", kind)
-                .put("url", url.trim()).put("model", model.trim())
-                .put("provider", provider).put("api_key", key)
-                .put("keep_alive", keepAlive.trim())
-                .put("enabled", enabled && !isLocalKind)
-            when (thinking) {
-                "On" -> target.put("thinking", true)
-                "Off" -> target.put("thinking", false)
-                else -> target.remove("thinking")
-            }
-            return target
-        }
-        fun startDraftTest() {
-            if (isLocalKind || !llmRemoteTestAllowed(kind, url, model) || draftBusy) return
-            draftBusy = true
-            draftResult = null
-            val draft = putDraft(JSONObject(e.toString()))
-            workers.execute {
-                val result = probeProvider("llm", draft)
-                runOnUiThread {
-                    draftBusy = false
-                    draftResult = result
-                }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text(kind) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(
-                        value = if (nameLocked) LOCAL_ENTRY_NAME else name,
-                        onValueChange = { if (!nameLocked) name = it },
-                        enabled = !nameLocked,
-                        label = { Text(stringResource(R.string.stt_name)) },
-                        supportingText = {
-                            if (nameLocked) Text(stringResource(R.string.local_name_locked))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!isLocalEdit) {
-                        ChoiceSetting(getString(R.string.llm_kind), kind, availableProviderKinds(listOf("Ollama", "Cloud", "Local"), llmRunnerSupported())) {
-                            kind = it
-                            if (it == "Local") name = LOCAL_ENTRY_NAME
-                            draftResult = null
-                        }
-                    }
-                    if (singletonBlocked) {
-                        Text(
-                            stringResource(R.string.local_singleton_blocked),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        OutlinedButton(onClick = onClose) {
-                            Text(stringResource(R.string.local_show_existing))
-                        }
-                    }
-                    if (kind == "Local") {
-                        Text(
-                            stringResource(if (llmRunnerSupported()) R.string.llm_local_note else localUnavailableRes()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (kind == "Cloud") {
-                        DropDown(getString(R.string.stt_provider), provider,
-                            listOf("Groq", "OpenRouter", "OpenAI", "Claude", "Google")) {
-                            provider = it
-                        }
-                    }
-                    if (kind != "Local") {
-                        OutlinedTextField(value = url, onValueChange = { url = it; draftResult = null },
-                            label = { Text(if (kind == "Cloud") stringResource(R.string.llm_url_cloud) else stringResource(R.string.llm_url)) },
-                            isError = urlMissing,
-                            supportingText = { if (urlMissing) Text(stringResource(R.string.provider_test_server_url_required)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = model, onValueChange = { model = it; draftResult = null },
-                            label = { Text(stringResource(R.string.stt_model)) },
-                            isError = modelMissing,
-                            supportingText = { if (modelMissing) Text(stringResource(R.string.provider_test_model_required)) },
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    if (kind == "Cloud") {
-                        ApiKeyField(key, { key = it; draftResult = null },
-                            isError = keyMissing, errorText = stringResource(R.string.task_api_key_required))
-                    }
-                    if (kind == "Ollama") {
-                        ApiKeyField(key, { key = it; draftResult = null })
-                        Text(
-                            stringResource(R.string.stt_apikey_note),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (kind == "Ollama") {
-                        OutlinedTextField(value = keepAlive, onValueChange = { keepAlive = it },
-                            label = { Text(stringResource(R.string.llm_keepalive)) },
-                            modifier = Modifier.fillMaxWidth())
-                        ChoiceSetting(getString(R.string.llm_thinking), thinkLabels[thinking] ?: thinking, thinkLabels.values.toList()) { picked ->
-                            thinking = thinkLabels.entries.firstOrNull { e -> e.value == picked }?.key ?: thinking
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.stt_enabled), modifier = Modifier.weight(1f))
-                        FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_enabled) }, checked = enabled, onCheckedChange = { enabled = it })
-                    }
-                    if (!isLocalKind) {
-                        // Draft probe: same ONE row pattern (button +
-                        // latency/excerpt), same gate as the saved rows.
-                        ProviderTestRow(
-                            busy = draftBusy,
-                            result = draftResult,
-                            enabled = llmRemoteTestAllowed(kind, url, model),
-                            onTest = { startDraftTest() },
-                            disabledReason = llmTestDisabledReason(kind, url, model),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = canSave,
-                    onClick = {
-                    onSave(putDraft(e))
-                }) { Text(stringResource(R.string.action_save)) }
-            },
-            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.action_cancel)) } },
-        )
     }
 
     // -- Dictionary (searchable lazy lists: scales to big dicts) ----

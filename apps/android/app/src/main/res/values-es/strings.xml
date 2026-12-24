@@ -129,7 +129,7 @@
     <string name="stt_provider_all">Todos</string>
     <string name="stt_chain_sub">MyWhisper prueba los proveedores por orden y usa el primero que funciona. La opción «Local» permite transcribir en este móvil. Es experimental y requiere descargar un modelo.</string>
     <string name="stt_local_summary">local · experimental</string>
-    <string name="stt_local_note">No necesita configuración — necesita su pack de modelos.</string>
+    <string name="stt_local_note">Aquí no tienes que configurar nada. Necesitas descargar un modelo.</string>
     <string name="stt_local_why">¿Por qué?</string>
     <string name="stt_local_title">Voz local</string>
     <string name="stt_local_body">La opción «Local» permite transcribir en este móvil sin conexión a internet. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
@@ -187,7 +187,6 @@
     <string name="llm_no_pin">Este modelo aún no se puede descargar.</string>
     <string name="llm_pack_dest">Archivo del modelo:\n%1$s</string>
     <string name="stt_add">Añadir proveedor de voz</string>
-    <string name="stt_selfhosted_compat">Autohospedado significa cualquier endpoint de voz compatible con OpenAI, incluido el servidor incluido con MyWhisper de escritorio (mismo protocolo de transcripción).</string>
     <string name="stt_capture">Captura</string>
     <string name="stt_language">Idioma</string>
     <string name="stt_vad">Recortar silencios</string>
@@ -195,19 +194,15 @@
     <string name="stt_delay_sub">Sigue grabando un momento tras soltar para no cortar el final.</string>
     <string name="stt_delay_off">Apagado</string>
     <string name="stt_save_capture">Guardar captura</string>
-    <string name="stt_apikey_note">Token Bearer para proxies inversos. Vacío significa sin token.</string>
-    <string name="stt_name">Nombre</string>
+    <string name="stt_name">Nombre en la lista</string>
     <string name="stt_provider">Proveedor</string>
-    <string name="stt_url_server">URL del servidor (http(s) o ws(s))</string>
-    <string name="stt_url_cloud">URL base (vacío = valor del proveedor)</string>
+    <string name="stt_url_server">Dirección del servidor</string>
     <string name="stt_model">Modelo</string>
-    <string name="stt_apikey">Clave API</string>
-    <string name="stt_apikey_show">Mostrar clave API</string>
-    <string name="stt_apikey_hide">Ocultar clave API</string>
-    <string name="stt_streaming">Streaming (servidores ws)</string>
-    <string name="stt_streaming_note">Las URL http(s) siempre usan petición/respuesta; las ws(s) usan el protocolo de streaming de sherpa-onnx.</string>
-    <string name="stt_enabled">Activada</string>
-    <string name="stt_dialog_title">Servicio de voz</string>
+    <string name="stt_apikey">Clave de API</string>
+    <string name="stt_apikey_show">Mostrar clave de API</string>
+    <string name="stt_apikey_hide">Ocultar clave de API</string>
+    <string name="stt_streaming">Enviar audio mientras hablas</string>
+    <string name="stt_streaming_note">Solo funciona si la dirección del servidor empieza por ws:// o wss://.</string>
 
     <!-- Cleanup -->
     <string name="cleanup_enable">Limpiar los dictados</string>
@@ -223,12 +218,8 @@
     <string name="cleanup_local_title">Modelo de lenguaje local</string>
     <string name="cleanup_local_body">Con la opción «Local», la limpieza de texto se hace en este móvil. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
     <string name="cleanup_add">Añadir proveedor de limpieza</string>
-    <string name="llm_kind">Tipo</string>
-    <string name="llm_local_note">La opción «Local» es experimental y está desactivada por defecto. Cuando hayas descargado un modelo, actívala en la lista de proveedores.</string>
-    <string name="llm_url">URL</string>
-    <string name="llm_url_cloud">URL (vacío = valor del proveedor)</string>
-    <string name="llm_keepalive">Keep-alive (vacío, -1, 0, 5m…)</string>
-    <string name="llm_thinking">Razonamiento</string>
+    <string name="llm_keepalive">Mantener el modelo en memoria</string>
+    <string name="llm_thinking">Razonar antes de responder (tarda más)</string>
     <string name="llm_thinking_default">Por defecto</string>
     <string name="llm_thinking_on">Activado</string>
     <string name="llm_thinking_off">Desactivado</string>
@@ -372,9 +363,8 @@
     <string name="notif_pref_sync_ongoing">Estado fijado</string>
     <string name="notif_pref_sync_ongoing_sub">Mantener fijada la notificación de sincronización.</string>
     <string name="local_need_full">El procesador de este móvil no permite ejecutar modelos en el propio dispositivo. Usa un proveedor en la nube o tu propio servidor.</string>
-    <string name="local_singleton_blocked">Solo se permite una entrada Local — ya existe. Cierra esto y usa la entrada Local existente.</string>
-    <string name="local_name_locked">Las entradas Local siempre usan el nombre «Local».</string>
-    <string name="local_show_existing">Mostrar existente</string>
+    <string name="local_singleton_blocked">La opción «Local» ya está en la lista de proveedores. Úsala desde allí.</string>
+    <string name="local_show_existing">Volver a proveedores</string>
     <string name="local_arm64_note">La primera descarga incluye también el motor que ejecuta los modelos en el móvil (unos 17 MB, una sola vez). El motor usa el chip gráfico si es más rápido y, si no, el procesador.</string>
     <string name="local_state_enabled">activado</string>
     <string name="local_state_disabled">desactivado</string>
@@ -394,8 +384,8 @@
     <string name="provider_test_need_pack">Descarga y verifica primero el pack local.</string>
     <string name="provider_test_bad_url">La URL debe empezar por http(s):// o ws(s)://.</string>
     <string name="provider_test_bad_base">La URL base debe empezar por http(s)://.</string>
-    <string name="provider_test_server_url_required">La URL del servidor es obligatoria.</string>
-    <string name="provider_test_model_required">El modelo es obligatorio.</string>
+    <string name="provider_test_server_url_required">Introduce la dirección de tu servidor.</string>
+    <string name="provider_test_model_required">Introduce el nombre de un modelo.</string>
 
     <!-- Descargas de modelos en segundo plano (canal propio mw-downloads) -->
     <string name="download_channel">Descargas de modelos</string>
@@ -492,7 +482,7 @@
     <string name="task_library_sync">Sincroniza tu biblioteca</string>
     <string name="task_sync_description">Comparte diccionario, fragmentos y datos guardados entre dispositivos</string>
     <string name="task_service_failed">No se pudo actualizar el botón flotante. Comprueba los permisos.</string>
-    <string name="task_api_key_required">Añade una clave API para el endpoint predeterminado del proveedor.</string>
+    <string name="task_api_key_required">Este proveedor requiere una clave de API.</string>
     <string name="material_notification_title">¿Permitir notificaciones?</string>
     <string name="material_notifications_optional">Este permiso se comparte en toda la app. El dictado y la sincronización pueden seguir funcionando si lo rechazas.</string>
     <string name="material_not_now">Ahora no</string>
@@ -706,4 +696,25 @@
     <string name="cleanup_instructions">Instrucciones para la IA</string>
     <string name="stt_vad_gate_label">Volumen mínimo de la voz</string>
     <string name="stt_vad_gate_help">Si subes el valor, se descarta más ruido de fondo, pero también se pueden perder palabras si hablas bajo.</string>
+    <string name="form_title_add_stt">Añadir proveedor de voz</string>
+    <string name="form_title_add_llm">Añadir proveedor de limpieza</string>
+    <string name="form_title_edit">Editar proveedor</string>
+    <string name="form_kind">Tipo de proveedor</string>
+    <string name="kind_cloud">Proveedor en la nube</string>
+    <string name="kind_server">Servidor propio</string>
+    <string name="kind_local">En este móvil</string>
+    <string name="form_kind_server_help">Usa MyWhisper en tu ordenador o un servidor propio compatible con la API de transcripción de OpenAI.</string>
+    <string name="form_kind_server_llm_help">Usa tu propio servidor. Es compatible con Ollama.</string>
+    <string name="form_get_key">Crear clave de API en %1$s</string>
+    <string name="form_key_optional">Clave de API (opcional)</string>
+    <string name="form_key_optional_help">Solo la necesitas si tu servidor te la pide.</string>
+    <string name="stt_model_help">Escribe el nombre del modelo tal y como aparece en la web del proveedor.</string>
+    <string name="form_model_default">El campo ya incluye el modelo sugerido. Puedes cambiarlo si prefieres otro.</string>
+    <string name="form_advanced_sub">Nombre y dirección web del proveedor</string>
+    <string name="form_url_cloud">Dirección del proveedor (en blanco para usar la habitual)</string>
+    <string name="form_discard_title">¿Descartar los cambios?</string>
+    <string name="form_discard_body">Si sales ahora, perderás los cambios que no hayas guardado.</string>
+    <string name="form_discard_confirm">Descartar cambios</string>
+    <string name="form_discard_keep">Seguir editando</string>
+    <string name="llm_keepalive_help">Tiempo que el servidor mantiene el modelo en memoria tras usarlo (5m para 5 minutos, -1 para siempre, 0 para liberarlo de inmediato). Deja el campo en blanco para que lo decida el servidor.</string>
 </resources>
