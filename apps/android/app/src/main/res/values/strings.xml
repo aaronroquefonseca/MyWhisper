@@ -244,7 +244,7 @@
     <string name="dict_tab_snippets">Snippets</string>
 
     <!-- Activity -->
-    <string name="act_sub">Your saved dictations, calculated on this device. Deleting history also updates these totals.</string>
+    <string name="act_sub">These totals are calculated on this device using your saved dictations. Deleting dictations also updates the totals.</string>
     <string name="act_words">Words spoken</string>
     <string name="act_saved">Saved history</string>
     <string name="act_wpm">Words per minute</string>
@@ -267,26 +267,22 @@
     <string name="act_wpm_none">–</string>
 
     <!-- History + privacy -->
-    <string name="hist_privacy">Privacy &amp; retention</string>
-    <string name="hist_keep">Keep history</string>
-    <string name="hist_keep_sub">Off = dictate without storing.</string>
+    <string name="hist_keep">Save dictation history</string>
+    <string name="hist_keep_sub">When this is off, MyWhisper types what you dictate without saving it.</string>
     <string name="hist_cancelled">Keep cancelled dictations</string>
-    <string name="hist_cancelled_sub">Store rows for cancelled recordings.</string>
-    <string name="hist_days">Auto-delete transcripts after N days (0 = keep)</string>
-    <string name="hist_delete_older">Delete older now</string>
-    <string name="hist_set_days">set N days first</string>
+    <string name="hist_cancelled_sub">Also saves the text of dictations you cancel.</string>
     <plurals name="hist_purged">
         <item quantity="one">deleted %1$d old entry</item>
         <item quantity="other">deleted %1$d old entries</item>
     </plurals>
-    <string name="hist_purge_failed">purge failed: %1$s</string>
+    <string name="hist_purge_failed">Couldn\'t delete old dictations. %1$s</string>
     <plurals name="hist_count">
         <item quantity="one">%1$d entry</item>
         <item quantity="other">%1$d entries</item>
     </plurals>
-    <string name="hist_cleared">history cleared</string>
-    <string name="hist_clear_failed">clear failed: %1$s</string>
-    <string name="hist_delete_failed">delete failed: %1$s</string>
+    <string name="hist_cleared">History cleared</string>
+    <string name="hist_clear_failed">Couldn\'t clear the history. %1$s</string>
+    <string name="hist_delete_failed">Couldn\'t delete the dictation. %1$s</string>
     <string name="hist_search">Search transcripts</string>
     <plurals name="hist_words">
         <item quantity="one">%1$d word</item>
@@ -567,14 +563,12 @@
     <string name="home_copied">Copied</string>
     <string name="home_copied_original">Original copied</string>
     <string name="home_history_hint">Tap to copy · Hold to see the original</string>
-    <string name="home_privacy_on">Saving your dictations on this device</string>
-    <string name="home_privacy_off">History is off; nothing is saved</string>
     <string name="home_clear_all">Clear all history</string>
     <string name="home_history_empty">Your dictations will show up here.</string>
     <string name="home_today">Today</string>
     <string name="home_yesterday">Yesterday</string>
     <string name="home_clear_title">Clear all history?</string>
-    <string name="home_clear_body">This deletes every saved dictation on this device. It can’t be undone.</string>
+    <string name="home_clear_body">This will delete all saved dictations from this device and your other synced devices. This can\'t be undone.</string>
     <string name="issue_speech_title">Your last dictation didn’t work</string>
     <string name="issue_cleanup_title">Text cleanup isn’t working</string>
     <string name="issue_cleanup_body">Your words were typed exactly as heard because none of your cleanup providers answered.</string>
@@ -713,4 +707,32 @@
     <string name="form_discard_confirm">Discard changes</string>
     <string name="form_discard_keep">Keep editing</string>
     <string name="llm_keepalive_help">How long the server keeps the model in memory after use (5m for 5 minutes, -1 for always, 0 to unload immediately). Leave blank to let the server decide.</string>
+    <plurals name="stats_words">
+        <item quantity="one">%1$s word</item>
+        <item quantity="other">%1$s words</item>
+    </plurals>
+    <plurals name="stats_dictations">
+        <item quantity="one">%1$d dictation</item>
+        <item quantity="other">%1$d dictations</item>
+    </plurals>
+    <plurals name="stats_streak">
+        <item quantity="one">%1$d-day streak</item>
+        <item quantity="other">%1$d-day streak</item>
+    </plurals>
+    <plurals name="hist_auto_days">
+        <item quantity="one">After %1$d day</item>
+        <item quantity="other">After %1$d days</item>
+    </plurals>
+    <plurals name="hist_auto_body">
+        <item quantity="one">Dictations older than %1$d day will be deleted now from this device and your other synced devices. This can\'t be undone.</item>
+        <item quantity="other">Dictations older than %1$d days will be deleted now from this device and your other synced devices. This can\'t be undone.</item>
+    </plurals>
+    <string name="stats_title">Statistics</string>
+    <string name="stats_empty">Your totals will appear after your first dictation.</string>
+    <string name="hist_page">History and privacy</string>
+    <string name="hist_page_on">Your dictations are saved on this device</string>
+    <string name="hist_page_off">History is off. Your dictations aren\'t saved.</string>
+    <string name="hist_auto">Delete old dictations</string>
+    <string name="hist_auto_never">Never</string>
+    <string name="hist_auto_title">Delete older dictations?</string>
 </resources>

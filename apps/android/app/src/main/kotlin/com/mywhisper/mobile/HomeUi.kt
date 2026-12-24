@@ -24,6 +24,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +60,10 @@ internal fun Centered(modifier: Modifier = Modifier, max: androidx.compose.ui.un
 }
 
 /** Activity list keys above and including the history header: none visible = scrolled into history. */
-internal val ACTIVITY_TOP_KEYS = setOf("float", "issue", "activityHeader", "stats", "heatmap", "historyHeader")
+internal val ACTIVITY_TOP_KEYS = setOf("float", "issue", "stats", "historyHeader")
+
+/** Days to keep dictations (0 = always), the same as on desktop, plus [current] if it is none of them. */
+internal fun retentionChoices(current: Int): List<Int> = (listOf(0, 1, 7, 14, 30, 60, 90) + current).distinct().sorted()
 
 /** History rows per page: the first load and each load-more. */
 internal const val HISTORY_PAGE = 100
@@ -243,7 +247,7 @@ internal fun FloatingButtonCard(
     onOpen: () -> Unit,
 ) {
     val title = stringResource(R.string.setup_float)
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
@@ -274,7 +278,7 @@ internal fun FloatingButtonCard(
                 )
             }
             if (action != null) {
-                TextButton(onClick = onAction, modifier = Modifier.padding(start = 62.dp, bottom = 6.dp)) { Text(action) }
+                TextButton(onClick = onAction, modifier = Modifier.padding(start = 58.dp, bottom = 6.dp)) { Text(action) }
             }
         }
     }
@@ -284,22 +288,23 @@ internal fun FloatingButtonCard(
 @Composable
 internal fun DictationIssueCard(title: String, body: String, detail: String?, fixLabel: String, onFix: () -> Unit,
     onRetry: (() -> Unit)?, onDismiss: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.errorContainer) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Warning, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+                Icon(Icons.Filled.Warning, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.width(10.dp))
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text(body, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(body, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
             if (!detail.isNullOrBlank()) {
                 Text(detail, Modifier.padding(top = 4.dp, end = 12.dp), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            Row {
+            // The buttons' own padding, taken back so their text lines up with the card's.
+            Row(Modifier.offset(x = (-12).dp)) {
                 if (onRetry != null) TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
                 TextButton(onClick = onFix) { Text(fixLabel) }
             }
@@ -331,20 +336,9 @@ internal fun ExpandHeader(title: String, summary: String, expanded: Boolean, onT
     }
 }
 
-/** Collapsed-by-default card; [content] reveals under an [ExpandHeader]. */
-@Composable
-internal fun CollapsibleCard(title: String, summary: String, open: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.animateContentSize()) {
-            ExpandHeader(title, summary, open, onToggle)
-            if (open) Column(Modifier.padding(bottom = 12.dp), content = content)
-        }
-    }
-}
-
 @Composable
 internal fun HistoryDayHeader(label: String) {
-    Text(label, Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
+    Text(label, Modifier.padding(start = PAGE_MARGIN, top = 16.dp, bottom = 2.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 }
 

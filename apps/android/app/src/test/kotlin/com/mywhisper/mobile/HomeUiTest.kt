@@ -93,4 +93,10 @@ class HomeUiTest {
         assertEquals(6, historyEntriesThrough(rows, 8))
         assertEquals(7, historyEntriesThrough(rows, 99))
     }
+
+    @Test
+    fun retentionKeepsADaysValueThatIsNotOnTheList() {
+        assertEquals(listOf(0, 1, 7, 14, 30, 60, 90), retentionChoices(30))
+        assertEquals(listOf(0, 1, 7, 14, 30, 45, 60, 90), retentionChoices(45))
+    }
 }
