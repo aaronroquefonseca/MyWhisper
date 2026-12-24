@@ -1,7 +1,7 @@
 //! Words bias supported engines; spoken snippets replace transcript phrases.
 //! CRUD persists to versioned tables. Editing survives background refreshes.
 use crate::app::{AppState, confirm, page_heading, toast};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Entry, Label, Notebook, Orientation, TextView};
 use std::cell::Cell;
@@ -97,6 +97,100 @@ fn duplicate_snippet(state: &AppState, value: &str, original: Option<&str>) -> b
                     .map(|trigger| crate::textnorm::norm_string(trigger))
                     .any(|trigger| triggers.contains(&trigger))
         })
+}
+
+/// The words of a dictation, once each, without the punctuation around them.
+fn words_in(text: &str) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    text.split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty() && seen.insert(crate::textnorm::dict_key(word)))
+        .collect()
+}
+
+/// Correct a word of a dictation and add it to the dictionary.
+pub(crate) fn add_word_dialog(
+    from: &impl IsA<gtk4::Widget>,
+    state: &Rc<AppState>,
+    text: &str,
+    selected: &str,
+) {
+    use libadwaita::prelude::*;
+    let dialog = libadwaita::AlertDialog::builder()
+        .heading(tr("home.addword"))
+        .body(tr("home.addword.help"))
+        .build();
+    dialog.add_responses(&[
+        ("cancel", tr("action.cancel")),
+        ("add", tr("dict.words.create")),
+    ]);
+    dialog.set_close_response("cancel");
+    dialog.set_default_response(Some("add"));
+    dialog.set_response_appearance("add", libadwaita::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("add", false);
+
+    let content = GtkBox::new(Orientation::Vertical, 12);
+    let entry = labeled_entry("", tr("dict.words.label"));
+    entry.set_widget_name("history-word");
+    entry.set_activates_default(true);
+    let words = gtk4::FlowBox::new();
+    words.set_selection_mode(gtk4::SelectionMode::None);
+    words.set_max_children_per_line(20);
+    words.set_column_spacing(4);
+    words.set_row_spacing(4);
+    for word in words_in(text) {
+        let button = action(word, false);
+        let entry = entry.clone();
+        button.connect_clicked(move |button| {
+            entry.set_text(&button.label().unwrap_or_default());
+            entry.grab_focus();
+        });
+        words.append(&button);
+    }
+    let scroll = gtk4::ScrolledWindow::new();
+    scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(200);
+    scroll.set_child(Some(&words));
+    content.append(&scroll);
+    content.append(&entry);
+    let duplicate = Label::new(Some(tr("dict.duplicate")));
+    duplicate.add_css_class("warn");
+    duplicate.set_wrap(true);
+    duplicate.set_xalign(0.0);
+    duplicate.set_visible(false);
+    content.append(&duplicate);
+    dialog.set_extra_child(Some(&content));
+    {
+        let state = state.clone();
+        let dialog = dialog.downgrade();
+        entry.connect_changed(move |entry| {
+            let Some(dialog) = dialog.upgrade() else {
+                return;
+            };
+            let value = entry.text().trim().to_string();
+            let known = duplicate_word(&state, &value, None);
+            duplicate.set_visible(known);
+            dialog.set_response_enabled("add", !value.is_empty() && !known);
+        });
+    }
+    entry.set_text(selected.trim());
+    {
+        let state = state.clone();
+        let from = from.as_ref().clone();
+        let entry = entry.clone();
+        dialog.connect_response(Some("add"), move |_, _| {
+            let value = entry.text().trim().to_string();
+            if state.store.upsert_word(&value, &state.node_id).is_err() {
+                toast(&from, tr("feedback.savefailed"));
+                return;
+            }
+            changed(&state);
+            crate::app::notify(&trf("home.addword.done", &[("word", &value)]));
+        });
+    }
+    dialog.present(Some(from));
+    entry.grab_focus();
 }
 
 fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
@@ -555,6 +649,14 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dictation_offers_each_word_once_without_punctuation() {
+        assert_eq!(
+            words_in("«Hola», dijo O'Brien. ¿Hola? It's v2.0 - ok!"),
+            ["Hola", "dijo", "O'Brien", "It's", "v2.0", "ok"]
+        );
+    }
 
     #[test]
     fn duplicate_validation_respects_aliases_case_and_the_edited_record() {

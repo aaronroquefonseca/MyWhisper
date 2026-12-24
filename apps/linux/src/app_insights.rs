@@ -251,11 +251,9 @@ fn fill_heat(heat_col: &GtkBox, state: &Rc<AppState>, cell_size: i32) {
 
 pub fn panel(state: &Rc<AppState>) -> GtkBox {
     let col = GtkBox::new(Orientation::Vertical, 8);
-    let heading = Label::new(Some(tr("insights.usage")));
-    heading.add_css_class("section-title");
-    heading.set_xalign(0.0);
-    col.append(&heading);
     let stats = refresh_stats(state);
+    // Four zeros and an empty calendar say nothing.
+    col.set_visible(stats.dictations > 0);
 
     fn streak_text(streak: u32) -> (String, String) {
         let days = streak.to_string();
@@ -346,9 +344,9 @@ pub fn panel(state: &Rc<AppState>) -> GtkBox {
         let seen = Rc::new(Cell::new((crate::store::data_gen(), 0i64)));
         let weak_root = col.downgrade();
         gtk4::glib::timeout_add_local(Duration::from_millis(1500), move || {
-            if weak_root.upgrade().is_none() {
+            let Some(root) = weak_root.upgrade() else {
                 return gtk4::glib::ControlFlow::Break;
-            }
+            };
             let token = (
                 crate::store::data_gen(),
                 crate::store::read_gen(&state.store),
@@ -356,6 +354,7 @@ pub fn panel(state: &Rc<AppState>) -> GtkBox {
             if seen.get() != token {
                 seen.set(token);
                 let stats = refresh_stats(&state);
+                root.set_visible(stats.dictations > 0);
                 words_value.set_text(&compact_words(stats.words_spoken));
                 wpm_value.set_text(&format!("{:.0}", stats.words_per_minute));
                 dict_value.set_text(&stats.dictations.to_string());
