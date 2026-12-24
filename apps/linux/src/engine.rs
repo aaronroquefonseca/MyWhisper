@@ -1,0 +1,559 @@
+//! The speech engine: one process of ours that holds one local model.
+//!
+//! The service starts it, talks to it over a private socket pair and
+//! stops it. It opens no port, so nothing else can reach it, and it dies
+//! with the service. This module owns its whole life; every other part
+//! asks for a transcript and never deals with processes.
+//!
+//! Rules:
+//! - Starting and replacing happen one at a time (`changing`). Stop does
+//!   not wait for them: it only needs `state`, so it acts at once.
+//! - A recording takes a [`ticket`](Engine::ticket) when it begins. Stop
+//!   voids all tickets, so work from before it cannot start the engine
+//!   again; the next recording can.
+//! - Whatever turned a model off on purpose (Stop, being idle, a
+//!   failure) is remembered in `resting`, so [`tidy`](Engine::tidy) does
+//!   not bring it back by itself.
+
+mod library;
+mod worker;
+
+use std::io::ErrorKind;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use worker::{Reply, Request, read_frame, write_frame};
+pub use worker::{Text, main as worker_main};
+
+/// Hidden argument that makes the app binary the engine process.
+pub const WORKER_ARG: &str = "--engine-worker";
+/// Where the service mirrors [`Status`], in the state directory.
+pub const STATUS_FILE: &str = "engine.json";
+/// Error of work that Stop interrupted.
+pub const STOPPED: &str = "the speech engine was stopped";
+
+const STUCK: &str = "the speech engine took too long";
+
+/// Big models from a slow disk.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
+/// On top of [`Duration`] of the audio itself, twice.
+const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// What to run: replacing any part of it needs a new process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    /// Registry id of the model.
+    pub id: &'static str,
+    /// Directory of the engine pack.
+    pub library: PathBuf,
+    pub model: PathBuf,
+    /// Never touch the graphics card.
+    pub cpu_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    Off,
+    Starting,
+    Ready,
+    Busy,
+    Stopping,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    pub phase: Phase,
+    /// Registry id of the model the phase is about.
+    pub model: Option<String>,
+    /// Device the model runs on, as the engine names it.
+    pub device: Option<String>,
+}
+
+pub struct Engine {
+    command: fn() -> Command,
+    /// Held while starting or replacing the process.
+    changing: Mutex<()>,
+    state: Mutex<State>,
+    /// Counts Stops. Changed under `state`; read without it, because the
+    /// key press that takes a ticket must never wait.
+    stops: AtomicU64,
+    status_file: OnceLock<PathBuf>,
+}
+
+struct State {
+    phase: Phase,
+    /// Last model started, running or not.
+    spec: Option<Spec>,
+    worker: Option<Arc<Worker>>,
+    device: Option<String>,
+    used: Instant,
+    /// Model to leave off until something asks for it.
+    resting: Option<Spec>,
+    streams: u64,
+}
+
+struct Worker {
+    /// Held for one request and its reply.
+    link: Mutex<UnixStream>,
+    /// Second handle, to interrupt a request that holds `link`.
+    hangup: UnixStream,
+    child: Mutex<Child>,
+    jobs: AtomicUsize,
+}
+
+enum Fault {
+    /// The model answered with an error; the process is fine.
+    Refused(String),
+    /// The process is gone or stuck.
+    Lost(String),
+}
+
+/// The settings window reads these files at any moment, so they are
+/// replaced whole.
+pub(crate) fn write_status(path: &Path, json: &[u8]) {
+    let fresh = path.with_extension("tmp");
+    let _ = std::fs::write(&fresh, json).and_then(|()| std::fs::rename(&fresh, path));
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Worker {
+    fn spawn(mut command: Command, cpu_only: bool) -> std::io::Result<Self> {
+        let (ours, theirs) = UnixStream::pair()?;
+        if cpu_only {
+            command.env("TRANSCRIBE_BACKENDS", "cpu");
+        }
+        let child = command
+            .env_remove("MYWHISPER_DB_KEY")
+            .stdin(Stdio::from(OwnedFd::from(theirs)))
+            .stdout(Stdio::null())
+            .spawn()?;
+        Ok(Self {
+            hangup: ours.try_clone()?,
+            link: Mutex::new(ours),
+            child: Mutex::new(child),
+            jobs: AtomicUsize::new(0),
+        })
+    }
+
+    fn call(&self, request: &Request, audio: &[f32], limit: Duration) -> Result<Reply, Fault> {
+        let lost = |e: std::io::Error| {
+            Fault::Lost(match e.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => STUCK.to_string(),
+                _ => "the speech engine closed unexpectedly".to_string(),
+            })
+        };
+        let mut link = lock(&self.link);
+        link.set_read_timeout(Some(limit)).map_err(lost)?;
+        write_frame(&mut link, request, audio).map_err(lost)?;
+        match read_frame(&mut link).map_err(lost)?.0 {
+            Reply::Failed(error) => Err(Fault::Refused(error)),
+            reply => Ok(reply),
+        }
+    }
+
+    fn text(&self, request: &Request, audio: &[f32]) -> Result<Text, Fault> {
+        let limit = RUN_TIMEOUT
+            + Duration::from_secs(2 * (audio.len() / crate::audio::ENGINE_RATE as usize) as u64);
+        match self.call(request, audio, limit)? {
+            Reply::Text(text) => Ok(text),
+            reply => Err(Fault::Lost(format!("unexpected engine reply {reply:?}"))),
+        }
+    }
+
+    fn alive(&self) -> bool {
+        matches!(lock(&self.child).try_wait(), Ok(None))
+    }
+
+    fn kill(&self) {
+        let _ = self.hangup.shutdown(std::net::Shutdown::Both);
+        let mut child = lock(&self.child);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Keeps the engine in use: idle time does not count and `tidy` waits.
+struct Job<'a> {
+    engine: &'a Engine,
+    worker: Arc<Worker>,
+}
+
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        let mut state = lock(&self.engine.state);
+        self.worker.jobs.fetch_sub(1, Ordering::SeqCst);
+        state.used = Instant::now();
+        self.engine.publish(&state);
+    }
+}
+
+impl State {
+    fn is_current(&self, worker: &Arc<Worker>) -> bool {
+        self.worker.as_ref().is_some_and(|w| Arc::ptr_eq(w, worker))
+    }
+
+    fn unload(&mut self) {
+        self.device = None;
+        if let Some(worker) = self.worker.take() {
+            worker.kill();
+        }
+    }
+
+    fn status(&self) -> Status {
+        let busy = self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.jobs.load(Ordering::SeqCst) > 0);
+        Status {
+            phase: match &self.phase {
+                Phase::Ready if busy => Phase::Busy,
+                phase => phase.clone(),
+            },
+            model: self.spec.as_ref().map(|spec| spec.id.to_string()),
+            device: self.device.clone(),
+        }
+    }
+}
+
+impl Engine {
+    fn new(command: fn() -> Command) -> Self {
+        Self {
+            command,
+            changing: Mutex::new(()),
+            state: Mutex::new(State {
+                phase: Phase::Off,
+                spec: None,
+                worker: None,
+                device: None,
+                used: Instant::now(),
+                resting: None,
+                streams: 0,
+            }),
+            stops: AtomicU64::new(0),
+            status_file: OnceLock::new(),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.state).status()
+    }
+
+    /// Mirror every status change to `path`, for the settings window,
+    /// which is another process.
+    pub fn publish_to(&self, path: PathBuf) {
+        let _ = self.status_file.set(path);
+        self.publish(&lock(&self.state));
+    }
+
+    fn publish(&self, state: &State) {
+        if let Some(path) = self.status_file.get()
+            && let Ok(json) = serde_json::to_vec(&state.status())
+        {
+            write_status(path, &json);
+        }
+    }
+
+    fn enter(&self, state: &mut State, phase: Phase) {
+        state.phase = phase;
+        self.publish(state);
+    }
+
+    /// Permission to start the engine, valid until the next Stop.
+    pub fn ticket(&self) -> u64 {
+        self.stops.load(Ordering::SeqCst)
+    }
+
+    /// Load `spec` unless it is loaded. Blocks until it can transcribe.
+    pub fn start(&self, spec: &Spec, ticket: u64) -> Result<(), String> {
+        self.acquire(spec, ticket, false).map(drop)
+    }
+
+    /// [`start`](Self::start) for a recording that has begun, unless a
+    /// load is under way: its transcript waits for that one anyway.
+    pub fn head_start(&self, spec: &Spec, ticket: u64) -> Result<(), String> {
+        let loading = self.changing.try_lock().is_err();
+        if loading {
+            return Ok(());
+        }
+        self.start(spec, ticket)
+    }
+
+    /// Turn the engine off now, whatever it is doing, and free its memory.
+    pub fn stop(&self) {
+        let mut state = lock(&self.state);
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        state.resting = state.spec.clone();
+        if state.worker.is_some() {
+            self.enter(&mut state, Phase::Stopping);
+            state.unload();
+        }
+        self.enter(&mut state, Phase::Off);
+    }
+
+    /// Bring the engine in line with the settings while nothing uses it:
+    /// unload a model that is idle or no longer `wanted`, and with `warm`
+    /// load the wanted one ahead of time.
+    pub fn tidy(&self, wanted: Option<&Spec>, warm: bool, idle: Option<Duration>) {
+        let Ok(_changing) = self.changing.try_lock() else {
+            return;
+        };
+        let ticket = {
+            let mut state = lock(&self.state);
+            if let Some(worker) = state.worker.clone() {
+                if worker.jobs.load(Ordering::SeqCst) > 0 {
+                    return;
+                }
+                let expired = idle.is_some_and(|limit| state.used.elapsed() >= limit);
+                if !worker.alive() {
+                    self.fail(&mut state, "the speech engine closed unexpectedly");
+                } else if expired || state.spec.as_ref() != wanted {
+                    if expired {
+                        state.resting = state.spec.clone();
+                    }
+                    self.enter(&mut state, Phase::Stopping);
+                    state.unload();
+                    self.enter(&mut state, Phase::Off);
+                }
+            }
+            if !warm {
+                // Turning it back on is a new request to start.
+                state.resting = None;
+                return;
+            }
+            if state.worker.is_some() || state.resting.as_ref() == wanted {
+                return;
+            }
+            self.ticket()
+        };
+        if let Some(spec) = wanted
+            && let Err(e) = self.load(spec, ticket, false)
+        {
+            eprintln!("[engine] {}: {e}", spec.id);
+        }
+    }
+
+    fn fail(&self, state: &mut State, error: &str) {
+        state.unload();
+        state.resting = state.spec.clone();
+        self.enter(state, Phase::Failed(error.to_string()));
+    }
+
+    /// The running engine, or a new one, on the `processor` if asked.
+    fn acquire(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
+        let _changing = lock(&self.changing);
+        {
+            let state = lock(&self.state);
+            if self.ticket() != ticket {
+                return Err(STOPPED.to_string());
+            }
+            if state.spec.as_ref() == Some(spec)
+                && let Some(worker) = &state.worker
+                && worker.alive()
+            {
+                return Ok(self.job(&state, worker));
+            }
+        }
+        self.load(spec, ticket, processor)
+    }
+
+    fn job<'a>(&'a self, state: &State, worker: &Arc<Worker>) -> Job<'a> {
+        worker.jobs.fetch_add(1, Ordering::SeqCst);
+        self.publish(state);
+        Job {
+            engine: self,
+            worker: worker.clone(),
+        }
+    }
+
+    /// Replace the process by one that holds `spec`. The caller holds
+    /// `changing`. A graphics card that fails (driver, memory) is retried
+    /// on the processor.
+    fn load(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
+        let old = lock(&self.state).worker.clone();
+        if let Some(old) = old {
+            // Let the request that is running finish first.
+            let _idle = lock(&old.link);
+            lock(&self.state).unload();
+        }
+        let attempts: &[bool] = if spec.cpu_only || processor {
+            &[true]
+        } else {
+            &[false, true]
+        };
+        let mut error = String::new();
+        for &cpu_only in attempts {
+            let worker = {
+                let mut state = lock(&self.state);
+                if self.ticket() != ticket {
+                    return Err(STOPPED.to_string());
+                }
+                state.spec = Some(spec.clone());
+                match Worker::spawn((self.command)(), cpu_only) {
+                    Ok(worker) => {
+                        let worker = Arc::new(worker);
+                        state.worker = Some(worker.clone());
+                        self.enter(&mut state, Phase::Starting);
+                        worker
+                    }
+                    Err(e) => {
+                        error = format!("the speech engine did not start: {e}");
+                        continue;
+                    }
+                }
+            };
+            let request = Request::Load {
+                library: spec.library.clone(),
+                model: spec.model.clone(),
+            };
+            let reply = worker.call(&request, &[], LOAD_TIMEOUT);
+            let mut state = lock(&self.state);
+            if !state.is_current(&worker) {
+                return Err(STOPPED.to_string());
+            }
+            match reply {
+                Ok(Reply::Loaded { device }) => {
+                    eprintln!("[engine] {} ready on {device}", spec.id);
+                    state.device = Some(device);
+                    state.resting = None;
+                    state.used = Instant::now();
+                    state.phase = Phase::Ready;
+                    return Ok(self.job(&state, &worker));
+                }
+                Ok(reply) => error = format!("unexpected engine reply {reply:?}"),
+                Err(Fault::Refused(e) | Fault::Lost(e)) => error = e,
+            }
+            eprintln!("[engine] {} (processor only: {cpu_only}): {error}", spec.id);
+            state.unload();
+        }
+        let mut state = lock(&self.state);
+        if self.ticket() != ticket {
+            return Err(STOPPED.to_string());
+        }
+        self.fail(&mut state, &error);
+        Err(error)
+    }
+
+    /// `worker` stopped answering. False when it was replaced or stopped
+    /// on purpose, so there is nothing to report.
+    fn lost(&self, worker: &Arc<Worker>, error: &str) -> bool {
+        let mut state = lock(&self.state);
+        let current = state.is_current(worker);
+        if current {
+            self.fail(&mut state, error);
+        }
+        current
+    }
+
+    /// Transcribe 16 kHz audio, loading `spec` first when needed.
+    /// `language` is a code or "auto"; `words` bias the spelling.
+    pub fn transcribe(
+        &self,
+        spec: &Spec,
+        ticket: u64,
+        audio: &[f32],
+        language: &str,
+        words: &[String],
+    ) -> Result<Text, String> {
+        let request = Request::Run {
+            language: language.to_string(),
+            words: words.to_vec(),
+        };
+        let mut losses = 0;
+        loop {
+            let job = self.acquire(spec, ticket, losses == 2)?;
+            let on_card = !lock(&self.state)
+                .device
+                .as_deref()
+                .is_some_and(|device| device.eq_ignore_ascii_case("cpu"));
+            match job.worker.text(&request, audio) {
+                Ok(text) => return Ok(text),
+                Err(Fault::Refused(e)) => return Err(e),
+                Err(Fault::Lost(e)) if self.lost(&job.worker, &e) => {
+                    // A graphics card may work again in a new process;
+                    // after that the processor has to do.
+                    if !on_card || losses == 2 || e == STUCK {
+                        return Err(e);
+                    }
+                    losses += 1;
+                }
+                // Replaced under us: ask the new one.
+                Err(Fault::Lost(_)) => {}
+            }
+        }
+    }
+
+    /// Start a live transcript. Only for models that can stream.
+    pub fn stream(&self, spec: &Spec, ticket: u64, language: &str) -> Result<Stream<'_>, String> {
+        let job = self.acquire(spec, ticket, false)?;
+        let id = {
+            let mut state = lock(&self.state);
+            state.streams += 1;
+            state.streams
+        };
+        let stream = Stream { job, id };
+        let language = language.to_string();
+        stream.ask(
+            &Request::Begin {
+                stream: id,
+                language,
+            },
+            &[],
+        )?;
+        Ok(stream)
+    }
+}
+
+pub struct Stream<'a> {
+    job: Job<'a>,
+    id: u64,
+}
+
+impl Stream<'_> {
+    fn ask(&self, request: &Request, audio: &[f32]) -> Result<String, String> {
+        match self.job.worker.text(request, audio) {
+            Ok(text) => Ok(text.text),
+            Err(Fault::Refused(e)) => Err(e),
+            Err(Fault::Lost(e)) if self.job.engine.lost(&self.job.worker, &e) => Err(e),
+            Err(Fault::Lost(_)) => Err(STOPPED.to_string()),
+        }
+    }
+
+    /// The text so far, after hearing `audio` (16 kHz) too.
+    pub fn feed(&mut self, audio: &[f32]) -> Result<String, String> {
+        self.ask(&Request::Feed { stream: self.id }, audio)
+    }
+
+    pub fn finish(self) -> Result<String, String> {
+        self.ask(&Request::Finish { stream: self.id }, &[])
+    }
+}
+
+/// The service's engine.
+pub fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        #[cfg(test)]
+        return tests::pretend();
+        #[cfg(not(test))]
+        Engine::new(|| {
+            use std::os::unix::process::CommandExt;
+            let mut command = Command::new("/proc/self/exe");
+            command.arg0("mywhisper-engine").arg(WORKER_ARG);
+            command
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests;

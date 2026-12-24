@@ -28,7 +28,7 @@ pub const MAX_OVERLAP_WORDS: usize = 12;
 
 /// One decoded segment: its text and where it ends, in 16 kHz samples
 /// from the start of the decoded window.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Segment {
     pub text: String,
     pub end: usize,

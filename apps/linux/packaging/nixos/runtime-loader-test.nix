@@ -1,17 +1,30 @@
 { pkgs, mywhisper, module }:
 let
-  # Exercise the actual advertised upstream ELF through nix-ld, rather than
-  # replacing its interpreter/RPATH with a Nix-linked fixture executable.
-  runtime = pkgs.runCommand "mywhisper-whisper-vulkan-0.0.10" {
+  # The published engine, exactly as the app downloads it.
+  engine = pkgs.runCommand "transcribe-native-0.6.0" {
     src = pkgs.fetchurl {
-      url = "https://github.com/OpenWhispr/whisper.cpp/releases/download/0.0.10/whisper-server-linux-x64-vulkan.zip";
-      sha256 = "7bcd8b226cae9b0384613ce315fd8afab533fbdc5c3731343a09de8693eca203";
+      url = "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe-native-0.6.0-linux-x86_64-cpu-vulkan.tar.gz";
+      sha256 = "6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d";
     };
-    nativeBuildInputs = [ pkgs.unzip ];
   } ''
-    test "$(stat -c%s $src)" = 24013074
-    unzip -q $src
-    install -Dm755 whisper-server-linux-x64-vulkan $out/bin/whisper-server
+    mkdir $out
+    tar -xzf $src --strip-components=1 -C $out
+    test -f $out/libtranscribe.so
+  '';
+  # Asks the app's engine process to load a model that does not exist: it
+  # can only complain about the model once the engine itself has loaded.
+  probe = pkgs.writeScript "probe-engine" ''
+    #!${pkgs.python3}/bin/python3
+    import json, socket, struct, subprocess
+    ours, theirs = socket.socketpair()
+    worker = subprocess.Popen(["mywhisper", "--engine-worker"], stdin=theirs)
+    theirs.close()
+    load = json.dumps({"Load": {"library": "${engine}", "model": "/nonexistent"}}).encode()
+    ours.sendall(struct.pack("=II", len(load), 0) + load)
+    header, body = struct.unpack("=II", ours.recv(8, socket.MSG_WAITALL))
+    print(ours.recv(header, socket.MSG_WAITALL).decode())
+    ours.close()
+    worker.wait(timeout=20)
   '';
 in pkgs.testers.runNixOSTest {
   name = "mywhisper-downloaded-loader";
@@ -28,8 +41,7 @@ in pkgs.testers.runNixOSTest {
   testScript = ''
     start_all()
     desktop.wait_for_unit("multi-user.target")
-    desktop.succeed("install -o audit -g users -m700 ${runtime}/bin/whisper-server /home/audit/whisper-server")
-    output = desktop.succeed("su - audit -c '/home/audit/whisper-server --help 2>&1'")
-    assert "--model" in output and "--port" in output
+    output = desktop.succeed("su - audit -c ${probe}")
+    assert "load the model" in output, output
   '';
 }

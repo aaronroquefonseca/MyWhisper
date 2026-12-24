@@ -27,10 +27,9 @@
       cargoLock.lockFile = ../../Cargo.lock;
       nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 python3 ];
       buildInputs = with pkgs; [ gtk4 libadwaita gtk4-layer-shell alsa-lib openssl ];
-      # Tests start fake servers with programs from paths a Nix build lacks.
+      # A test starts a program from a path a Nix build lacks.
       postPatch = ''
         substituteInPlace apps/linux/src/transcribe.rs \
-          --replace-fail '#!/usr/bin/python3' '#!${pkgs.python3}/bin/python3' \
           --replace-fail '/bin/true' '${pkgs.coreutils}/bin/true'
       '';
       # Build against NixOS's own libraries instead of patching an Arch ABI.
@@ -95,7 +94,7 @@
         inherit pkgs mywhisper;
         module = self.nixosModules.default;
       };
-      whisper-vulkan-loader = import ./runtime-loader-test.nix {
+      speech-engine-loader = import ./runtime-loader-test.nix {
         inherit pkgs mywhisper;
         module = self.nixosModules.default;
       };

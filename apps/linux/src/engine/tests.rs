@@ -1,0 +1,283 @@
+//! The manager against a real child process with a pretend model: this
+//! test binary, re-run as [`pretend_worker`]. The model's file name says
+//! how it behaves.
+
+use super::worker::{Model, serve};
+use super::*;
+use std::os::fd::FromRawFd;
+use std::path::Path;
+
+const PRETEND: &str = "MYWHISPER_PRETEND_ENGINE";
+
+struct Pretend {
+    name: String,
+    device: String,
+    heard: usize,
+}
+
+impl Model for Pretend {
+    fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String> {
+        match self.name.as_str() {
+            "slow" => std::thread::sleep(Duration::from_secs(30)),
+            "crash" => std::process::abort(),
+            "weak-card" if self.device == "gpu" => std::process::abort(),
+            "refuse" => return Err("no".to_string()),
+            _ => {}
+        }
+        Ok(Text {
+            text: format!(
+                "{} {} {language} {}",
+                self.name,
+                audio.len(),
+                words.join("+")
+            ),
+            segments: Vec::new(),
+            cut: self.name == "forgetful" && audio.len() > 30 * crate::audio::ENGINE_RATE as usize,
+        })
+    }
+    fn begin(&mut self, _: &str) -> Result<(), String> {
+        self.heard = 0;
+        Ok(())
+    }
+    fn feed(&mut self, audio: &[f32]) -> Result<String, String> {
+        self.heard += audio.len();
+        Ok(format!("heard {}", self.heard))
+    }
+    fn finish(&mut self) -> Result<String, String> {
+        Ok(format!("final {}", self.heard))
+    }
+}
+
+/// Not a test of its own: the child process of the tests below.
+#[test]
+fn pretend_worker() {
+    if std::env::var_os(PRETEND).is_none() {
+        return;
+    }
+    // SAFETY: `Worker::spawn` passes its socket as descriptor 0.
+    let socket = unsafe { UnixStream::from_raw_fd(0) };
+    serve(socket, |_: &Path, model: &Path| {
+        let name = model.file_name().unwrap().to_str().unwrap().to_string();
+        let device = std::env::var("TRANSCRIBE_BACKENDS").unwrap_or_else(|_| "gpu".into());
+        match name.as_str() {
+            "bad-driver" if device == "gpu" => std::process::abort(),
+            "missing" => return Err("no such model".to_string()),
+            "slow-load" => std::thread::sleep(Duration::from_secs(30)),
+            _ => {}
+        }
+        Ok((
+            Box::new(Pretend {
+                name,
+                device: device.clone(),
+                heard: 0,
+            }) as Box<dyn Model>,
+            device,
+        ))
+    });
+}
+
+pub(super) fn pretend() -> Engine {
+    Engine::new(|| {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "engine::tests::pretend_worker", "--nocapture"])
+            .env(PRETEND, "1")
+            .stderr(Stdio::null());
+        command
+    })
+}
+
+fn spec(id: &'static str) -> Spec {
+    Spec {
+        id,
+        library: PathBuf::new(),
+        model: PathBuf::from(id),
+        cpu_only: false,
+    }
+}
+
+fn run(engine: &Engine, id: &'static str) -> Result<String, String> {
+    engine
+        .transcribe(&spec(id), engine.ticket(), &[0.0; 3], "es", &[])
+        .map(|t| t.text)
+}
+
+fn pid(engine: &Engine) -> Option<u32> {
+    let state = lock(&engine.state);
+    state.worker.as_ref().map(|w| lock(&w.child).id())
+}
+
+/// Run `during` once the engine shows `phase`, while `work` runs.
+fn while_in<T: Send>(
+    engine: &Engine,
+    phase: Phase,
+    work: impl FnOnce() -> T + Send,
+    during: impl FnOnce(),
+) -> T {
+    std::thread::scope(|scope| {
+        let work = scope.spawn(work);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.status().phase != phase {
+            assert!(Instant::now() < deadline, "never reached {phase:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        during();
+        work.join().unwrap()
+    })
+}
+
+#[test]
+fn starts_on_demand_keeps_the_process_and_replaces_it_for_another_model() {
+    let engine = pretend();
+    assert_eq!(engine.status().phase, Phase::Off);
+    let words = ["Aarón".to_string(), "niri".to_string()];
+    let text = engine
+        .transcribe(&spec("a"), 0, &[0.5; 4], "es", &words)
+        .unwrap();
+    assert_eq!(text.text, "a 4 es Aarón+niri");
+    assert_eq!(
+        engine.status(),
+        Status {
+            phase: Phase::Ready,
+            model: Some("a".into()),
+            device: Some("gpu".into()),
+        }
+    );
+    let first = pid(&engine);
+    run(&engine, "a").unwrap();
+    assert_eq!(pid(&engine), first);
+    run(&engine, "b").unwrap();
+    assert_ne!(pid(&engine), first);
+    // A model error leaves the engine running.
+    assert_eq!(run(&engine, "refuse"), Err("no".to_string()));
+    assert_eq!(engine.status().phase, Phase::Ready);
+}
+
+#[test]
+fn stop_interrupts_work_and_loading_and_voids_older_recordings() {
+    let engine = pretend();
+    for (id, phase) in [("slow", Phase::Busy), ("slow-load", Phase::Starting)] {
+        let begun = Instant::now();
+        let ticket = engine.ticket();
+        let result = while_in(&engine, phase, || run(&engine, id), || engine.stop());
+        assert_eq!(result, Err(STOPPED.to_string()));
+        assert!(begun.elapsed() < Duration::from_secs(15));
+        assert_eq!(engine.status().phase, Phase::Off);
+        assert_eq!(pid(&engine), None);
+        // A recording from before Stop may not start it again.
+        assert_eq!(engine.start(&spec(id), ticket), Err(STOPPED.to_string()));
+        assert_eq!(engine.status().phase, Phase::Off);
+    }
+    // The next one may.
+    run(&engine, "a").unwrap();
+    assert_eq!(engine.status().phase, Phase::Ready);
+}
+
+#[test]
+fn tidy_warms_replaces_and_leaves_a_stopped_or_idle_model_off() {
+    let engine = pretend();
+    let (a, b) = (spec("a"), spec("b"));
+    engine.tidy(Some(&a), false, None);
+    assert_eq!(engine.status().phase, Phase::Off);
+    engine.tidy(Some(&a), true, None);
+    assert_eq!(engine.status().phase, Phase::Ready);
+    engine.stop();
+    engine.tidy(Some(&a), true, None);
+    assert_eq!(engine.status().phase, Phase::Off, "Stop must hold");
+    // Choosing another model, or turning warm-up off and on, starts it.
+    engine.tidy(Some(&b), true, None);
+    assert_eq!(engine.status().model.as_deref(), Some("b"));
+    engine.stop();
+    engine.tidy(Some(&b), false, None);
+    engine.tidy(Some(&b), true, None);
+    assert_eq!(engine.status().phase, Phase::Ready);
+    // Idle for longer than allowed.
+    engine.tidy(Some(&b), true, Some(Duration::ZERO));
+    assert_eq!(engine.status().phase, Phase::Off);
+    engine.tidy(Some(&b), true, None);
+    assert_eq!(engine.status().phase, Phase::Off, "idle must hold");
+    // No local model wanted any more.
+    run(&engine, "b").unwrap();
+    engine.tidy(None, true, None);
+    assert_eq!(pid(&engine), None);
+}
+
+#[test]
+fn tidy_never_touches_an_engine_in_use() {
+    let engine = pretend();
+    let stream = engine.stream(&spec("a"), 0, "auto").unwrap();
+    let before = pid(&engine);
+    engine.tidy(None, true, Some(Duration::ZERO));
+    assert_eq!(pid(&engine), before);
+    assert_eq!(engine.status().phase, Phase::Busy);
+    drop(stream);
+    engine.tidy(None, true, None);
+    assert_eq!(pid(&engine), None);
+}
+
+#[test]
+fn a_failing_graphics_card_falls_back_to_the_processor() {
+    let engine = pretend();
+    // While loading, and in the middle of a transcript.
+    for model in ["bad-driver", "weak-card"] {
+        run(&engine, model).unwrap();
+        assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    }
+}
+
+#[test]
+fn failures_are_reported_and_not_retried_until_asked() {
+    let engine = pretend();
+    assert_eq!(run(&engine, "missing"), Err("no such model".to_string()));
+    let failed = Phase::Failed("no such model".to_string());
+    assert_eq!(engine.status().phase, failed);
+    engine.tidy(Some(&spec("missing")), true, None);
+    assert_eq!(engine.status().phase, failed);
+
+    let error = run(&engine, "crash").unwrap_err();
+    assert_eq!(engine.status().phase, Phase::Failed(error));
+    assert_eq!(pid(&engine), None);
+
+    // Dying while idle is noticed too.
+    run(&engine, "a").unwrap();
+    let child = pid(&engine).unwrap() as i32;
+    // SAFETY: our own child, still held by the engine.
+    unsafe { libc::kill(child, libc::SIGKILL) };
+    std::thread::sleep(Duration::from_millis(100));
+    engine.tidy(Some(&spec("a")), true, None);
+    assert!(matches!(engine.status().phase, Phase::Failed(_)));
+}
+
+#[test]
+fn streams_report_text_as_it_comes_and_a_newer_one_wins() {
+    let engine = pretend();
+    let mut first = engine.stream(&spec("a"), 0, "auto").unwrap();
+    assert_eq!(first.feed(&[0.0; 5]).unwrap(), "heard 5");
+    // Someone else's recording in between does not disturb it.
+    assert_eq!(run(&engine, "a").unwrap(), "a 3 es ");
+    assert_eq!(first.feed(&[0.0; 5]).unwrap(), "heard 10");
+    let second = engine.stream(&spec("a"), 0, "auto").unwrap();
+    assert!(first.feed(&[0.0; 5]).is_err());
+    assert_eq!(second.finish().unwrap(), "final 0");
+}
+
+#[test]
+fn the_status_file_follows_every_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("engine.json");
+    let read = || serde_json::from_slice::<Status>(&std::fs::read(&path).unwrap()).unwrap();
+    let engine = pretend();
+    engine.publish_to(path.clone());
+    assert_eq!(read().phase, Phase::Off);
+    while_in(
+        &engine,
+        Phase::Busy,
+        || run(&engine, "slow"),
+        || {
+            assert_eq!(read().phase, Phase::Busy);
+            engine.stop();
+        },
+    )
+    .unwrap_err();
+    assert_eq!(read().phase, Phase::Off);
+}

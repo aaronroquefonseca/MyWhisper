@@ -1869,7 +1869,6 @@ fn fill_stt_models(
     let selected = match vendor {
         LocalSttProvider::Nvidia => settings.stt.parakeet_model.clone(),
         LocalSttProvider::OpenAi => settings.stt.whisper_model.clone(),
-        LocalSttProvider::Bark => settings.stt.bark_model.clone(),
         LocalSttProvider::Qwen => settings.stt.qwen_model.clone(),
         LocalSttProvider::Oruk => "orukeet-v0.1.0".to_string(),
         LocalSttProvider::Cohere => "cohere-transcribe-03-2026".to_string(),
@@ -1957,48 +1956,6 @@ fn fill_stt_models(
         if !shared {
             info.append(&dim(ability(m)));
         }
-        // CC BY 4.0 attribution: source + revision, license, the
-        // converter's modification note and the warranty disclaimer.
-        if let Some(pack) = stt::bark_pack(m.id) {
-            let link = |url: String, text: &str| {
-                format!(
-                    "<a href=\"{}\">{}</a>",
-                    gtk4::glib::markup_escape_text(&url),
-                    gtk4::glib::markup_escape_text(text)
-                )
-            };
-            let source = link(
-                format!(
-                    "https://huggingface.co/{}/tree/{}",
-                    pack.source_repo, pack.source_revision
-                ),
-                &format!("{}@{}", pack.source_repo, &pack.source_revision[..7]),
-            );
-            let converter = link(
-                format!(
-                    "https://huggingface.co/{}/tree/{}",
-                    pack.repo, pack.revision
-                ),
-                &format!("{}@{}", pack.repo, &pack.revision[..7]),
-            );
-            let license = link(
-                "https://creativecommons.org/licenses/by/4.0/".to_string(),
-                "CC BY 4.0",
-            );
-            let attribution = Label::new(None);
-            attribution.set_markup(&crate::i18n::trf(
-                "stt.bark.attribution",
-                &[
-                    ("source", &source),
-                    ("converter", &converter),
-                    ("license", &license),
-                ],
-            ));
-            attribution.add_css_class("dim");
-            attribution.set_xalign(0.0);
-            attribution.set_wrap(true);
-            info.append(&attribution);
-        }
         card.append(&info);
         if !compact {
             let size = dim(m.size_label);
@@ -2051,9 +2008,6 @@ fn fill_stt_models(
                                 LocalSttProvider::Qwen => {
                                     s.stt.qwen_model = id.clone();
                                 }
-                                LocalSttProvider::Bark => {
-                                    s.stt.bark_model = id.clone();
-                                }
                                 LocalSttProvider::OpenAi => {
                                     s.stt.whisper_model = id.clone();
                                 }
@@ -2084,6 +2038,11 @@ fn fill_stt_models(
                         .parent()
                         .map(|p| p.to_path_buf())
                         .unwrap_or_default();
+                    // A model is no use without the program that runs it.
+                    let pack = Pack::for_vendor(vendor);
+                    if !(pack.installed)(&data_dir) && stt::download_state(pack.id).is_none() {
+                        (pack.start)(data_dir.clone());
+                    }
                     stt::start_download(data_dir, id);
                 });
             }
@@ -2215,432 +2174,156 @@ fn update_progress(container: &GtkBox) {
     }
 }
 
-/// GPU pack list: backend binaries with download/progress/delete.
-/// Manual management only: detection merely recommends.
-/// Sherpa server pack list (parakeet/orukeet/cohere vendors).
-/// No backend choice: offline vs online server is picked by the model
-/// runtime automatically. Otherwise same machinery as whisper packs.
-fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
-    use crate::stt;
-    let Some(data_dir) = state.db_path.parent().map(|p| p.to_path_buf()) else {
-        return;
-    };
-    let mut sig = String::new();
-    for pack in stt::SHERPA_PACKS {
-        let phase = match stt::download_state(pack.id) {
-            Some(d) => format!("{:?}", d.phase),
-            None => "-".to_string(),
-        };
-        sig.push_str(&format!(
-            "{}:{}:{}:{};",
-            pack.id,
-            stt::sherpa_installed(&data_dir, pack),
-            stt::has_incomplete(&data_dir, pack.id),
-            phase
-        ));
-    }
-    let current_sig = container
-        .first_child()
-        .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
-    if current_sig.as_deref() == Some(sig.as_str()) {
-        update_progress(container);
-        return;
-    }
-    while let Some(child) = container.first_child() {
-        container.remove(&child);
-    }
-    let marker = GtkBox::new(Orientation::Horizontal, 0);
-    marker.set_tooltip_text(Some(&sig));
-    marker.set_visible(false);
-    container.append(&marker);
+/// A program that runs local models.
+struct Pack {
+    id: &'static str,
+    installed: fn(&std::path::Path) -> bool,
+    start: fn(std::path::PathBuf),
+    delete: fn(&std::path::Path) -> std::io::Result<()>,
+}
 
-    for pack in stt::SHERPA_PACKS {
-        let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("setting-row");
-        card.set_widget_name(pack.id);
-        let info = GtkBox::new(Orientation::Vertical, 2);
-        info.set_hexpand(true);
-        let name = Label::new(Some(crate::i18n::backend_text(pack.name)));
-        name.add_css_class("row-label");
-        name.set_xalign(0.0);
-        info.append(&name);
-        let sub = Label::new(Some(&format!(
-            "{} · {}",
-            crate::i18n::backend_text(pack.description),
-            pack.size_label
-        )));
-        sub.add_css_class("dim");
-        sub.set_xalign(0.0);
-        sub.set_wrap(true);
-        info.append(&sub);
-        card.append(&info);
+const ENGINE_PACK: &Pack = &Pack {
+    id: crate::stt::ENGINE_PACK_ID,
+    installed: crate::stt::engine_installed,
+    start: crate::stt::start_engine_download,
+    delete: crate::stt::delete_engine,
+};
 
-        if let Some(dl) = stt::download_state(pack.id) {
-            let col = GtkBox::new(Orientation::Vertical, 4);
-            match &dl.phase {
-                stt::DlPhase::Failed(e) => {
-                    fill_failed_download(&col, state, pack.id, e, stt::start_sherpa_download);
-                }
-                _ => {
-                    let bar = gtk4::ProgressBar::new();
-                    set_bar_state(&bar, &dl);
-                    col.append(&bar);
-                    let cancel = Button::with_label(tr("action.cancel"));
-                    {
-                        let id = pack.id;
-                        cancel.connect_clicked(move |_| stt::cancel_download(id));
-                    }
-                    col.append(&cancel);
-                }
-            }
-            card.append(&col);
-        } else if stt::sherpa_installed(&data_dir, pack) {
-            let installed = Label::new(Some(tr("stt.sherpa.installed")));
-            installed.add_css_class("dim");
-            installed.set_valign(gtk4::Align::Center);
-            card.append(&installed);
-            let del = Button::with_label(tr("action.delete"));
-            {
-                let state = state.clone();
-                let id = pack.id;
-                connect_download_delete(&del, move || {
-                    if let Some(data_dir) = state.db_path.parent()
-                        && let Some(pack) = stt::SHERPA_PACKS.iter().find(|p| p.id == id)
-                    {
-                        return stt::delete_sherpa_pack(data_dir, pack);
-                    }
-                    Ok(())
-                });
-            }
-            card.append(&del);
-        } else {
-            let dl_btn = Button::with_label(tr("action.download"));
-            {
-                let state = state.clone();
-                let id = pack.id;
-                dl_btn.connect_clicked(move |_| {
-                    let data_dir = state
-                        .db_path
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_default();
-                    stt::start_sherpa_download(data_dir, id);
-                });
-            }
-            card.append(&dl_btn);
-            append_remove_incomplete(&card, state, pack.id);
+/// Whistle brings its own.
+const NEEDLE_PACK: &Pack = &Pack {
+    id: crate::stt::NEEDLE_ENGINE_ID,
+    installed: crate::stt::needle_installed,
+    start: crate::stt::start_needle_download,
+    delete: crate::stt::delete_needle_pack,
+};
+
+impl Pack {
+    fn for_vendor(vendor: crate::settings::LocalSttProvider) -> &'static Self {
+        match vendor {
+            crate::settings::LocalSttProvider::Whistle => NEEDLE_PACK,
+            _ => ENGINE_PACK,
         }
-        center_controls(&card);
-        container.append(&card);
     }
 }
 
-/// Qwen runtime pack list (self-contained Python 3.12 envs, one per
-/// backend). Same machinery as the other packs: provision progress
-/// in place (Cancel distinct from failure), Retry after cancel or
-/// failure, Delete/Remove when present. Incomplete installs never
-/// show as installed; the vLLM card names the GPU prerequisite.
-fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
+/// Download, progress or Delete of `pack`. Rebuilt when its state
+/// changes; progress moves in place.
+fn refresh_pack_action(container: &GtkBox, state: &Rc<AppState>, pack: &'static Pack) {
     use crate::stt;
-    let Some(data_dir) = state.db_path.parent().map(|p| p.to_path_buf()) else {
-        return;
-    };
-    let mut sig = String::new();
-    for pack in stt::QWEN_PACKS {
-        let phase = match stt::download_state(pack.id) {
-            Some(d) => format!("{:?}", d.phase),
-            None => "-".to_string(),
-        };
-        sig.push_str(&format!(
-            "{}:{}:{}:{};",
-            pack.id,
-            stt::qwen_installed(&data_dir, pack),
-            stt::has_incomplete(&data_dir, pack.id),
-            phase
-        ));
-    }
-    let current_sig = container
-        .first_child()
-        .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
-    if current_sig.as_deref() == Some(sig.as_str()) {
+    let data_dir = data_dir(state);
+    let download = stt::download_state(pack.id);
+    let sig = format!(
+        "{:?}:{}:{}",
+        download.as_ref().map(|d| &d.phase),
+        (pack.installed)(&data_dir),
+        stt::has_incomplete(&data_dir, pack.id)
+    );
+    if container.widget_name() == sig {
         update_progress(container);
         return;
     }
+    container.set_widget_name(&sig);
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
-    let marker = GtkBox::new(Orientation::Horizontal, 0);
-    marker.set_tooltip_text(Some(&sig));
-    marker.set_visible(false);
-    container.append(&marker);
-
-    for pack in stt::QWEN_PACKS {
-        let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("setting-row");
-        card.set_widget_name(pack.id);
-        let info = GtkBox::new(Orientation::Vertical, 2);
-        info.set_hexpand(true);
-        let name = Label::new(Some(crate::i18n::backend_text(pack.name)));
-        name.add_css_class("row-label");
-        name.set_xalign(0.0);
-        info.append(&name);
-        let sub = Label::new(Some(&format!(
-            "{} · {}",
-            crate::i18n::backend_text(pack.description),
-            pack.size_label
-        )));
-        sub.add_css_class("dim");
-        sub.set_xalign(0.0);
-        sub.set_wrap(true);
-        info.append(&sub);
-        // Per-backend capability truth (transformers = offline only).
-        let caps = Label::new(Some(crate::qwen_runtime::capabilities_line(
-            pack.backend == stt::QwenRuntime::Vllm,
-        )));
-        caps.add_css_class("dim");
-        caps.set_xalign(0.0);
-        caps.set_wrap(true);
-        info.append(&caps);
-        card.append(&info);
-
-        if let Some(dl) = stt::download_state(pack.id) {
-            let col = GtkBox::new(Orientation::Vertical, 4);
-            match &dl.phase {
-                stt::DlPhase::Failed(e) => {
-                    fill_failed_download(&col, state, pack.id, e, stt::start_qwen_runtime_download);
-                }
-                _ => {
-                    let bar = gtk4::ProgressBar::new();
-                    set_bar_state(&bar, &dl);
-                    col.append(&bar);
-                    let cancel = Button::with_label(tr("action.cancel"));
-                    {
-                        let id = pack.id;
-                        cancel.connect_clicked(move |_| stt::cancel_download(id));
-                    }
-                    col.append(&cancel);
-                }
-            }
-            card.append(&col);
-        } else if stt::qwen_installed(&data_dir, pack) {
-            let installed = Label::new(Some(tr("stt.qwen.installed")));
-            installed.add_css_class("dim");
-            installed.set_valign(gtk4::Align::Center);
-            card.append(&installed);
-            let del = Button::with_label(tr("action.delete"));
-            {
-                let state = state.clone();
-                let id = pack.id;
-                connect_download_delete(&del, move || {
-                    if let Some(data_dir) = state.db_path.parent()
-                        && let Some(pack) = stt::QWEN_PACKS.iter().find(|p| p.id == id)
-                    {
-                        return stt::delete_qwen_runtime(data_dir, pack);
-                    }
-                    Ok(())
-                });
-            }
-            card.append(&del);
-        } else {
-            let dl_btn = Button::with_label(tr("action.download"));
-            {
-                let state = state.clone();
-                let id = pack.id;
-                dl_btn.connect_clicked(move |_| {
-                    let data_dir = state
-                        .db_path
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_default();
-                    stt::start_qwen_runtime_download(data_dir, id);
-                });
-            }
-            card.append(&dl_btn);
-            append_remove_incomplete(&card, state, pack.id);
-        }
-        center_controls(&card);
-        container.append(&card);
-    }
-}
-
-fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
-    use crate::stt;
-    let Some(data_dir) = state.db_path.parent().map(|p| p.to_path_buf()) else {
-        return;
-    };
-    // Rebuild signature: installed set + download phases.
-    let mut sig = String::new();
-    for pack in stt::GPU_PACKS {
-        let phase = match stt::download_state(pack.id) {
-            Some(d) => format!("{:?}", d.phase),
-            None => "-".to_string(),
-        };
-        sig.push_str(&format!(
-            "{}:{}:{}:{};",
-            pack.id,
-            stt::gpu_installed(&data_dir, pack),
-            stt::has_incomplete(&data_dir, pack.id),
-            phase
-        ));
-    }
-    let current_sig = container
-        .first_child()
-        .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
-    if current_sig.as_deref() == Some(sig.as_str()) {
-        update_progress(container);
-        return;
-    }
-    while let Some(child) = container.first_child() {
-        container.remove(&child);
-    }
-    let marker = GtkBox::new(Orientation::Horizontal, 0);
-    marker.set_tooltip_text(Some(&sig));
-    marker.set_visible(false);
-    container.append(&marker);
-
-    for pack in stt::GPU_PACKS {
-        let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("setting-row");
-        card.set_widget_name(pack.id);
-        let info = GtkBox::new(Orientation::Vertical, 2);
-        info.set_hexpand(true);
-        let name = Label::new(Some(crate::i18n::backend_text(pack.name)));
-        name.add_css_class("row-label");
-        name.set_xalign(0.0);
-        info.append(&name);
-        // Single selection method: the backend dropdown above. Rows
-        // only show install state + Download/Delete.
-        let installed = stt::gpu_installed(&data_dir, pack);
-        let sub = Label::new(Some(&format!(
-            "{} · {}{}",
-            crate::i18n::backend_text(pack.description),
-            pack.size_label,
-            if installed {
-                format!(" · {}", tr("stt.sherpa.installed"))
-            } else {
-                String::new()
-            }
-        )));
-        sub.add_css_class("dim");
-        sub.set_xalign(0.0);
-        sub.set_wrap(true);
-        info.append(&sub);
-        card.append(&info);
-
-        if let Some(dl) = stt::download_state(pack.id) {
-            let col = GtkBox::new(Orientation::Vertical, 4);
-            match &dl.phase {
-                stt::DlPhase::Failed(e) => {
-                    fill_failed_download(&col, state, pack.id, e, stt::start_gpu_download);
-                }
-                _ => {
-                    let bar = gtk4::ProgressBar::new();
-                    set_bar_state(&bar, &dl);
-                    col.append(&bar);
-                    let cancel = Button::with_label(tr("action.cancel"));
-                    {
-                        let id = pack.id;
-                        cancel.connect_clicked(move |_| stt::cancel_download(id));
-                    }
-                    col.append(&cancel);
-                }
-            }
-            card.append(&col);
-        } else if installed {
-            let del = Button::with_label(tr("action.delete"));
-            {
-                let state = state.clone();
-                let id = pack.id;
-                connect_download_delete(&del, move || {
-                    if let Some(data_dir) = state.db_path.parent()
-                        && let Some(pack) = stt::GPU_PACKS.iter().find(|p| p.id == id)
-                    {
-                        return stt::delete_gpu_pack(data_dir, pack);
-                    }
-                    Ok(())
-                });
-            }
-            card.append(&del);
-        } else {
-            let dl_btn = Button::with_label(tr("action.download"));
-            {
-                let state = state.clone();
-                let id = pack.id;
-                dl_btn.connect_clicked(move |_| {
-                    let data_dir = state
-                        .db_path
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_default();
-                    stt::start_gpu_download(data_dir, id);
-                });
-            }
-            card.append(&dl_btn);
-            append_remove_incomplete(&card, state, pack.id);
-        }
-        center_controls(&card);
-        container.append(&card);
-    }
-}
-
-/// Needle engine action cell: progress while downloading, Delete
-/// when installed, Download otherwise. Rebuilt on the same 500 ms
-/// cadence as the pack lists so progress just appears.
-fn refresh_needle_action(container: &GtkBox, state: &Rc<AppState>) {
-    use crate::stt;
-    while let Some(child) = container.first_child() {
-        container.remove(&child);
-    }
-    let data_dir = state
-        .db_path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    if let Some(dl) = stt::download_state(stt::NEEDLE_ENGINE_ID) {
+    if let Some(dl) = download {
         let col = GtkBox::new(Orientation::Vertical, 4);
+        col.set_widget_name(pack.id);
         match &dl.phase {
             stt::DlPhase::Failed(e) => {
-                fill_failed_download(&col, state, stt::NEEDLE_ENGINE_ID, e, |dir, _| {
-                    stt::start_needle_download(dir)
-                });
+                fill_failed_download(&col, state, pack.id, e, |dir, _| (pack.start)(dir));
             }
             _ => {
                 let bar = gtk4::ProgressBar::new();
                 set_bar_state(&bar, &dl);
                 col.append(&bar);
                 let cancel = Button::with_label(tr("action.cancel"));
-                cancel.connect_clicked(move |_| stt::cancel_download(stt::NEEDLE_ENGINE_ID));
+                cancel.connect_clicked(move |_| stt::cancel_download(pack.id));
                 col.append(&cancel);
             }
         }
         container.append(&col);
-    } else if stt::needle_installed(&data_dir) {
+    } else if (pack.installed)(&data_dir) {
         let del = Button::with_label(tr("action.delete"));
-        {
-            let state = state.clone();
-            connect_download_delete(&del, move || {
-                if let Some(data_dir) = state.db_path.parent() {
-                    return stt::delete_needle_pack(data_dir);
-                }
-                Ok(())
-            });
-        }
+        connect_download_delete(&del, move || (pack.delete)(&data_dir));
         container.append(&del);
     } else {
         let dl_btn = Button::with_label(tr("action.download"));
-        {
-            let state = state.clone();
-            dl_btn.connect_clicked(move |_| {
-                let data_dir = state
-                    .db_path
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_default();
-                stt::start_needle_download(data_dir);
-            });
-        }
+        dl_btn.connect_clicked(move |_| (pack.start)(data_dir.clone()));
         container.append(&dl_btn);
-        append_remove_incomplete(container, state, stt::NEEDLE_ENGINE_ID);
+        append_remove_incomplete(container, state, pack.id);
+    }
+}
+
+/// Offer to remove what earlier versions downloaded, when there is any.
+fn append_old_files_row(rows: &GtkBox, state: &Rc<AppState>) {
+    let (line, _) = row(tr("engine.old"));
+    let size = Label::new(None);
+    size.add_css_class("dim");
+    size.set_xalign(0.0);
+    size.set_wrap(true);
+    size.set_hexpand(true);
+    line.append(&size);
+    let remove = Button::with_label(tr("action.delete"));
+    line.append(&remove);
+    center_controls(&line);
+    line.set_visible(false);
+    rows.append(&line);
+    let dir = data_dir(state);
+    {
+        let dir = dir.clone();
+        let line = line.downgrade();
+        connect_download_delete(&remove, move || {
+            crate::stt::delete_old_engine_files(&dir)?;
+            if let Some(line) = line.upgrade() {
+                line.set_visible(false);
+            }
+            Ok(())
+        });
+    }
+    gtk4::glib::spawn_future_local(async move {
+        let bytes = gtk4::gio::spawn_blocking(move || crate::stt::old_engine_bytes(&dir)).await;
+        if let Ok(bytes @ 1..) = bytes {
+            size.set_text(&trf(
+                "engine.old.size",
+                &[("size", &gtk4::glib::format_size(bytes))],
+            ));
+            line.set_visible(true);
+        }
+    });
+}
+
+/// What the speech engine is doing, as the service last reported it.
+fn engine_status(state: &AppState) -> Option<crate::engine::Status> {
+    if !state.service_alive.get() {
+        return None;
+    }
+    let dir = crate::paths::AppPaths::create().ok()?.state_dir;
+    serde_json::from_slice(&std::fs::read(dir.join(crate::engine::STATUS_FILE)).ok()?).ok()
+}
+
+fn engine_line(status: Option<&crate::engine::Status>) -> String {
+    use crate::engine::Phase;
+    let Some(status) = status else {
+        return tr("home.svc.off").to_string();
+    };
+    let model = status
+        .model
+        .as_deref()
+        .and_then(crate::stt::find_model)
+        .map_or("", |m| m.name);
+    let device = tr(match status.device.as_deref() {
+        Some("CPU") => "engine.on.cpu",
+        _ => "engine.on.gpu",
+    });
+    let args = [("model", model), ("device", device)];
+    match &status.phase {
+        Phase::Off => tr("engine.off").to_string(),
+        Phase::Starting => trf("engine.starting", &args),
+        Phase::Ready => trf("engine.ready", &args),
+        Phase::Busy => trf("engine.busy", &args),
+        Phase::Stopping => tr("engine.stopping").to_string(),
+        Phase::Failed(_) => trf("engine.failed", &args),
     }
 }
 
@@ -2650,11 +2333,10 @@ fn refresh_needle_action(container: &GtkBox, state: &Rc<AppState>) {
 /// auto-detect and offers its 14 codes only.
 /// Language list follows the local configuration, plus whether the
 /// dropdown locks (single-language model: greyed out, fixed).
-/// Whisper and Whistle take a language (auto supported). Sherpa
-/// servers take none, so auto on a multilingual sherpa model means
-/// "model decides" (mechanically identical to any selection, but
-/// the user's working choice); single-language ones lock. Cohere
-/// requires an explicit language.
+/// Whisper, Qwen and Whistle take a language (auto supported). The
+/// Parakeet family takes none, so auto there means "model decides"
+/// (identical to any selection, but the user's working choice);
+/// single-language ones lock. Cohere requires an explicit language.
 struct SttLang {
     opts: Vec<String>,
     locked: bool,
@@ -2694,7 +2376,6 @@ fn stt_lang(state: &Rc<AppState>) -> SttLang {
             };
         }
         LocalSttProvider::Nvidia => &s.stt.parakeet_model,
-        LocalSttProvider::Bark => &s.stt.bark_model,
         LocalSttProvider::Qwen => &s.stt.qwen_model,
         LocalSttProvider::Oruk => "orukeet-v0.1.0",
         LocalSttProvider::Cohere => "cohere-transcribe-03-2026",
@@ -2759,30 +2440,6 @@ fn local_model_line(state: &AppState) -> String {
         Some(model) => trf("stt.local.using", &[("model", model.name)]),
         None => tr("home.svc.nomodel").to_string(),
     }
-}
-
-/// What runs the model on this computer, when there is a choice.
-fn local_engine(stt: &crate::settings::SttSettings) -> Option<&'static str> {
-    use crate::settings::*;
-    Some(match stt.local_provider {
-        LocalSttProvider::OpenAi => match stt.gpu_backend {
-            GpuBackendSetting::Cpu => "CPU",
-            GpuBackendSetting::Cuda => "CUDA",
-            GpuBackendSetting::Vulkan => "Vulkan",
-        },
-        LocalSttProvider::Oruk | LocalSttProvider::Nvidia | LocalSttProvider::Bark => {
-            match stt.sherpa_backend {
-                SherpaBackendSetting::Cpu => "CPU",
-                SherpaBackendSetting::Cuda => "CUDA",
-            }
-        }
-        LocalSttProvider::Qwen => match stt.qwen_backend {
-            QwenBackendSetting::Transformers => "Transformers",
-            QwenBackendSetting::Vllm => "vLLM",
-        },
-        LocalSttProvider::Whistle => "Needle",
-        LocalSttProvider::Cohere => return None,
-    })
 }
 
 const CHAIN_NUMBER_WIDTH: i32 = 26;
@@ -3086,54 +2743,24 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
     }
 }
 
-/// Servers row liveness: status text + Stop iff one runs, else
-/// Cold start (greyed out without an enabled local option). Called
-/// from the page refresh and from a 2 s poll (the service owns the
-/// servers, the GUI only reads the pidfile).
-fn refresh_server_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, cold: &Button) {
-    let s = state.settings.borrow();
-    let local_on = s
-        .stt
-        .entries
-        .iter()
-        .any(|e| matches!(e.kind, crate::settings::SttEntryKind::Local) && e.enabled);
-    let data_dir = state
-        .db_path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    let running = {
-        let net = crate::transcribe::server_net(&s.stt);
-        crate::transcribe::server_status(&data_dir, &net)
-    };
-    if running.is_empty() {
-        status.set_text(tr("server.none"));
-    } else {
-        let names: Vec<String> = running
-            .iter()
-            .map(|(n, managed)| {
-                if *managed {
-                    n.clone()
-                } else {
-                    format!("{n} ({})", tr("server.external"))
-                }
-            })
-            .collect();
-        status.set_text(&format!("{}: {}", tr("server.running"), names.join(", ")));
-    }
-    // Stop only kills what we supervise (never a foreign process);
-    // Cold start hides while anything answers (ensure would just
-    // reuse it anyway).
-    let any_managed = running.iter().any(|(_, managed)| *managed);
-    stop.set_visible(any_managed);
-    cold.set_visible(running.is_empty());
-    cold.set_sensitive(local_on && state.service_alive.get());
-    stop.set_sensitive(state.service_alive.get());
-    cold.set_tooltip_text(if local_on {
-        None
-    } else {
-        Some(tr("coldstart.tip.disabled"))
+/// Status text, and Start or Stop, whichever makes sense now.
+fn refresh_engine_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, start: &Button) {
+    use crate::engine::Phase;
+    let now = engine_status(state);
+    status.set_text(&engine_line(now.as_ref()));
+    status.set_tooltip_text(match now.as_ref().map(|status| &status.phase) {
+        Some(Phase::Failed(error)) => Some(error),
+        _ => None,
     });
+    let phase = now.map_or(Phase::Off, |status| status.phase);
+    let off = matches!(phase, Phase::Off | Phase::Failed(_));
+    stop.set_visible(!off);
+    stop.set_sensitive(phase != Phase::Stopping);
+    start.set_visible(off);
+    let runnable =
+        crate::transcribe::engine_target(&state.settings.borrow().stt, &data_dir(state)).is_some();
+    start.set_sensitive(runnable && state.service_alive.get());
+    start.set_tooltip_text((!runnable).then(|| tr("engine.needs")));
 }
 
 /// The speech page: engines and models, and beside them the language and
@@ -3519,7 +3146,7 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     {
         let pill_row = &maker_tabs;
         pill_row.add_css_class("maker-tabs");
-        pill_row.set_max_children_per_line(7);
+        pill_row.set_max_children_per_line(6);
         pill_row.set_selection_mode(gtk4::SelectionMode::None);
         // Columns of different widths make GTK measure buttons too narrow.
         pill_row.set_homogeneous(true);
@@ -3534,7 +3161,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
                 (Vendor::OpenAi, "OpenAI"),
                 (Vendor::Nvidia, "NVIDIA"),
                 (Vendor::Qwen, "Qwen"),
-                (Vendor::Bark, "Bark"),
                 (Vendor::Cohere, "Cohere"),
                 (Vendor::Whistle, "Whistle"),
             ];
@@ -3598,259 +3224,141 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         });
     }
 
-    // ---- Runtimes: whisper packs (+ backend picker) for the OpenAI
-    // vendor, Sherpa packs for Oruk / NVIDIA / Bark, Needle for
-    // Whistle, and a managed Python runtime for Qwen.
-    let (card, _rows) = group(tr("stt.gpu.title"));
-    let whisper_box = GtkBox::new(Orientation::Vertical, 8);
-    _rows.append(&whisper_box);
-    let sherpa_box = GtkBox::new(Orientation::Vertical, 8);
-    _rows.append(&sherpa_box);
-    // Whistle brings its own engine: one binary, downloaded like a
-    // pack (sha-verified), not a server runtime.
-    let needle_box = GtkBox::new(Orientation::Vertical, 8);
-    _rows.append(&needle_box);
-    let needle_action = GtkBox::new(Orientation::Horizontal, 12);
-    {
-        let (b, _) = row(tr("stt.needle.engine"));
-        b.append(&needle_action);
-        needle_box.append(&b);
-    }
-    refresh_needle_action(&needle_action, state);
-    let rows = whisper_box.clone();
-    {
-        let (b, _) = row(tr("stt.gpu.backend"));
-        let backend = DropDown::new(
-            Some(StringList::new(&[
-                tr("stt.gpu.cpu"),
-                tr("stt.gpu.cuda"),
-                tr("stt.gpu.vulkan"),
-            ])),
-            None::<gtk4::Expression>,
-        );
-        {
-            use crate::settings::GpuBackendSetting;
-            let sel = match state.settings.borrow().stt.gpu_backend {
-                GpuBackendSetting::Cpu => 0,
-                GpuBackendSetting::Cuda => 1,
-                GpuBackendSetting::Vulkan => 2,
+    // ---- The speech engine: the program that runs local models ----
+    let (card, rows) = group(tr("group.speechengine"));
+    // One row per program; the maker on screen decides which one shows.
+    let pack_row = |pack: &'static Pack, title: &str, about: &str| {
+        let line = GtkBox::new(Orientation::Horizontal, 12);
+        line.add_css_class("setting-row");
+        let info = GtkBox::new(Orientation::Vertical, 2);
+        info.set_hexpand(true);
+        let name = Label::new(Some(title));
+        name.add_css_class("row-label");
+        name.set_xalign(0.0);
+        info.append(&name);
+        let about = Label::new(Some(about));
+        about.add_css_class("dim");
+        about.set_xalign(0.0);
+        about.set_wrap(true);
+        info.append(&about);
+        line.append(&info);
+        let action = GtkBox::new(Orientation::Horizontal, 12);
+        line.append(&action);
+        center_controls(&line);
+        rows.append(&line);
+        refresh_pack_action(&action, state, pack);
+        let state = state.clone();
+        let action = action.downgrade();
+        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            let Some(action) = action.upgrade() else {
+                return gtk4::glib::ControlFlow::Break;
             };
-            backend.set_selected(sel);
-        }
-        {
-            let state = state.clone();
-            backend.connect_selected_notify(move |d| {
-                use crate::settings::GpuBackendSetting;
-                {
-                    let mut s = state.settings.borrow_mut();
-                    s.stt.gpu_backend = match d.selected() {
-                        1 => GpuBackendSetting::Cuda,
-                        2 => GpuBackendSetting::Vulkan,
-                        _ => GpuBackendSetting::Cpu,
-                    };
+            refresh_pack_action(&action, &state, pack);
+            gtk4::glib::ControlFlow::Continue
+        });
+        line
+    };
+    let engine_row = pack_row(ENGINE_PACK, tr("engine.pack"), tr("engine.pack.about"));
+    let needle_row = pack_row(
+        NEEDLE_PACK,
+        tr("stt.needle.engine"),
+        tr("engine.needle.about"),
+    );
+    // Everything below is about our engine; Whistle runs per dictation.
+    let engine_rows = GtkBox::new(Orientation::Vertical, 0);
+    engine_rows.add_css_class("settings-rows");
+    rows.append(&engine_rows);
+    let (engine_label, engine_stop, engine_start) = {
+        let (b, _) = row(tr("engine.status"));
+        let status = Label::new(None);
+        status.set_xalign(0.0);
+        status.set_wrap(true);
+        status.set_hexpand(true);
+        b.append(&status);
+        let button = |label: &str, action: &'static str| {
+            let button = Button::with_label(tr(label));
+            button.connect_clicked(move |_| {
+                if let Err(e) = crate::hotkey::command::send(action) {
+                    eprintln!("[engine] {action}: {e}");
+                    super::app::notify(tr("home.svc.off"));
                 }
-                persist_prefs(state.clone())();
             });
-        }
-        b.append(&backend);
-        rows.append(&b);
-    }
+            button
+        };
+        let stop = button("action.stop", "engine-stop");
+        let start = button("action.start", "engine-start");
+        row_actions(&b, &[stop.upcast_ref(), start.upcast_ref()]);
+        engine_rows.append(&b);
+        (status, stop, start)
+    };
     {
-        let (b, _) = row(tr("stt.gpu.recommend"));
-        let det = crate::stt::detect_gpu();
-        let detail = trf(
-            "stt.gpu.detected",
-            &[
-                ("gpu", det.nvidia_gpu.as_deref().unwrap_or(tr("opt.none"))),
-                (
-                    "vulkan",
-                    tr(if det.vulkan_tools {
-                        "opt.yes"
-                    } else {
-                        "opt.no"
-                    }),
-                ),
-            ],
-        );
-        let advice = crate::i18n::backend_text(crate::stt::gpu_recommendation(&det));
-        let l = Label::new(Some(&format!("{advice}\n{detail}")));
-        l.add_css_class("dim");
-        l.set_xalign(0.0);
-        l.set_wrap(true);
-        b.append(&l);
-        rows.append(&b);
-    }
-    let gpu_list = row_list();
-    rows.append(&gpu_list);
-    {
-        // Sherpa runtime backend: CPU everywhere, CUDA where the box
-        // has it. Manual choice, never auto-switched.
-        let (b, _) = row(tr("stt.sherpa.backend"));
-        let backend = DropDown::new(
+        let (b, _) = row(tr("engine.device"));
+        let device = DropDown::new(
             Some(StringList::new(&[
-                tr("stt.sherpa.cpu"),
-                tr("stt.sherpa.cuda"),
+                tr("engine.device.auto"),
+                tr("engine.device.cpu"),
             ])),
             None::<gtk4::Expression>,
         );
-        {
-            use crate::settings::SherpaBackendSetting;
-            backend.set_selected(match state.settings.borrow().stt.sherpa_backend {
-                SherpaBackendSetting::Cpu => 0,
-                SherpaBackendSetting::Cuda => 1,
-            });
-        }
+        device.set_selected(state.settings.borrow().stt.engine_cpu_only.into());
         {
             let state = state.clone();
-            backend.connect_selected_notify(move |d| {
-                use crate::settings::SherpaBackendSetting;
-                state.settings.borrow_mut().stt.sherpa_backend = match d.selected() {
-                    1 => SherpaBackendSetting::Cuda,
-                    _ => SherpaBackendSetting::Cpu,
-                };
+            device.connect_selected_notify(move |d| {
+                state.settings.borrow_mut().stt.engine_cpu_only = d.selected() == 1;
                 persist_prefs(state.clone())();
             });
         }
-        b.append(&backend);
-        sherpa_box.append(&b);
+        b.append(&device);
+        engine_rows.append(&b);
     }
-    let sherpa_list = row_list();
-    sherpa_box.append(&sherpa_list);
-    // Qwen brings a Python sidecar, not a native server: one managed
-    // Python 3.12 env per backend (transformers / vLLM), provisioned
-    // like a pack.
-    let qwen_box = GtkBox::new(Orientation::Vertical, 8);
-    _rows.append(&qwen_box);
     {
-        // Qwen runtime backend: transformers decodes offline on CPU
-        // or GPU; vLLM needs an NVIDIA GPU and adds live streaming.
-        // Manual choice, never auto-switched.
-        let (b, _) = row(tr("stt.qwen.backend"));
-        let backend = DropDown::new(
-            Some(StringList::new(&[
-                tr("stt.qwen.transformers"),
-                tr("stt.qwen.vllm"),
-            ])),
-            None::<gtk4::Expression>,
+        let (b, _) = row(tr("engine.autostart"));
+        let sw = Switch::new();
+        sw.set_active(state.settings.borrow().stt.auto_start_server);
+        sw.set_valign(gtk4::Align::Center);
+        {
+            let state = state.clone();
+            sw.connect_state_set(move |_, active| {
+                state.settings.borrow_mut().stt.auto_start_server = active;
+                persist_prefs(state.clone())();
+                gtk4::glib::Propagation::Proceed
+            });
+        }
+        b.append(&sw);
+        engine_rows.append(&b);
+    }
+    {
+        let warm_opts = [tr("opt.forever"), "1m", "5m", "15m", "30m", "1h"];
+        const WARM_VALUES: &[&str] = &["", "1m", "5m", "15m", "30m", "1h"];
+        let (b, _) = row(tr("engine.keepwarm"));
+        let dd = DropDown::new(Some(StringList::new(&warm_opts)), None::<gtk4::Expression>);
+        dd.set_selected(
+            WARM_VALUES
+                .iter()
+                .position(|v| *v == state.settings.borrow().stt.keep_warm.as_str())
+                .unwrap_or(0) as u32,
         );
-        {
-            use crate::settings::QwenBackendSetting;
-            backend.set_selected(match state.settings.borrow().stt.qwen_backend {
-                QwenBackendSetting::Transformers => 0,
-                QwenBackendSetting::Vllm => 1,
-            });
-        }
+        dd.set_valign(gtk4::Align::Center);
         {
             let state = state.clone();
-            backend.connect_selected_notify(move |d| {
-                use crate::settings::QwenBackendSetting;
-                state.settings.borrow_mut().stt.qwen_backend = match d.selected() {
-                    1 => QwenBackendSetting::Vllm,
-                    _ => QwenBackendSetting::Transformers,
-                };
+            dd.connect_selected_notify(move |d| {
+                state.settings.borrow_mut().stt.keep_warm = WARM_VALUES
+                    .get(d.selected() as usize)
+                    .unwrap_or(&"")
+                    .to_string();
                 persist_prefs(state.clone())();
             });
         }
-        b.append(&backend);
-        qwen_box.append(&b);
+        b.append(&dd);
+        engine_rows.append(&b);
     }
-    {
-        // vLLM GPU footprint preset (vLLM only; transformers ignores
-        // it): vLLM preallocates its whole share eagerly, so the
-        // preset picks how much VRAM the streaming server may hold.
-        // Changing it respawns the server via the server key.
-        // Compact fits the 0.6B model only.
-        let (b, _) = row(tr("stt.qwen.vram"));
-        let vram = DropDown::new(
-            Some(StringList::new(&[
-                tr("stt.qwen.vram.compact"),
-                tr("stt.qwen.vram.balanced"),
-                tr("stt.qwen.vram.large"),
-            ])),
-            None::<gtk4::Expression>,
-        );
-        {
-            use crate::settings::QwenVramSetting;
-            vram.set_selected(match state.settings.borrow().stt.qwen_vram {
-                QwenVramSetting::Compact => 0,
-                QwenVramSetting::Balanced => 1,
-                QwenVramSetting::Large => 2,
-            });
-        }
-        {
-            let state = state.clone();
-            vram.connect_selected_notify(move |d| {
-                use crate::settings::QwenVramSetting;
-                state.settings.borrow_mut().stt.qwen_vram = match d.selected() {
-                    0 => QwenVramSetting::Compact,
-                    2 => QwenVramSetting::Large,
-                    _ => QwenVramSetting::Balanced,
-                };
-                persist_prefs(state.clone())();
-            });
-        }
-        b.append(&vram);
-        qwen_box.append(&b);
-    }
-    let qwen_list = row_list();
-    qwen_box.append(&qwen_list);
-    let gpu_card = append_collapsible(&root, &card, tr("stt.gpu.title"));
-    gpu_card.set_widget_name("speech-engines");
-    fill_gpu_packs(&gpu_list, state);
-    {
-        let state = state.clone();
-        let gpu_list = gpu_list.clone();
-        let weak_root = root.downgrade();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            if weak_root.upgrade().is_none() {
-                return gtk4::glib::ControlFlow::Break;
-            }
-            fill_gpu_packs(&gpu_list, &state);
-            gtk4::glib::ControlFlow::Continue
-        });
-    }
-    fill_sherpa_packs(&sherpa_list, state);
-    {
-        let state = state.clone();
-        let sherpa_list = sherpa_list.clone();
-        let weak_root = root.downgrade();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            if weak_root.upgrade().is_none() {
-                return gtk4::glib::ControlFlow::Break;
-            }
-            fill_sherpa_packs(&sherpa_list, &state);
-            gtk4::glib::ControlFlow::Continue
-        });
-    }
-    fill_qwen_packs(&qwen_list, state);
-    {
-        let state = state.clone();
-        let qwen_list = qwen_list.clone();
-        let weak_root = root.downgrade();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            if weak_root.upgrade().is_none() {
-                return gtk4::glib::ControlFlow::Break;
-            }
-            fill_qwen_packs(&qwen_list, &state);
-            gtk4::glib::ControlFlow::Continue
-        });
-    }
-    {
-        let state = state.clone();
-        let needle_action = needle_action.clone();
-        let weak_root = root.downgrade();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            if weak_root.upgrade().is_none() {
-                return gtk4::glib::ControlFlow::Break;
-            }
-            refresh_needle_action(&needle_action, &state);
-            gtk4::glib::ControlFlow::Continue
-        });
-    }
+    append_old_files_row(&rows, state);
+    let engine_card = append_collapsible(&root, &card, tr("group.speechengine"));
+    engine_card.set_widget_name("speech-engines");
     // ---- Beside the page: language and what runs here ----
     let rail = GtkBox::new(Orientation::Vertical, 0);
     // Language options follow the selected model: whisper reads the
-    // full upstream list, sherpa models their own list, Cohere has
+    // full upstream list, the others their own list, Cohere has
     // no auto-detect so it offers its 14 codes only. Rebuilt on every
     // visibility refresh (selection changes swap the list).
     let lang_slot = GtkBox::new(Orientation::Vertical, 0);
@@ -3929,36 +3437,42 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     rail.append(&here);
     change_engine.connect_clicked({
         let state = state.clone();
-        let gpu_card = gpu_card.clone();
+        let engine_card = engine_card.clone();
         move |_| {
             let vendor = state.settings.borrow().stt.local_provider;
             if let Some((_, maker)) = makers.borrow().iter().find(|(maker, _)| *maker == vendor) {
                 maker.set_active(true);
             }
-            open_section(gpu_card.upcast_ref());
+            open_section(engine_card.upcast_ref());
         }
     });
     let refresh_here: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
-        let change_engine = change_engine.clone();
         move || {
-            let local = local_model(&state);
-            let engine = local_engine(&state.settings.borrow().stt);
-            change_engine.set_visible(engine.is_some());
-            running.set_markup(&super::app::bold_markup(&match (local, engine) {
-                (None, _) => tr("home.svc.nomodel").to_string(),
-                (Some(model), None) => format!("**{}**", model.name),
-                (Some(model), Some(engine)) => trf(
-                    "stt.runningon",
-                    &[("model", model.name), ("engine", engine)],
-                ),
+            running.set_markup(&super::app::bold_markup(&match local_model(&state) {
+                None => tr("home.svc.nomodel").to_string(),
+                // Whistle has nothing to keep running.
+                Some(model) if model.kind == crate::stt::ModelKind::Whistle => {
+                    format!("**{}**", model.name)
+                }
+                Some(model) => {
+                    let line = engine_line(engine_status(&state).as_ref());
+                    let name = format!("**{}**", model.name);
+                    // Most lines name the model already.
+                    if line.contains(model.name) {
+                        line.replacen(model.name, &name, 1)
+                    } else {
+                        format!("{name}\n{line}")
+                    }
+                }
             }));
+            refresh_engine_widgets(&state, &engine_label, &engine_stop, &engine_start);
         }
     });
     {
         let refresh_here = refresh_here.clone();
         let weak_root = root.downgrade();
-        // A download ends or another model is chosen.
+        // A download ends, another model is chosen or the engine moves on.
         gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
             if weak_root.upgrade().is_none() {
                 return gtk4::glib::ControlFlow::Break;
@@ -4036,188 +3550,10 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     }
     root.insert_child_after(&card, Some(&local_models));
 
-    // ---- Servers: autostart, keep-warm, status, stop/cold-start ----
-    // Only one local server runs at a time (one local
-    // configuration): ensuring one stops any other. Autostart warms
-    // it at service boot (only when a local option is enabled);
-    // otherwise the first press records instantly while the server
-    // spins up and the buffer catches up. Keep-warm stops idle
-    // servers ("" = forever). Buttons reach the service through
-    // one-shot DB commands (the GUI never owns the servers).
-    let (card, rows) = group(tr("group.sttservers"));
-    {
-        let note = Label::new(Some(tr("servers.note")));
-        note.add_css_class("dim");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        rows.append(&note);
-    }
-    {
-        let (b, _) = row(tr("row.autostartserver"));
-        let sw = Switch::new();
-        sw.set_active(state.settings.borrow().stt.auto_start_server);
-        sw.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            sw.connect_state_set(move |_, active| {
-                state.settings.borrow_mut().stt.auto_start_server = active;
-                persist_prefs(state.clone())();
-                gtk4::glib::Propagation::Proceed
-            });
-        }
-        b.append(&sw);
-        rows.append(&b);
-    }
-    {
-        let warm_opts = [tr("opt.forever"), "1m", "5m", "15m", "30m", "1h"];
-        const WARM_VALUES: &[&str] = &["", "1m", "5m", "15m", "30m", "1h"];
-        let (b, _) = row(tr("row.keepwarm"));
-        let dd = DropDown::new(Some(StringList::new(&warm_opts)), None::<gtk4::Expression>);
-        dd.set_selected(
-            WARM_VALUES
-                .iter()
-                .position(|v| *v == state.settings.borrow().stt.keep_warm.as_str())
-                .unwrap_or(0) as u32,
-        );
-        dd.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            dd.connect_selected_notify(move |d| {
-                state.settings.borrow_mut().stt.keep_warm = WARM_VALUES
-                    .get(d.selected() as usize)
-                    .unwrap_or(&"")
-                    .to_string();
-                persist_prefs(state.clone())();
-            });
-        }
-        b.append(&dd);
-        rows.append(&b);
-    }
-    let (srv_status, srv_stop, srv_cold) = {
-        let (b, _) = row(tr("row.serverstatus"));
-        let status = Label::new(None);
-        status.set_xalign(0.0);
-        status.set_wrap(true);
-        b.append(&status);
-        let stop = Button::with_label(tr("action.stop"));
-        {
-            let state = state.clone();
-            stop.connect_clicked(move |_| {
-                let data_dir = state
-                    .db_path
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_default();
-                // Best effort locally (no-op in the GUI process) +
-                // the command the service actually obeys.
-                crate::transcribe::drop_servers(&data_dir);
-                super::app::notify(tr(if state.store.set_server_cmd("stop").is_ok() {
-                    "server.requested"
-                } else {
-                    "feedback.savefailed"
-                }));
-            });
-        }
-        let cold = Button::with_label(tr("action.coldstart"));
-        {
-            let state = state.clone();
-            cold.connect_clicked(move |_| {
-                super::app::notify(tr(if state.store.set_server_cmd("start").is_ok() {
-                    "server.requested"
-                } else {
-                    "feedback.savefailed"
-                }));
-            });
-        }
-        row_actions(&b, &[stop.upcast_ref(), cold.upcast_ref()]);
-        rows.append(&b);
-        (status, stop, cold)
-    };
-    // ---- Network subsection: one port + LAN exposure ----
-    // One server runs at a time, so one port suffices: empty =
-    // each engine's default, set = that port for whichever runs.
-    {
-        let t = Label::new(Some(tr("section.network")));
-        t.add_css_class("section-title");
-        t.set_xalign(0.0);
-        t.set_margin_top(12);
-        rows.append(&t);
-    }
-    {
-        let note = Label::new(Some(tr("servers.net.note")));
-        note.add_css_class("dim");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        rows.append(&note);
-    }
-    {
-        let (b, _) = row(tr("row.netport"));
-        let e = Entry::new();
-        e.set_text(&state.settings.borrow().stt.server_port);
-        e.set_placeholder_text(Some(tr("net.port.empty")));
-        e.set_tooltip_text(Some(tr("net.port.tip")));
-        e.set_hexpand(true);
-        e.set_max_width_chars(8);
-        {
-            let state = state.clone();
-            e.connect_changed(move |e| {
-                // Digits only; anything else falls back to
-                // default at resolve time anyway.
-                let clean: String = e.text().chars().filter(|c| c.is_ascii_digit()).collect();
-                if clean != e.text() {
-                    e.set_text(&clean);
-                    return;
-                }
-                state.settings.borrow_mut().stt.server_port = clean;
-                persist_prefs(state.clone())();
-            });
-        }
-        b.append(&e);
-        rows.append(&b);
-    }
-    {
-        let (b, _) = row(tr("row.lanexpose"));
-        let sw = Switch::new();
-        sw.set_active(state.settings.borrow().stt.lan_expose);
-        sw.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            sw.connect_state_set(move |_, active| {
-                state.settings.borrow_mut().stt.lan_expose = active;
-                persist_prefs(state.clone())();
-                gtk4::glib::Propagation::Proceed
-            });
-        }
-        b.append(&sw);
-        rows.append(&b);
-        let note = Label::new(Some(tr("row.lanexpose.note")));
-        note.add_css_class("dim");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        rows.append(&note);
-    }
-    append_collapsible(&root, &card, tr("group.sttservers"));
-    {
-        // Live status: the service owns the servers, so poll the
-        // pidfile (cheap) and flip Stop/Cold-start on our own.
-        let state = state.clone();
-        let srv_status = srv_status.clone();
-        let srv_stop = srv_stop.clone();
-        let srv_cold = srv_cold.clone();
-        let weak_root = root.downgrade();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
-            if weak_root.upgrade().is_none() {
-                return gtk4::glib::ControlFlow::Break;
-            }
-            refresh_server_widgets(&state, &srv_status, &srv_stop, &srv_cold);
-            gtk4::glib::ControlFlow::Continue
-        });
-    }
-
     // ---- Speculative streaming (whisper only, opt-in) ----
     // Background passes + local agreement while held, tail decode on
-    // release. Only the whisper engine consumes this (sherpa-online
-    // streams natively, everything else is after-release).
+    // release. Only Whisper models use this (the others stream by
+    // themselves or decode after release).
     let (card, rows) = group(tr("group.spec"));
     {
         let note = Label::new(Some(tr("spec.note")));
@@ -4290,41 +3626,15 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     append_collapsible(&root, &card, tr("group.spec"));
 
     // ---- Local-config visibility ----
-    // Runtimes/models/language always show: they configure the local
+    // Engine/models/language always show: they configure the local
     // option; the chain above decides what actually runs.
     let refresh: Rc<dyn Fn()> = Rc::new({
-        let state = state.clone();
         let fill_models = fill_models.clone();
-        let gpu_card = gpu_card.clone();
-        let whisper_box = whisper_box.clone();
-        let sherpa_box = sherpa_box.clone();
-        let needle_box = needle_box.clone();
-        let qwen_box = qwen_box.clone();
-        let srv_status = srv_status.clone();
-        let srv_stop = srv_stop.clone();
-        let srv_cold = srv_cold.clone();
         move || {
-            {
-                use crate::settings::LocalSttProvider;
-                let vendor = shown_vendor.get();
-                let whisper = matches!(vendor, LocalSttProvider::OpenAi);
-                let sherpa = matches!(
-                    vendor,
-                    LocalSttProvider::Nvidia | LocalSttProvider::Oruk | LocalSttProvider::Bark
-                );
-                let whistle = matches!(vendor, LocalSttProvider::Whistle);
-                let qwen = matches!(vendor, LocalSttProvider::Qwen);
-                whisper_box.set_visible(whisper);
-                sherpa_box.set_visible(sherpa);
-                needle_box.set_visible(whistle);
-                qwen_box.set_visible(qwen);
-                // No empty cards: runtimes show only when one of the
-                // engine boxes applies.
-                gpu_card.set_visible(whisper || sherpa || whistle || qwen);
-                // Servers: status + Stop iff one runs, else Cold start
-                // (greyed out without an enabled local option).
-                refresh_server_widgets(&state, &srv_status, &srv_stop, &srv_cold);
-            }
+            let whistle = shown_vendor.get() == crate::settings::LocalSttProvider::Whistle;
+            needle_row.set_visible(whistle);
+            engine_row.set_visible(!whistle);
+            engine_rows.set_visible(!whistle);
             refresh_lang();
             refresh_here();
             fill_models();

@@ -970,35 +970,6 @@ impl Store {
         Ok(n)
     }
 
-    /// One-shot service commands (GUI -> service): "stop"/"start"
-    /// STT servers. Consumed (deleted) on read; stale entries die at
-    /// service boot without running.
-    pub fn set_server_cmd(&self, cmd: &str) -> rusqlite::Result<()> {
-        self.conn.execute(
-            "INSERT INTO kv (key, value) VALUES ('stt_server_cmd', ?1)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [cmd],
-        )?;
-        bump_gen(&self.conn);
-        Ok(())
-    }
-
-    pub fn take_server_cmd(&self) -> Option<String> {
-        let cmd: String = self
-            .conn
-            .query_row(
-                "SELECT value FROM kv WHERE key = 'stt_server_cmd'",
-                [],
-                |row| row.get(0),
-            )
-            .ok()?;
-        let _ = self
-            .conn
-            .execute("DELETE FROM kv WHERE key = 'stt_server_cmd'", []);
-        bump_gen(&self.conn);
-        Some(cmd)
-    }
-
     /// Distinct local calendar days with at least one entry,
     /// newest first. Feeds the streak calculation.
     pub fn active_days(&self) -> rusqlite::Result<Vec<i64>> {
@@ -1929,11 +1900,10 @@ pub struct PeerGossip {
 
 /// Rollback safety for `stt.local_provider`. Builds that predate a
 /// provider fail the whole settings blob on its name and fall back to
-/// defaults, so such providers persist as one those builds parse (same
-/// sherpa servers) with the real name in `local_vendor`, a field old
+/// defaults, so such providers persist as one those builds parse with the real name in `local_vendor`, a field old
 /// builds ignore. Add new providers here; this build restores them on
 /// load and, for names it does not know, keeps the stored fallback.
-const LEGACY_LOCAL_PROVIDERS: &[(&str, &str)] = &[("Bark", "Nvidia"), ("Qwen", "OpenAi")];
+const LEGACY_LOCAL_PROVIDERS: &[(&str, &str)] = &[("Qwen", "OpenAi")];
 
 /// Decode a stored settings blob. A part that no longer decodes (an
 /// older or newer build's shape, a bad value) falls back to its default
@@ -2004,6 +1974,8 @@ fn stash_local_vendor(settings: &mut serde_json::Value) {
     let Some(stt) = settings.get_mut("stt").and_then(|v| v.as_object_mut()) else {
         return;
     };
+    // Older builds cannot read the settings without this one.
+    stt.insert("gpu_backend".into(), "Cpu".into());
     let current = stt.get("local_provider").and_then(|v| v.as_str());
     if let Some((name, legacy)) = LEGACY_LOCAL_PROVIDERS
         .iter()
@@ -2519,22 +2491,11 @@ mod tests {
     }
 
     #[test]
-    fn server_cmd_is_one_shot() {
-        let store = Store::open_memory().unwrap();
-        assert_eq!(store.take_server_cmd(), None);
-        store.set_server_cmd("stop").unwrap();
-        assert_eq!(store.take_server_cmd().as_deref(), Some("stop"));
-        // Consumed: second read finds nothing.
-        assert_eq!(store.take_server_cmd(), None);
-    }
-
-    #[test]
-    fn bark_settings_stay_readable_by_pre_bark_builds() {
+    fn settings_stay_readable_by_older_builds() {
         use crate::settings::LocalSttProvider;
         let store = Store::open_memory().unwrap();
         let mut s = store.load_settings();
-        s.stt.local_provider = LocalSttProvider::Bark;
-        s.stt.bark_model = "bark-3.0-plus".to_string();
+        s.stt.local_provider = LocalSttProvider::Qwen;
         s.stt.whisper_model = "small".to_string();
         store.save_settings(&s).unwrap();
 
@@ -2544,7 +2505,8 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        // A pre-Bark reader: strict provider enum, unknown fields ignored.
+        // An older reader: strict provider enum, unknown fields ignored,
+        // and a graphics card setting it cannot do without.
         #[derive(serde::Deserialize, Debug, PartialEq)]
         enum OldProvider {
             OpenAi,
@@ -2554,39 +2516,35 @@ mod tests {
             Whistle,
         }
         #[derive(serde::Deserialize)]
+        enum OldBackend {
+            Cpu,
+        }
+        #[derive(serde::Deserialize)]
         struct OldStt {
             local_provider: OldProvider,
+            #[serde(rename = "gpu_backend")]
+            _gpu_backend: OldBackend,
         }
         #[derive(serde::Deserialize)]
         struct OldSettings {
             stt: OldStt,
         }
         let old: OldSettings = serde_json::from_str(&raw).unwrap();
-        assert_eq!(old.stt.local_provider, OldProvider::Nvidia);
+        assert_eq!(old.stt.local_provider, OldProvider::OpenAi);
 
         let reloaded = store.load_settings();
-        assert_eq!(reloaded.stt.local_provider, LocalSttProvider::Bark);
-        assert_eq!(reloaded.stt.bark_model, "bark-3.0-plus");
+        assert_eq!(reloaded.stt.local_provider, LocalSttProvider::Qwen);
         assert_eq!(reloaded.stt.whisper_model, "small");
 
-        // A pre-Bark build that saves drops the fields it does not
-        // know. Documented downgrade outcome: the re-upgraded build
-        // loads NVIDIA with the default Bark id, nothing else lost.
-        let mut old_save: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        let stt = old_save["stt"].as_object_mut().unwrap();
-        stt.remove("local_vendor");
-        stt.remove("bark_model");
-        store
-            .conn
-            .execute(
-                "UPDATE kv SET value = ?1 WHERE key = 'settings'",
-                [old_save.to_string()],
-            )
-            .unwrap();
-        let upgraded = store.load_settings();
-        assert_eq!(upgraded.stt.local_provider, LocalSttProvider::Nvidia);
-        assert_eq!(upgraded.stt.bark_model, "bark-3.0-clean");
-        assert_eq!(upgraded.stt.whisper_model, "small");
+        // A provider this build no longer has keeps its stored fallback.
+        let mut bark: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let stt = bark["stt"].as_object_mut().unwrap();
+        stt.insert("local_vendor".into(), "Bark".into());
+        stt.insert("local_provider".into(), "Nvidia".into());
+        write_settings_blob(&store, &bark.to_string());
+        let loaded = store.load_settings();
+        assert_eq!(loaded.stt.local_provider, LocalSttProvider::Nvidia);
+        assert_eq!(loaded.stt.whisper_model, "small");
     }
 
     fn write_settings_blob(store: &Store, blob: &str) {
