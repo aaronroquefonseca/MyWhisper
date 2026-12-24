@@ -63,7 +63,6 @@ label { color: @app_fg; }
 .page-title { color: @app_fg; font-size: 1.8em; font-weight: 700; }
 .providers-header { padding: 20px 20px 0; }
 .provider-page { padding-top: 12px; }
-.speech-engine { padding: 12px; }
 .provider-tabs button:checked, .filter-pill:checked { background: @app_selection; border-color: @app_borders; }
 .provider-tabs button:checked label, .filter-pill:checked label { color: @app_accent; }
 .destinations { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; box-shadow: none; }
@@ -78,7 +77,9 @@ label { color: @app_fg; }
 .settings-rows > .setting-row:not(:first-child) { border-top: 1px solid @app_borders; }
 .settings-rows > *:not(.setting-row) { margin: 0 16px 14px; }
 .settings-rows > *:not(.setting-row):first-child { margin-top: 14px; }
-.settings-rows > .settings-rows:not(.setting-row):first-child { margin: 0; }
+.settings-rows > .settings-rows:not(.setting-row) { margin: 0; }
+.settings-rows > .settings-rows:not(.setting-row):not(:first-child) { border-top: 1px solid @app_borders; }
+.settings-rows > .settings-rows:not(.setting-row) + *:not(.setting-row) { margin-top: 14px; }
 .expanded-content > .settings-rows { background: transparent; border: none; border-radius: 0; }
 .settings-expander { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
 .settings-expander > box > title { color: @app_fg; font-weight: 600; min-height: 24px; padding: 15px 16px; }

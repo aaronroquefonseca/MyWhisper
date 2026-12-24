@@ -792,7 +792,8 @@ impl Default for LanguageModelSettings {
             cloud_provider: "OpenAI".to_string(),
             cloud_model: "gpt-4o-mini".to_string(),
             cloud_api_key: String::new(),
-            cleanup_enabled: true,
+            // Off until the user has a model that works.
+            cleanup_enabled: false,
             cleanup_prompt: String::new(),
         }
     }
