@@ -16,9 +16,15 @@ protocol KeyboardDictating: AnyObject {
 
 /// Picks the text in the phone's language. The keyboard declares only English, so
 /// `Locale.current` is always English here; the phone's own language list is not.
-func keyboardText(_ english: String, _ spanish: String,
-                  languages: [String] = Locale.preferredLanguages) -> String {
-    Bundle.preferredLocalizations(from: ["en", "es"], forPreferences: languages).first == "es" ? spanish : english
+func keyboardText(_ english: String, _ spanish: String, languages: [String]? = nil) -> String {
+    (languages.map(prefersSpanish) ?? phonePrefersSpanish) ? spanish : english
+}
+
+/// Read once: Shift asks for its text on every letter.
+private let phonePrefersSpanish = prefersSpanish(Locale.preferredLanguages)
+
+private func prefersSpanish(_ languages: [String]) -> Bool {
+    Bundle.preferredLocalizations(from: ["en", "es"], forPreferences: languages).first == "es"
 }
 
 /// Why a dictation gave no text, and what tapping the message does about it.
@@ -156,7 +162,7 @@ final class KeyboardMicPreview: UIView {
 
         cancelButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
         cancelButton.tintColor = .white
-        cancelButton.accessibilityLabel = "Cancel dictation preview"
+        cancelButton.accessibilityLabel = keyboardText("Cancel dictation", "Cancelar dictado")
         cancelButton.addAction(UIAction { [weak self] _ in self?.reset() }, for: .touchUpInside)
         pill.addSubview(cancelButton)
 
@@ -422,12 +428,13 @@ final class KeyboardMicPreview: UIView {
         UIView.transition(with: mark, duration: phaseChanged ? duration : 0, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.mark.image = nextImage
         }
-        button.accessibilityLabel = "MyWhisper dictation preview"
+        button.accessibilityLabel = keyboardText("MyWhisper dictation", "Dictado de MyWhisper")
         switch phase {
-        case .idle: button.accessibilityValue = "Ready"
-        case .held: button.accessibilityValue = "Slide up to lock, down to cancel"
-        case .locked: button.accessibilityValue = "Hands-free. Activate to finish"
-        case .processing: button.accessibilityValue = "Processing. Activate to cancel"
+        case .idle: button.accessibilityValue = keyboardText("Ready", "Listo")
+        case .held: button.accessibilityValue = keyboardText(
+            "Slide up to lock, down to cancel", "Desliza hacia arriba para bloquear o hacia abajo para cancelar")
+        case .locked: button.accessibilityValue = keyboardText("Hands-free. Activate to finish", "Manos libres. Activa el botón para terminar")
+        case .processing: button.accessibilityValue = keyboardText("Processing. Activate to cancel", "Procesando. Activa el botón para cancelar")
         }
         cancelButton.tintColor = state.target == .cancel ? .systemRed : .white
         lockHint.tintColor = state.target == .lock ? .systemTeal : .white

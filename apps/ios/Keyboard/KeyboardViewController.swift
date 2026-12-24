@@ -797,8 +797,8 @@ class KeyboardViewController: UIInputViewController {
         icon.frame = face.bounds
         face.addSubview(icon)
         button.addSubview(face)
-        button.accessibilityLabel = emojiKeyIsComma ? "Emoji" : "Keyboard settings"
-        button.accessibilityHint = "Hold for keyboard settings"
+        button.accessibilityLabel = emojiKeyIsComma ? "Emoji" : keyboardText("Keyboard settings", "Ajustes del teclado")
+        button.accessibilityHint = keyboardText("Hold to open keyboard settings", "Mantén pulsada la tecla para abrir los ajustes del teclado")
         button.addTarget(self, action: #selector(sideButtonTapped), for: .touchUpInside)
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(sideButtonHeld(_:)))
         hold.minimumPressDuration = Self.holdDelay
@@ -1031,7 +1031,8 @@ class KeyboardViewController: UIInputViewController {
         space.setTitleColor(labelColor.withAlphaComponent(0.8), for: .normal)
         space.titleLabel?.font = .systemFont(ofSize: 14)
         space.titleLabel?.adjustsFontSizeToFitWidth = true
-        space.accessibilityLabel = "Space"
+        space.accessibilityLabel = keyboardText("Space", "Espacio")
+        space.accessibilityIdentifier = "space-key"
         space.accessibilityValue = language.title
         space.addTarget(self, action: #selector(spaceTapped), for: .touchUpInside)
         spaceKey = space
@@ -1052,7 +1053,7 @@ class KeyboardViewController: UIInputViewController {
             space.addGestureRecognizer(slide)
             languagePan = slide
             space.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: "Next language", target: self, selector: #selector(nextLanguage))
+                UIAccessibilityCustomAction(name: keyboardText("Next language", "Siguiente idioma"), target: self, selector: #selector(nextLanguage))
             ]
         }
         keys.append((space, 4.6))
@@ -1080,7 +1081,7 @@ class KeyboardViewController: UIInputViewController {
             key.addTarget(self, action: #selector(openEmojiPicker), for: .touchUpInside)
         }
         key.accessibilityIdentifier = "emoji-key"
-        key.accessibilityHint = "Hold to switch between emoji and comma"
+        key.accessibilityHint = keyboardText("Hold to switch between emoji and comma", "Mantén pulsada la tecla para alternar entre los emojis y la coma")
         addHold(to: key)
         return key
     }
@@ -1112,7 +1113,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func globeKey() -> KeyboardKeyButton {
-        let button = symbolKey("globe", label: "Switch keyboard")
+        let button = symbolKey("globe", label: keyboardText("Switch keyboard", "Cambiar de teclado"))
         button.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         button.activateWithVoiceOver = { [weak self] in self?.advanceToNextInputMode() }
         return button
@@ -1159,7 +1160,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func shiftKey() -> KeyboardKeyButton {
-        let button = symbolKey("shift", label: "Shift")
+        let button = symbolKey("shift", label: keyboardText("Shift", "Mayúsculas"))
         button.addTarget(self, action: #selector(shiftTapped), for: .touchUpInside)
         shiftButton = button
         updateShiftKeys()
@@ -1178,11 +1179,14 @@ class KeyboardViewController: UIInputViewController {
         }
         shiftButton?.setImage(symbol(image), for: .normal)
         shiftButton?.tintColor = shift == .off ? labelColor : accentColor
-        shiftButton?.accessibilityValue = shift == .locked ? "Caps Lock" : (shift == .on ? "On" : "Off")
+        shiftButton?.accessibilityValue = shift == .locked
+            ? keyboardText("Caps Lock", "Bloqueo de mayúsculas")
+            : (shift == .on ? keyboardText("On", "Activado") : keyboardText("Off", "Desactivado"))
     }
 
     private func deleteKey() -> KeyboardKeyButton {
-        let button = symbolKey("delete.left", label: "Delete")
+        let button = symbolKey("delete.left", label: keyboardText("Delete", "Borrar"))
+        button.accessibilityIdentifier = "delete-key"
         button.addTarget(self, action: #selector(deleteDown), for: .touchDown)
         button.activateWithVoiceOver = { [weak self] in
             self?.playClick()
@@ -1208,7 +1212,7 @@ class KeyboardViewController: UIInputViewController {
     private func returnKey() -> KeyboardKeyButton {
         let type = layout?.returnType ?? .default
         if type == .default {
-            let button = symbolKey("return", label: "Return")
+            let button = symbolKey("return", label: keyboardText("Return", "Retorno"))
             button.addTarget(self, action: #selector(returnTapped), for: .touchUpInside)
             return button
         }
@@ -2289,15 +2293,15 @@ class KeyboardViewController: UIInputViewController {
         addLettersRow(keys: "ZXCVBNM", y: top + 2 * step, h: rowHeight, width: width, pad: pad,
                       left: shiftKey(), right: deleteKey())
 
-        let back = symbolKey("face.smiling", label: "Back to emoji")
+        let back = symbolKey("face.smiling", label: keyboardText("Back to emoji", "Volver a los emojis"))
         back.addTarget(self, action: #selector(endEmojiSearch), for: .touchUpInside)
         let space = makeKey(background: keyColor)
         space.setTitle(language.spaceTitle, for: .normal)
         space.setTitleColor(labelColor.withAlphaComponent(0.8), for: .normal)
         space.titleLabel?.font = .systemFont(ofSize: 14)
-        space.accessibilityLabel = "Space"
+        space.accessibilityLabel = keyboardText("Space", "Espacio")
         space.addTarget(self, action: #selector(spaceTapped), for: .touchUpInside)
-        let done = symbolKey("checkmark", label: "Done")
+        let done = symbolKey("checkmark", label: keyboardText("Done", "OK"))
         done.backgroundColor = accentColor
         done.tintColor = isDark ? .black : .white
         done.addTarget(self, action: #selector(closeEmojiSearch), for: .touchUpInside)
@@ -2318,9 +2322,9 @@ extension KeyboardViewController: UIGestureRecognizerDelegate {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let movement = pan.translation(in: rowsView)
         if pan === languagePan { return cursorDrag == nil && abs(movement.x) > abs(movement.y) }
-        switch pan.view?.accessibilityLabel {
-        case "Space": return cursorDrag == nil && !isAddressField && abs(movement.y) > abs(movement.x) * 1.5
-        case "Delete": return !deleteRepeated && movement.x < -abs(movement.y)
+        switch pan.view?.accessibilityIdentifier {
+        case "space-key": return cursorDrag == nil && !isAddressField && abs(movement.y) > abs(movement.x) * 1.5
+        case "delete-key": return !deleteRepeated && movement.x < -abs(movement.y)
         default: return true
         }
     }
