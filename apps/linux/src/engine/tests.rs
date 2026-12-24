@@ -226,6 +226,49 @@ fn a_failing_graphics_card_falls_back_to_the_processor() {
 }
 
 #[test]
+fn asking_for_the_processor_replaces_a_process_on_the_card() {
+    let engine = pretend();
+    run(&engine, "a").unwrap();
+    assert_eq!(engine.status().device.as_deref(), Some("gpu"));
+    drop(engine.acquire(&spec("a"), 0, true).unwrap());
+    assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    // One that is there already is kept.
+    let before = pid(&engine);
+    drop(engine.acquire(&spec("a"), 0, true).unwrap());
+    assert_eq!(pid(&engine), before);
+}
+
+#[test]
+fn a_model_on_the_processor_returns_to_the_card_after_a_rest() {
+    let engine = pretend();
+    let rested = |rest: Duration| {
+        lock(&engine.state).used = Instant::now() - rest;
+        let before = pid(&engine);
+        let wanted = lock(&engine.state).spec.clone();
+        engine.tidy(wanted.as_ref(), true, None);
+        pid(&engine) != before
+    };
+    // The card fails for good: every try waits twice as long.
+    run(&engine, "bad-driver").unwrap();
+    assert!(!rested(CARD_REST / 2));
+    assert!(rested(CARD_REST));
+    assert!(!rested(CARD_REST));
+    assert!(rested(CARD_REST * 2));
+    // It works again: the model stays there.
+    drop(engine.acquire(&spec("a"), 0, true).unwrap());
+    assert!(rested(CARD_REST));
+    assert_eq!(engine.status().device.as_deref(), Some("gpu"));
+    assert!(!rested(CARD_REST * 100));
+    // Chosen by the user, the processor is not a failure.
+    let chosen = Spec {
+        cpu_only: true,
+        ..spec("a")
+    };
+    engine.start(&chosen, 0).unwrap();
+    assert!(!rested(CARD_REST * 100));
+}
+
+#[test]
 fn failures_are_reported_and_not_retried_until_asked() {
     let engine = pretend();
     assert_eq!(run(&engine, "missing"), Err("no such model".to_string()));

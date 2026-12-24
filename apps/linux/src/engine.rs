@@ -14,6 +14,8 @@
 //! - Whatever turned a model off on purpose (Stop, being idle, a
 //!   failure) is remembered in `resting`, so [`tidy`](Engine::tidy) does
 //!   not bring it back by itself.
+//! - A model that fell back to the processor returns to the graphics card
+//!   after a while without use, at a growing distance if that fails.
 
 mod library;
 mod worker;
@@ -45,6 +47,8 @@ const STUCK: &str = "the speech engine took too long";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// On top of [`Duration`] of the audio itself, twice.
 const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+/// Rest before trying a failed graphics card again; doubles each time.
+const CARD_REST: Duration = Duration::from_secs(600);
 
 /// What to run: replacing any part of it needs a new process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +98,8 @@ struct State {
     spec: Option<Spec>,
     worker: Option<Arc<Worker>>,
     device: Option<String>,
+    /// Falls back to the processor in a row; 0 while the card works.
+    card_failures: u32,
     used: Instant,
     /// Model to leave off until something asks for it.
     resting: Option<Spec>,
@@ -203,6 +209,18 @@ impl State {
         self.worker.as_ref().is_some_and(|w| Arc::ptr_eq(w, worker))
     }
 
+    fn on_processor(&self) -> bool {
+        self.device
+            .as_deref()
+            .is_some_and(|device| device.eq_ignore_ascii_case("cpu"))
+    }
+
+    /// Fell back to the processor, and the card had time to recover.
+    fn card_is_due(&self) -> bool {
+        self.card_failures > 0
+            && self.used.elapsed() >= CARD_REST * (1 << (self.card_failures - 1).min(6))
+    }
+
     fn unload(&mut self) {
         self.device = None;
         if let Some(worker) = self.worker.take() {
@@ -236,6 +254,7 @@ impl Engine {
                 spec: None,
                 worker: None,
                 device: None,
+                card_failures: 0,
                 used: Instant::now(),
                 resting: None,
                 streams: 0,
@@ -302,8 +321,8 @@ impl Engine {
     }
 
     /// Bring the engine in line with the settings while nothing uses it:
-    /// unload a model that is idle or no longer `wanted`, and with `warm`
-    /// load the wanted one ahead of time.
+    /// unload a model that is idle, no longer `wanted` or due to return to
+    /// the graphics card, and with `warm` load the wanted one ahead of time.
     pub fn tidy(&self, wanted: Option<&Spec>, warm: bool, idle: Option<Duration>) {
         let Ok(_changing) = self.changing.try_lock() else {
             return;
@@ -317,7 +336,7 @@ impl Engine {
                 let expired = idle.is_some_and(|limit| state.used.elapsed() >= limit);
                 if !worker.alive() {
                     self.fail(&mut state, "the speech engine closed unexpectedly");
-                } else if expired || state.spec.as_ref() != wanted {
+                } else if expired || state.spec.as_ref() != wanted || state.card_is_due() {
                     if expired {
                         state.resting = state.spec.clone();
                     }
@@ -360,6 +379,7 @@ impl Engine {
             if state.spec.as_ref() == Some(spec)
                 && let Some(worker) = &state.worker
                 && worker.alive()
+                && (!processor || state.on_processor())
             {
                 return Ok(self.job(&state, worker));
             }
@@ -398,6 +418,9 @@ impl Engine {
                 if self.ticket() != ticket {
                     return Err(STOPPED.to_string());
                 }
+                if state.spec.as_ref() != Some(spec) {
+                    state.card_failures = 0;
+                }
                 state.spec = Some(spec.clone());
                 match Worker::spawn((self.command)(), cpu_only) {
                     Ok(worker) => {
@@ -425,6 +448,11 @@ impl Engine {
                 Ok(Reply::Loaded { device }) => {
                     eprintln!("[engine] {} ready on {device}", spec.id);
                     state.device = Some(device);
+                    state.card_failures = if cpu_only && !spec.cpu_only {
+                        state.card_failures.saturating_add(1)
+                    } else {
+                        0
+                    };
                     state.resting = None;
                     state.used = Instant::now();
                     state.phase = Phase::Ready;
@@ -472,10 +500,7 @@ impl Engine {
         let mut losses = 0;
         loop {
             let job = self.acquire(spec, ticket, losses == 2)?;
-            let on_card = !lock(&self.state)
-                .device
-                .as_deref()
-                .is_some_and(|device| device.eq_ignore_ascii_case("cpu"));
+            let on_card = !lock(&self.state).on_processor();
             match job.worker.text(&request, audio) {
                 Ok(text) => return Ok(text),
                 Err(Fault::Refused(e)) => return Err(e),

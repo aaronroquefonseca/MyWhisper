@@ -120,6 +120,13 @@ pub fn main() -> ! {
     })
 }
 
+/// End without exit handlers: they must not run under a decode, and the
+/// graphics driver's can crash.
+fn quit() -> ! {
+    // SAFETY: ends the process; nothing here needs cleaning up.
+    unsafe { libc::_exit(0) }
+}
+
 type Loaded = Result<(Box<dyn Model>, String), String>;
 
 pub(super) fn serve(mut socket: UnixStream, load: impl Fn(&Path, &Path) -> Loaded) -> ! {
@@ -130,19 +137,18 @@ pub(super) fn serve(mut socket: UnixStream, load: impl Fn(&Path, &Path) -> Loade
         while let Ok(request) = read_frame::<Request>(&mut requests) {
             let _ = tx.send(request);
         }
-        // SAFETY: skips destructors, which must not run under a decode.
-        unsafe { libc::_exit(0) }
+        quit()
     });
     let mut model: Option<Box<dyn Model>> = None;
     let mut open = 0;
     loop {
         let Ok((request, audio)) = rx.recv() else {
-            std::process::exit(0);
+            quit();
         };
         let reply =
             answer(&mut model, &mut open, &load, request, &audio).unwrap_or_else(Reply::Failed);
         if write_frame(&mut socket, &reply, &[]).is_err() {
-            std::process::exit(0);
+            quit();
         }
     }
 }
