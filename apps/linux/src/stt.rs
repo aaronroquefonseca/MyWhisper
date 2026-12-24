@@ -1,18 +1,15 @@
 //! Local speech-to-text: model registry, downloads, storage.
 //!
-//! Same model versions OpenWhispr ships (same upstreams, same files),
-//! managed locally under `<data>/models/`:
+//! Files live under `<data>/models/`:
 //!
 //! * whisper: single `ggml-*.bin` from `ggerganov/whisper.cpp` (HF)
-//! * parakeet: `.tar.bz2` archives from k2-fsa sherpa-onnx releases
-//!   (or the pinned Orukeet HF commit)
-//! * bark: loose files of commit-pinned HF snapshots
+//! * the others: one `.gguf` each, plus license and attribution
 //!
 //! Nothing is preinstalled: models and runtime packs download on
 //! demand with progress and cancel through one installer (`Asset`):
 //! every installed file is pinned to exact size + SHA-256, staged, and
-//! published by one rename once all of them verified. The server
-//! processes are the next layer, not this module.
+//! published by one rename once all of them verified. Running them is
+//! [`crate::engine`]'s job, not this module's.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -28,14 +25,7 @@ pub enum ModelKind {
     Whisper,
     Parakeet,
     Whistle,
-    Bark,
     Qwen,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParakeetRuntime {
-    Offline,
-    Online,
 }
 
 #[derive(Debug, Clone)]
@@ -54,7 +44,8 @@ pub struct ModelEntry {
     pub files: &'static [PinnedFile],
     /// Pinned archive at `download_url` the files are extracted from.
     pub archive: Option<Archive>,
-    pub runtime: Option<ParakeetRuntime>,
+    /// Writes while you speak (Whistle has its own way to).
+    pub streaming: bool,
     pub recommended: bool,
 }
 
@@ -91,13 +82,6 @@ const fn pin(name: &'static str, bytes: u64, sha256: &'static str) -> PinnedFile
     }
 }
 
-const fn tar_bz2(name: &'static str, bytes: u64, sha256: &'static str) -> Archive {
-    Archive {
-        file: pin(name, bytes, sha256),
-        member: below_top,
-    }
-}
-
 /// whisper.cpp ggml models at a fixed commit (LFS oids as pins).
 const WHISPER_BASE_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
@@ -117,7 +101,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
             "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
         )],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -134,7 +118,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
             "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
         )],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: true,
     },
     ModelEntry {
@@ -151,7 +135,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
             "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
         )],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -168,7 +152,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
             "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
         )],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -185,7 +169,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
             "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
         )],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -202,7 +186,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
             "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
         )],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: false,
     },
 ];
@@ -225,64 +209,40 @@ pub const WHISTLE_MODELS: &[ModelEntry] = &[ModelEntry {
         "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb",
     )],
     archive: None,
-    runtime: None,
+    streaming: false,
     recommended: true,
 }];
 
+/// Models beyond Whisper: 8-bit GGUF conversions for transcribe.cpp,
+/// each installed with its license and attribution.
 pub const PARAKEET_MODELS: &[ModelEntry] = &[
     ModelEntry {
         id: "parakeet-tdt-0.6b-v3",
         kind: ModelKind::Parakeet,
         name: "Parakeet TDT 0.6B",
         description: "Fast multilingual ASR with auto language detection",
-        size_label: "680MB",
-        size_mb: 680,
-        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        size_label: "740MB",
+        size_mb: 740,
+        download_url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53",
         files: &[
             pin(
-                "encoder.int8.onnx",
-                652_282_294,
-                "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+                "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+                739_508_576,
+                "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
             ),
             pin(
-                "decoder.int8.onnx",
-                11_845_274,
-                "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+                "LICENSE",
+                18_657,
+                "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
             ),
             pin(
-                "joiner.int8.onnx",
-                6_355_277,
-                "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
-            ),
-            pin(
-                "tokens.txt",
-                93_939,
-                "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-            ),
-            // Build upstream replaced in place on 2026-11-07 (HF mirror
-            // csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8@2bda32ec).
-            pin(
-                "encoder.int8.onnx",
-                652_184_281,
-                "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247",
-            ),
-            pin(
-                "decoder.int8.onnx",
-                11_845_275,
-                "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e",
-            ),
-            pin(
-                "joiner.int8.onnx",
-                6_355_277,
-                "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3",
+                "NOTICE",
+                400,
+                "6f02c515f3deed71bb0e8909c8d8449faeb365ae507f67cd026c677b1bddcec8",
             ),
         ],
-        archive: Some(tar_bz2(
-            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-            487_211_443,
-            "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-        )),
-        runtime: None,
+        archive: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -290,37 +250,28 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Parakeet,
         name: "Parakeet Unified EN 0.6B",
         description: "English-only, fast",
-        size_label: "631MB",
-        size_mb: 631,
-        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2",
+        size_label: "731MB",
+        size_mb: 731,
+        download_url: "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25",
         files: &[
             pin(
-                "encoder.int8.onnx",
-                654_040_552,
-                "6716910b7a0833997fec7a410494c995d70124001a0e9b66d6370d6aced577e0",
+                "parakeet-unified-en-0.6b-Q8_0.gguf",
+                731_357_568,
+                "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
             ),
             pin(
-                "decoder.int8.onnx",
-                7_257_753,
-                "a5e223392c90e75f8144cdb5eb95af7625db389e39edef2bd1a9c872b3298fe6",
+                "LICENSE",
+                10_597,
+                "99d771ff4869fcddca4907a360e04d4c0a4627dcdc0d74f6618acabe64da5e75",
             ),
             pin(
-                "joiner.int8.onnx",
-                1_735_860,
-                "869f43f7d24595c55581ad3bf249a935fb8a71389fbdaa7504b9f46f93140f8a",
-            ),
-            pin(
-                "tokens.txt",
-                8_952,
-                "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff",
+                "NOTICE",
+                472,
+                "7ba185c5fee7bce29bf44ced41a7baa5bdd4393a6f394cd1d11bada44956b3a2",
             ),
         ],
-        archive: Some(tar_bz2(
-            "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2",
-            501_350_460,
-            "99f63605b3a85a54c250c0869670a687b7d6598a47bf2421515e1f839a76e150",
-        )),
-        runtime: None,
+        archive: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -328,37 +279,28 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Parakeet,
         name: "Nemotron Speech Streaming EN 0.6B",
         description: "English streaming",
-        size_label: "632MB",
-        size_mb: 632,
-        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25.tar.bz2",
+        size_label: "730MB",
+        size_mb: 730,
+        download_url: "https://huggingface.co/handy-computer/nemotron-speech-streaming-en-0.6b-gguf/resolve/7df420cc3fb915a3b334560dac712af44fc41ef5",
         files: &[
             pin(
-                "encoder.int8.onnx",
-                652_916_849,
-                "7d932213491ad355c6e5576705dc3494731a52af87d7a1b954559340147909d8",
+                "nemotron-speech-streaming-en-0.6b-Q8_0.gguf",
+                729_650_176,
+                "90d8c89714cd31efc88be62a40c6b2bea57e0cc2063af1ffe2c28f1a228ca110",
             ),
             pin(
-                "decoder.int8.onnx",
-                7_257_753,
-                "0be9702c2f427a2b6bb241d298e0d3836a558de1f5b9fd3018f1cce6e2b3fa98",
+                "LICENSE",
+                10_597,
+                "99d771ff4869fcddca4907a360e04d4c0a4627dcdc0d74f6618acabe64da5e75",
             ),
             pin(
-                "joiner.int8.onnx",
-                1_735_862,
-                "a35eac38a22ebceb04d230ed7afe0d68f446ba6914a036b97f14fece95967e23",
-            ),
-            pin(
-                "tokens.txt",
-                8_952,
-                "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff",
+                "NOTICE",
+                481,
+                "0148580ec14d93f33e31f42df7a5e32b2db78f0926cdd9ddb29c7b6d60df9b63",
             ),
         ],
-        archive: Some(tar_bz2(
-            "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25.tar.bz2",
-            463_945_051,
-            "78e2b79fcf7271553a74402a76b771b09ea40117a39566a79f52235b23db6358",
-        )),
-        runtime: Some(ParakeetRuntime::Online),
+        archive: None,
+        streaming: true,
         recommended: false,
     },
     ModelEntry {
@@ -366,75 +308,57 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Parakeet,
         name: "Nemotron 3.5 ASR Streaming 0.6B",
         description: "Multilingual streaming, 15 languages",
-        size_label: "650MB",
-        size_mb: 650,
-        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2",
+        size_label: "751MB",
+        size_mb: 751,
+        download_url: "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd",
         files: &[
             pin(
-                "encoder.int8.onnx",
-                657_601_403,
-                "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68",
+                "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+                751_094_240,
+                "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c",
             ),
             pin(
-                "decoder.int8.onnx",
-                14_978_075,
-                "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+                "LICENSE",
+                2_619,
+                "2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df",
             ),
             pin(
-                "joiner.int8.onnx",
-                9_504_438,
-                "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
-            ),
-            pin(
-                "tokens.txt",
-                131_440,
-                "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
+                "NOTICE",
+                411,
+                "e6ffd58bf2373a13db1f59ed9d96399e49b6c97a3e88aca340c054ed55fa4bac",
             ),
         ],
-        archive: Some(tar_bz2(
-            "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2",
-            475_271_763,
-            "c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a",
-        )),
-        runtime: Some(ParakeetRuntime::Online),
+        archive: None,
+        streaming: true,
         recommended: false,
     },
     ModelEntry {
         id: "cohere-transcribe-03-2026",
         kind: ModelKind::Parakeet,
         name: "Cohere Transcribe 2B",
-        description: "14 languages, no auto-detect (single-language server)",
-        size_label: "2.7GB",
-        size_mb: 2700,
-        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01.tar.bz2",
+        description: "14 languages, no auto-detect",
+        size_label: "2.4GB",
+        size_mb: 2411,
+        download_url: "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/7353b6040bdc1be9e5a3823d99d5fe12afe88264",
         files: &[
             pin(
-                "encoder.int8.onnx",
-                3_090_822,
-                "cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367",
+                "cohere-transcribe-03-2026-Q8_0.gguf",
+                2_410_655_232,
+                "931916663432fd895423a4291a8400221802b288967ca2d435fc5e3141c9e71e",
             ),
             pin(
-                "encoder.int8.onnx.data",
-                2_731_503_072,
-                "bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3",
+                "LICENSE",
+                11_358,
+                "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
             ),
             pin(
-                "decoder.int8.onnx",
-                153_250_705,
-                "8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9",
-            ),
-            pin(
-                "tokens.txt",
-                207_437,
-                "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035",
+                "NOTICE",
+                409,
+                "f271ef53db5284f96d1b6d8758579baf27cb563a3794dd832af4998f128dca1d",
             ),
         ],
-        archive: Some(tar_bz2(
-            "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01.tar.bz2",
-            1_699_791_751,
-            "bd582588d50685a795dcd2807ab77e11361b8312d96c53884682def45ab4206d",
-        )),
-        runtime: None,
+        archive: None,
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
@@ -442,249 +366,29 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Parakeet,
         name: "Orukeet",
         description: "Multilingual Parakeet fine-tune (CC-BY-SA-4.0)",
-        size_label: "672MB",
-        size_mb: 672,
-        download_url: "https://huggingface.co/oruk/orukeet/resolve/55a984d46f68323301837194ce647c702f55facc/onnx/sherpa-onnx-orukeet-v0.1.0-int8.tar.bz2",
+        size_label: "740MB",
+        size_mb: 740,
+        download_url: "https://huggingface.co/handy-computer/orukeet-gguf/resolve/c5511a3850fce1cbbfa5d94ef815966e1d99275f",
         files: &[
             pin(
-                "encoder.int8.onnx",
-                653_182_378,
-                "7b55f2a504a20a8e462899f5befd45f4a1784948d76ed0127902d9cf39405487",
+                "orukeet-Q8_0.gguf",
+                739_508_704,
+                "68cd64b2a6c3c747f0a9f109884ed75b277c266c0fb8e5888c5a9f4d824fb9f7",
             ),
             pin(
-                "decoder.int8.onnx",
-                11_845_332,
-                "c185c2afb4c77c94bb1314807ecb3dc1623057a3dc540b83e10301af9bf4cfca",
-            ),
-            pin(
-                "joiner.int8.onnx",
-                6_355_335,
-                "1a7e90abf7172d926dd7e2edac2a5d5035c24dfb641a15e131d57b6a5f63cdd3",
-            ),
-            pin(
-                "tokens.txt",
-                93_939,
-                "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-            ),
-            pin(
-                "bpe.vocab",
-                117_408,
-                "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804",
-            ),
-            pin(
-                "LICENSE-WEIGHTS",
+                "LICENSE",
                 20_137,
                 "23ee78c8bae49cf08ea2f0c84945c66b987ebe4520881fb51b3dad4fb43d07c2",
             ),
             pin(
-                "NOTICE.md",
-                5_271,
-                "440361d963edd9621e744f251332b47f2c4de2e2594ecfe42b215e3f6223fa44",
+                "NOTICE",
+                5_151,
+                "1caf28182b7dc24c6e030d07380b04e5ba85ac22e8e7f9e42d0f84216aa42613",
             ),
         ],
-        archive: Some(tar_bz2(
-            "sherpa-onnx-orukeet-v0.1.0-int8.tar.bz2",
-            486_807_585,
-            "f9191f30178cc9122ce2f023bf9fefafc822028307b0efa4caff645ba3fe8d0a",
-        )),
-        runtime: Some(ParakeetRuntime::Offline),
+        archive: None,
+        streaming: false,
         recommended: true,
-    },
-];
-
-/// Underdog Bark 3.0 family by Conway Research: English-only
-/// Parakeet TDT 0.6B v3 fine-tunes, in the unofficial sherpa-onnx
-/// ONNX conversions by Hugging Face user `velddev`. They keep k2-fsa's
-/// NeMo transducer layout (encoder/decoder/joiner + tokens.txt), so
-/// the existing sherpa offline server runs them. int8 only.
-///
-/// Licensing: Conway Research relicensed the current `main` of these
-/// repos to CC BY-NC 4.0; the CC BY 4.0 grant covers the exact source
-/// revisions below, and each conversion records being made from that
-/// revision and is CC BY 4.0 at its pinned commit. Never move a pin
-/// without re-checking both licenses. Bark 3.0 Pro has no ONNX build.
-/// Provenance of one Bark pack. Its pinned files (`ModelEntry::files`)
-/// include the attribution files (NOTICE, LICENSE, the converter
-/// README with its modification note), installed beside the weights.
-#[derive(Debug)]
-pub struct BarkPack {
-    pub id: &'static str,
-    /// Converter repo and the commit every file is fetched from.
-    pub repo: &'static str,
-    pub revision: &'static str,
-    /// Conway Research repo and the CC BY 4.0 revision it was converted from.
-    pub source_repo: &'static str,
-    pub source_revision: &'static str,
-    /// Leading silence fed before each utterance (the variant's eval
-    /// condition: it keeps the first word). Clean was evaluated as-is.
-    pub leading_silence_ms: u32,
-}
-
-const BARK_LICENSE: PinnedFile = PinnedFile {
-    name: "LICENSE",
-    bytes: 18_657,
-    sha256: "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
-};
-const BARK_TOKENS: PinnedFile = PinnedFile {
-    name: "tokens.txt",
-    bytes: 93_939,
-    sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-};
-// 3.0 and Plus share the decoder and joiner bit for bit.
-const BARK_VERBATIM_DECODER: PinnedFile = PinnedFile {
-    name: "decoder.int8.onnx",
-    bytes: 47_658_545,
-    sha256: "89a081f0cf1500ec64e8a45f24f0bc10d1224aa334191e7f7e6f3226365b06b8",
-};
-const BARK_VERBATIM_JOINER: PinnedFile = PinnedFile {
-    name: "joiner.int8.onnx",
-    bytes: 6_123_465,
-    sha256: "b8fe34824c5d2ec077489e4b4f66907cb47a971e1d34fe96915e9e5427df3c89",
-};
-
-const BARK_CLEAN_FILES: &[PinnedFile] = &[
-    PinnedFile {
-        name: "encoder.int8.onnx",
-        bytes: 630_748_321,
-        sha256: "dd8b0275d775ea664f0306764f80a6d9b357ed7d7a1fc15e8269b08b14e89c47",
-    },
-    PinnedFile {
-        name: "decoder.int8.onnx",
-        bytes: 47_658_545,
-        sha256: "8fb0c48ed66cbc43855912e2e1b75c50037e9d8d628eef11bcb5712b7eab7681",
-    },
-    PinnedFile {
-        name: "joiner.int8.onnx",
-        bytes: 6_123_465,
-        sha256: "2d9a8a895f38a2e132c5c4edf9de4af638c121664329f7a86c473190700c6378",
-    },
-    BARK_TOKENS,
-    PinnedFile {
-        name: "NOTICE",
-        bytes: 615,
-        sha256: "4e627d41fa10efedd84a7dbb915711b0b73c904af1fee8bacdd4a2387bcc5a10",
-    },
-    BARK_LICENSE,
-    PinnedFile {
-        name: "README.md",
-        bytes: 8_318,
-        sha256: "bd3c3697d0673deac5592e9b32c1eadc8c9abc854b9b4295ab7e84282f1307b0",
-    },
-];
-const BARK_VERBATIM_FILES: &[PinnedFile] = &[
-    PinnedFile {
-        name: "encoder.int8.onnx",
-        bytes: 630_748_293,
-        sha256: "d7e8f38d29aa486777eb7d505f2c7f35a0d5914760d622ed328e009cf18b9429",
-    },
-    BARK_VERBATIM_DECODER,
-    BARK_VERBATIM_JOINER,
-    BARK_TOKENS,
-    PinnedFile {
-        name: "NOTICE",
-        bytes: 603,
-        sha256: "7760825e72004ccf97f7a8b63a75e2890105a7cae8ca875b70d4df78cff9abcd",
-    },
-    BARK_LICENSE,
-    PinnedFile {
-        name: "README.md",
-        bytes: 8_083,
-        sha256: "ed2588449f37090ee5fda4cf7ad28b4cf509c1f65da3af1d47065b1d55d3d736",
-    },
-];
-const BARK_PLUS_FILES: &[PinnedFile] = &[
-    PinnedFile {
-        name: "encoder.int8.onnx",
-        bytes: 630_748_318,
-        sha256: "c32c6964e13877500701f1699d2fa92a7f6bc3cd700370ba884c09901c183a16",
-    },
-    BARK_VERBATIM_DECODER,
-    BARK_VERBATIM_JOINER,
-    BARK_TOKENS,
-    PinnedFile {
-        name: "NOTICE",
-        bytes: 613,
-        sha256: "0d4bc9bcb50fc5b239e573a7ec5765534636c13b7d312866a9b423ad0b8621cf",
-    },
-    BARK_LICENSE,
-    PinnedFile {
-        name: "README.md",
-        bytes: 8_141,
-        sha256: "0c155d401934704f2e5db8a07b51422cbfed009354651171220a77f586e8f7e4",
-    },
-];
-
-pub const BARK_PACKS: &[BarkPack] = &[
-    BarkPack {
-        id: "bark-3.0-clean",
-        repo: "velddev/Underdog-Bark-3.0-Clean-sherpa-onnx",
-        revision: "bdcbdca05592e01e075a7a0179fe57ef0ccb50d5",
-        source_repo: "ConwayResearch/Underdog-Bark-3.0-Clean",
-        source_revision: "6d34ed8639b2b9a33e764acf06748519bbb950cf",
-        leading_silence_ms: 0,
-    },
-    BarkPack {
-        id: "bark-3.0",
-        repo: "velddev/Underdog-Bark-3.0-sherpa-onnx",
-        revision: "f438275bc431c58010eadb982dd0f8693ff4364f",
-        source_repo: "ConwayResearch/Underdog-Bark-3.0",
-        source_revision: "85db2ad18ab41e534a222ee253c29191d77ed919",
-        leading_silence_ms: 250,
-    },
-    BarkPack {
-        id: "bark-3.0-plus",
-        repo: "velddev/Underdog-Bark-3.0-Plus-sherpa-onnx",
-        revision: "5f95a80a9da9d392a38df8e9a6609e25be643d07",
-        source_repo: "ConwayResearch/Underdog-Bark-3.0-Plus",
-        source_revision: "d4fab2f8b95681e5ad3cfb4e8c5f4e0c009b3deb",
-        leading_silence_ms: 250,
-    },
-];
-
-/// Bark pack for a registry id; `None` for every non-Bark id.
-pub fn bark_pack(id: &str) -> Option<&'static BarkPack> {
-    BARK_PACKS.iter().find(|p| p.id == id)
-}
-
-pub const BARK_MODELS: &[ModelEntry] = &[
-    ModelEntry {
-        id: "bark-3.0-clean",
-        kind: ModelKind::Bark,
-        name: "Bark 3.0 Clean",
-        description: "English dictation ASR, drops ums and uhs (CC-BY-4.0)",
-        size_label: "685MB",
-        size_mb: 685,
-        download_url: "https://huggingface.co/velddev/Underdog-Bark-3.0-Clean-sherpa-onnx/resolve/bdcbdca05592e01e075a7a0179fe57ef0ccb50d5",
-        files: BARK_CLEAN_FILES,
-        archive: None,
-        runtime: None,
-        recommended: true,
-    },
-    ModelEntry {
-        id: "bark-3.0",
-        kind: ModelKind::Bark,
-        name: "Bark 3.0",
-        description: "English verbatim ASR, SOTA at its size (CC-BY-4.0)",
-        size_label: "685MB",
-        size_mb: 685,
-        download_url: "https://huggingface.co/velddev/Underdog-Bark-3.0-sherpa-onnx/resolve/f438275bc431c58010eadb982dd0f8693ff4364f",
-        files: BARK_VERBATIM_FILES,
-        archive: None,
-        runtime: None,
-        recommended: false,
-    },
-    ModelEntry {
-        id: "bark-3.0-plus",
-        kind: ModelKind::Bark,
-        name: "Bark 3.0 Plus",
-        description: "English verbatim ASR, larger sibling (CC-BY-4.0)",
-        size_label: "685MB",
-        size_mb: 685,
-        download_url: "https://huggingface.co/velddev/Underdog-Bark-3.0-Plus-sherpa-onnx/resolve/5f95a80a9da9d392a38df8e9a6609e25be643d07",
-        files: BARK_PLUS_FILES,
-        archive: None,
-        runtime: None,
-        recommended: false,
     },
 ];
 
@@ -695,63 +399,28 @@ pub const QWEN_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Qwen,
         name: "Qwen3-ASR 1.7B",
         description: "LLM-based multilingual ASR, 30 languages + dialects",
-        size_label: "4.7GB",
-        size_mb: 4700,
-        download_url: "https://huggingface.co/Qwen/Qwen3-ASR-1.7B/resolve/7278e1e70fe206f11671096ffdd38061171dd6e5",
+        size_label: "2.2GB",
+        size_mb: 2185,
+        download_url: "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
         files: &[
             pin(
-                "config.json",
-                6_194,
-                "2e74a751548b8ad7d7526d29365ad8144c345d8b412b1152d25dc6698452712f",
+                "Qwen3-ASR-1.7B-Q8_0.gguf",
+                2_185_030_624,
+                "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
             ),
             pin(
-                "generation_config.json",
-                142,
-                "1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c",
+                "LICENSE",
+                11_358,
+                "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
             ),
             pin(
-                "preprocessor_config.json",
-                330,
-                "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d",
-            ),
-            pin(
-                "tokenizer_config.json",
-                12_487,
-                "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
-            ),
-            pin(
-                "vocab.json",
-                2_776_833,
-                "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
-            ),
-            pin(
-                "merges.txt",
-                1_671_853,
-                "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
-            ),
-            pin(
-                "chat_template.json",
-                1_161,
-                "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff",
-            ),
-            pin(
-                "model.safetensors.index.json",
-                64_821,
-                "f994739fe38e5210b9e3e8ce6c6307315e2ceac3cb630e7b7414d69dce520f60",
-            ),
-            pin(
-                "model-00001-of-00002.safetensors",
-                4_220_320_824,
-                "a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6",
-            ),
-            pin(
-                "model-00002-of-00002.safetensors",
-                478_200_688,
-                "6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc",
+                "NOTICE",
+                392,
+                "0d167723bb72621e2d203810459ac8c1f382cfe252a46ff18b42bb5cd4a3a74c",
             ),
         ],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: true,
     },
     ModelEntry {
@@ -759,53 +428,28 @@ pub const QWEN_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Qwen,
         name: "Qwen3-ASR 0.6B",
         description: "Lightweight LLM-based multilingual ASR, 30 languages + dialects",
-        size_label: "1.9GB",
-        size_mb: 1900,
-        download_url: "https://huggingface.co/Qwen/Qwen3-ASR-0.6B/resolve/5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+        size_label: "850MB",
+        size_mb: 850,
+        download_url: "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/7e7c69a577fa2725dfedbe34b5e999336e30a19b",
         files: &[
             pin(
-                "config.json",
-                6_193,
-                "76d3ae4601ce939830b2517f4a6cadb86cc51316c3900af6b020b051c21a478c",
+                "Qwen3-ASR-0.6B-Q8_0.gguf",
+                850_423_456,
+                "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8",
             ),
             pin(
-                "generation_config.json",
-                142,
-                "1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c",
+                "LICENSE",
+                11_358,
+                "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
             ),
             pin(
-                "preprocessor_config.json",
-                330,
-                "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d",
-            ),
-            pin(
-                "tokenizer_config.json",
-                12_487,
-                "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
-            ),
-            pin(
-                "vocab.json",
-                2_776_833,
-                "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
-            ),
-            pin(
-                "merges.txt",
-                1_671_853,
-                "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
-            ),
-            pin(
-                "chat_template.json",
-                1_161,
-                "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff",
-            ),
-            pin(
-                "model.safetensors",
-                1_876_091_704,
-                "79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea",
+                "NOTICE",
+                392,
+                "8ce09c74b1929991d1c775bd21662e2a7a863e9669d2537ddba15b780b138adc",
             ),
         ],
         archive: None,
-        runtime: None,
+        streaming: false,
         recommended: false,
     },
 ];
@@ -835,20 +479,17 @@ const COHERE_14: &[&str] = &[
     "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
 
-/// Supported transcription languages for one registry model.
-/// Whisper reads the full upstream list; sherpa models carry their
-/// own list (single-language models return just that one).
 const QWEN_30: &[&str] = &[
     "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja",
     "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "hu", "mk", "ro",
 ];
 
+/// Supported transcription languages for one registry model.
 pub fn model_languages(model_id: &str) -> &'static [&'static str] {
     match model_id {
         "qwen3-asr-1.7b" | "qwen3-asr-0.6b" => QWEN_30,
         "parakeet-tdt-0.6b-v3" | "orukeet-v0.1.0" => PARAKEET_25,
         "whistle-v1" => WHISTLE_LANGS,
-        "bark-3.0" | "bark-3.0-plus" | "bark-3.0-clean" => &["en"],
         "parakeet-unified-en-0.6b" | "nemotron-speech-streaming-en-0.6b" => &["en"],
         "nemotron-3.5-asr-streaming-0.6b" => NEMOTRON_15,
         "cohere-transcribe-03-2026" => COHERE_14,
@@ -874,7 +515,6 @@ pub fn models_for_vendor(vendor: crate::settings::LocalSttProvider) -> Vec<&'sta
             .iter()
             .filter(|m| m.id == "cohere-transcribe-03-2026")
             .collect(),
-        V::Bark => BARK_MODELS.iter().collect(),
         V::Qwen => QWEN_MODELS.iter().collect(),
     }
 }
@@ -899,7 +539,6 @@ mod lang_tests {
         for m in super::WHISPER_MODELS
             .iter()
             .chain(super::PARAKEET_MODELS.iter())
-            .chain(super::BARK_MODELS.iter())
             .chain(super::QWEN_MODELS.iter())
         {
             let langs = if m.kind == super::ModelKind::Whisper {
@@ -913,21 +552,11 @@ mod lang_tests {
 }
 
 /// Capability matrix: (live streaming, dictionary bias).
-/// Whisper prompts natively; sherpa transducers take hotwords files;
-/// whistle takes keyword files; orukeet/cohere expose neither path.
-/// Bark packs ship no `bpe.vocab`, so sherpa skips hotwords: no bias.
 pub fn capabilities(entry: &ModelEntry) -> (bool, bool) {
-    match entry.kind {
-        ModelKind::Whisper => (false, true),
-        ModelKind::Whistle => (true, true),
-        ModelKind::Bark => (false, false),
-        ModelKind::Qwen => (true, true),
-        ModelKind::Parakeet => match entry.id {
-            "orukeet-v0.1.0" | "cohere-transcribe-03-2026" => (false, false),
-            _ if entry.runtime == Some(ParakeetRuntime::Online) => (true, true),
-            _ => (false, true),
-        },
-    }
+    (
+        entry.streaming || entry.kind == ModelKind::Whistle,
+        entry.id != "cohere-transcribe-03-2026",
+    )
 }
 
 pub fn find_model(id: &str) -> Option<&'static ModelEntry> {
@@ -935,7 +564,6 @@ pub fn find_model(id: &str) -> Option<&'static ModelEntry> {
         .iter()
         .chain(PARAKEET_MODELS.iter())
         .chain(WHISTLE_MODELS.iter())
-        .chain(BARK_MODELS.iter())
         .chain(QWEN_MODELS.iter())
         .find(|m| m.id == id)
 }
@@ -952,7 +580,6 @@ pub fn model_dir(data_dir: &Path, entry: &ModelEntry) -> PathBuf {
         ModelKind::Whisper => "whisper",
         ModelKind::Parakeet => "parakeet",
         ModelKind::Whistle => "whistle",
-        ModelKind::Bark => "bark",
         ModelKind::Qwen => "qwen",
     };
     models_dir(data_dir).join(sub).join(entry.id)
@@ -1026,8 +653,6 @@ struct Asset {
     executable: bool,
     /// Old installers wrote no marker; see `installed`.
     legacy: bool,
-    /// Sherpa can use a vocabulary supplied by an earlier install.
-    legacy_vocab: bool,
 }
 
 fn model_asset(data_dir: &Path, entry: &ModelEntry) -> Asset {
@@ -1039,9 +664,7 @@ fn model_asset(data_dir: &Path, entry: &ModelEntry) -> Asset {
         archive: entry.archive,
         files: entry.files,
         executable: false,
-        // Bark shipped with its marker.
-        legacy: entry.kind != ModelKind::Bark,
-        legacy_vocab: entry.kind == ModelKind::Parakeet,
+        legacy: matches!(entry.kind, ModelKind::Whisper | ModelKind::Whistle),
     }
 }
 
@@ -1339,20 +962,6 @@ impl Asset {
                 .map_err(|e| format!("chmod {}: {e}", pin.name))?;
             }
         }
-        // Keep the optional local vocabulary used for Sherpa hotwords.
-        // A pinned vocabulary always comes from the verified install.
-        if self.legacy_vocab && !self.files.iter().any(|pin| pin.name == "bpe.vocab") {
-            let live = self.dir.join("bpe.vocab");
-            match live.metadata() {
-                Ok(meta) if meta.is_file() => {
-                    std::fs::copy(&live, staging.join("bpe.vocab"))
-                        .map_err(|e| format!("preserve bpe.vocab: {e}"))?;
-                }
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("inspect bpe.vocab: {e}")),
-            }
-        }
         // The dir rename keeps the files' times, so the marker stays valid.
         write_marker(&staging, self.files)?;
         sync_install_tree(&staging, cancel).map_err(|e| {
@@ -1571,9 +1180,7 @@ fn publish_install(
 
 /// Staging dir of the model or runtime pack `id`.
 fn staging_of(data_dir: &Path, id: &str) -> Option<PathBuf> {
-    let pack = QWEN_PACKS.iter().find(|p| p.id == id);
-    pack.map(|p| crate::qwen_runtime::staging_dir(data_dir, p.subdir))
-        .or_else(|| find_asset(data_dir, id).map(|a| a.staging()))
+    find_asset(data_dir, id).map(|a| a.staging())
 }
 
 /// Leftover staged files (failed or interrupted install) that no running
@@ -1591,14 +1198,6 @@ pub fn discard_incomplete(data_dir: &Path, id: &str) -> std::io::Result<()> {
         return Err(std::io::ErrorKind::WouldBlock.into());
     }
     let _locks = lock_asset_change(data_dir, id)?;
-    if let Some(pack) = QWEN_PACKS.iter().find(|p| p.id == id) {
-        restore_qwen_backup(data_dir, pack)?;
-        // A killed first install leaves its half-built runtime at the final path.
-        if has_incomplete(data_dir, id) && !qwen_installed(data_dir, pack) {
-            remove_dir_if_present(&qwen_runtime_dir(data_dir, pack))?;
-        }
-        let _ = std::fs::remove_file(crate::qwen_runtime::failed_log(data_dir, pack.subdir));
-    }
     if let Some(staging) = staging_of(data_dir, id) {
         remove_dir_if_present(&staging)?;
     }
@@ -1785,32 +1384,18 @@ fn extract_pinned(
         Ok(())
     };
     let file = std::fs::File::open(path).map_err(|e| format!("open archive: {e}"))?;
-    if archive.file.name.ends_with(".zip") {
-        let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("open zip: {e}"))?;
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
-            if entry.is_file() {
-                let member = entry
-                    .name()
-                    .map_err(|e| format!("zip entry: {e}"))?
-                    .to_string();
-                take(&member, &mut entry)?;
-            }
-        }
-    } else {
-        let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(file));
-        for entry in tar.entries().map_err(|e| format!("extract: {e}"))? {
-            let mut entry = entry.map_err(|e| format!("extract: {e}"))?;
-            if entry.header().entry_type().is_file() {
-                let member = entry
-                    .path()
-                    .map_err(|e| format!("extract: {e}"))?
-                    .to_string_lossy()
-                    .into_owned();
-                take(&member, &mut entry)?;
-            } else if cancel.load(Ordering::SeqCst) {
-                return Err("cancelled".to_string());
-            }
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    for entry in tar.entries().map_err(|e| format!("extract: {e}"))? {
+        let mut entry = entry.map_err(|e| format!("extract: {e}"))?;
+        if entry.header().entry_type().is_file() {
+            let member = entry
+                .path()
+                .map_err(|e| format!("extract: {e}"))?
+                .to_string_lossy()
+                .into_owned();
+            take(&member, &mut entry)?;
+        } else if cancel.load(Ordering::SeqCst) {
+            return Err("cancelled".to_string());
         }
     }
     let lacking: Vec<_> = unique(files)
@@ -1976,29 +1561,21 @@ fn find_asset(data_dir: &Path, id: &str) -> Option<Asset> {
     if let Some(model) = find_model(id) {
         return Some(model_asset(data_dir, model));
     }
-    if let Some(pack) = GPU_PACKS.iter().find(|p| p.id == id) {
-        return Some(gpu_asset(data_dir, pack));
-    }
-    if let Some(pack) = SHERPA_PACKS.iter().find(|p| p.id == id) {
-        return Some(sherpa_asset(data_dir, pack));
+    if id == ENGINE_PACK_ID {
+        return engine_asset(data_dir).ok();
     }
     needle_asset(data_dir).ok().filter(|a| a.id == id)
 }
 
 /// Every installable with its asset view (models, then runtime packs).
 fn all_assets(data_dir: &Path) -> Vec<Asset> {
-    let models = WHISPER_MODELS
+    WHISPER_MODELS
         .iter()
         .chain(PARAKEET_MODELS)
         .chain(WHISTLE_MODELS)
-        .chain(BARK_MODELS)
         .chain(QWEN_MODELS)
-        .map(|m| model_asset(data_dir, m));
-    let gpu = GPU_PACKS.iter().map(|p| gpu_asset(data_dir, p));
-    let sherpa = SHERPA_PACKS.iter().map(|p| sherpa_asset(data_dir, p));
-    models
-        .chain(gpu)
-        .chain(sherpa)
+        .map(|m| model_asset(data_dir, m))
+        .chain(engine_asset(data_dir).ok())
         .chain(needle_asset(data_dir).ok())
         .collect()
 }
@@ -2071,96 +1648,84 @@ pub(crate) fn fake_install_with_script(
 mod tests {
     use super::*;
 
-    /// What the sherpa transducer servers load (`--encoder` etc.).
-    const TRANSDUCER: &[&str] = &[
-        "encoder.int8.onnx",
-        "decoder.int8.onnx",
-        "joiner.int8.onnx",
-        "tokens.txt",
-    ];
-
     #[test]
     fn capability_matrix() {
-        let w = find_model("tiny").unwrap();
-        assert_eq!(capabilities(w), (false, true));
-        let o = find_model("orukeet-v0.1.0").unwrap();
-        assert_eq!(capabilities(o), (false, false));
-        let t = find_model("parakeet-tdt-0.6b-v3").unwrap();
-        assert_eq!(capabilities(t), (false, true));
-        let n = find_model("nemotron-speech-streaming-en-0.6b").unwrap();
-        assert_eq!(capabilities(n), (true, true));
-        let wh = find_model("whistle-v1").unwrap();
-        assert_eq!(capabilities(wh), (true, true));
-        // No bpe.vocab in the packs: sherpa ignores hotwords.
-        for b in BARK_MODELS {
-            assert_eq!(capabilities(b), (false, false), "{}", b.id);
+        for (id, streams, hints) in [
+            ("tiny", false, true),
+            ("orukeet-v0.1.0", false, true),
+            ("parakeet-tdt-0.6b-v3", false, true),
+            ("cohere-transcribe-03-2026", false, false),
+            ("qwen3-asr-1.7b", false, true),
+            ("nemotron-speech-streaming-en-0.6b", true, true),
+            ("whistle-v1", true, true),
+        ] {
+            assert_eq!(
+                capabilities(find_model(id).unwrap()),
+                (streams, hints),
+                "{id}"
+            );
         }
     }
 
     #[test]
     fn registry_is_complete_and_consistent() {
-        assert_eq!(WHISPER_MODELS.len(), 6);
-        assert_eq!(PARAKEET_MODELS.len(), 6);
-        assert_eq!(BARK_MODELS.len(), 3);
-        let mut recommended = 0;
-        for m in WHISPER_MODELS.iter().chain(PARAKEET_MODELS.iter()) {
-            assert!(m.download_url.starts_with("https://"), "{}", m.id);
-            assert!(m.size_mb > 0, "{}", m.id);
-            if m.recommended {
-                recommended += 1;
-            }
-            if m.kind == ModelKind::Parakeet {
-                assert!(m.archive.is_some(), "{}", m.id);
+        for (models, count) in [
+            (WHISPER_MODELS, 6),
+            (PARAKEET_MODELS, 6),
+            (QWEN_MODELS, 2),
+            (WHISTLE_MODELS, 1),
+        ] {
+            assert_eq!(models.len(), count);
+            assert_eq!(models.iter().filter(|m| m.recommended).count(), 1);
+            for m in models {
+                assert!(m.size_mb > 0 && m.archive.is_none(), "{}", m.id);
             }
         }
-        // Exactly one recommended default per family.
-        assert_eq!(recommended, 2);
-        // Bark family: flat HF snapshots (no archive), exactly one
-        // recommended default (Clean, the dictation fit).
-        let mut bark_recommended = 0;
-        for m in BARK_MODELS.iter() {
-            assert!(m.size_mb > 0, "{}", m.id);
-            assert!(m.archive.is_none(), "{}", m.id);
-            assert_eq!(m.kind, ModelKind::Bark);
-            if m.recommended {
-                bark_recommended += 1;
-            }
-        }
-        assert_eq!(bark_recommended, 1);
-        assert_eq!(BARK_PACKS.len(), BARK_MODELS.len());
     }
 
     #[test]
-    fn bark_packs_pin_exact_revisions_sizes_and_hashes() {
-        let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
-        for m in BARK_MODELS {
-            let pack = bark_pack(m.id).expect(m.id);
-            assert!(hex(pack.revision, 40), "{}", m.id);
-            assert!(hex(pack.source_revision, 40), "{}", m.id);
-            assert!(pack.source_repo.starts_with("ConwayResearch/"), "{}", m.id);
-            assert_eq!(
-                m.download_url,
-                format!(
-                    "https://huggingface.co/{}/resolve/{}",
-                    pack.repo, pack.revision
-                )
-            );
-            let names: Vec<&str> = m.files.iter().map(|f| f.name).collect();
-            for f in TRANSDUCER.iter().chain(&["NOTICE", "LICENSE", "README.md"]) {
-                assert!(names.contains(f), "{} misses {f}", m.id);
-            }
-            for f in m.files {
-                assert!(f.bytes > 0, "{} {}", m.id, f.name);
-                assert!(hex(f.sha256, 64), "{} {}", m.id, f.name);
-            }
-        }
-        assert!(bark_pack("parakeet-tdt-0.6b-v3").is_none());
-    }
-
-    #[test]
-    fn bark_install_needs_every_pinned_file_at_its_size() {
+    fn old_engine_files_are_found_and_removed_and_nothing_else() {
         let data = tempfile::tempdir().unwrap();
-        let entry = find_model("bark-3.0").unwrap();
+        let write = |path: &str| {
+            let path = data.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"12345").unwrap();
+        };
+        let old = [
+            "bin/whisper-cuda/whisper-server",
+            "bin/sherpa-cpu/lib/libonnxruntime.so",
+            "bin/qwen-vllm/venv/bin/python",
+            "bin/.staging-qwen-qwen-vllm/half",
+            "bin/.qwen-qwen-vllm.failed.log",
+            "models/bark/bark-3.0/tokens.txt",
+            "models/parakeet/parakeet-tdt-0.6b-v3/tokens.txt",
+            "models/qwen/qwen3-asr-0.6b/merges.txt",
+            "hotwords/orukeet-v0.1.0.txt",
+        ];
+        let kept = [
+            "bin/speech-engine/libtranscribe.so",
+            "bin/needle/needle",
+            "models/whisper/base/ggml-base.bin",
+            "models/whistle/whistle-v1/whistle.cact",
+            "models/parakeet/orukeet-v0.1.0/orukeet-Q8_0.gguf",
+            "state.db",
+        ];
+        old.iter().chain(&kept).for_each(|path| write(path));
+        assert_eq!(old_engine_bytes(data.path()), 5 * old.len() as u64);
+        delete_old_engine_files(data.path()).unwrap();
+        assert!(old_engine_files(data.path()).is_empty());
+        for path in old {
+            assert!(!data.path().join(path).exists(), "{path}");
+        }
+        for path in kept {
+            assert!(data.path().join(path).exists(), "{path}");
+        }
+    }
+
+    #[test]
+    fn an_install_needs_every_pinned_file_at_its_size() {
+        let data = tempfile::tempdir().unwrap();
+        let entry = find_model("orukeet-v0.1.0").unwrap();
         let dir = model_dir(data.path(), entry);
         std::fs::create_dir_all(&dir).unwrap();
         for pin in entry.files {
@@ -2173,19 +1738,19 @@ mod tests {
         write_marker(&dir, entry.files).unwrap();
         assert!(is_installed(data.path(), entry));
         // Same size, rewritten: the mtime no longer matches the marker.
-        let tokens = std::fs::OpenOptions::new()
+        let notice = dir.join("NOTICE");
+        std::fs::OpenOptions::new()
             .write(true)
-            .open(dir.join("tokens.txt"))
-            .unwrap();
-        tokens
+            .open(&notice)
+            .unwrap()
             .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
             .unwrap();
         assert!(!is_installed(data.path(), entry), "same-size rewrite");
         write_marker(&dir, entry.files).unwrap();
-        std::fs::write(dir.join("tokens.txt"), b"").unwrap();
-        assert!(!is_installed(data.path(), entry), "empty tokens.txt");
-        std::fs::remove_file(dir.join("tokens.txt")).unwrap();
-        assert!(!is_installed(data.path(), entry), "missing tokens.txt");
+        std::fs::write(&notice, b"").unwrap();
+        assert!(!is_installed(data.path(), entry), "empty file");
+        std::fs::remove_file(&notice).unwrap();
+        assert!(!is_installed(data.path(), entry), "missing file");
     }
 
     /// Loopback HTTP fixture: `GET /<name>` answers from `routes`
@@ -2260,7 +1825,7 @@ mod tests {
         Box::leak(files.into_boxed_slice())
     }
 
-    /// Loose-file asset (Bark, whisper, whistle, needle layout).
+    /// Loose-file asset (models, needle).
     fn loose(dest: &Path, base: &str, files: &'static [PinnedFile]) -> Asset {
         Asset {
             id: "fixture",
@@ -2271,7 +1836,6 @@ mod tests {
             files,
             executable: false,
             legacy: false,
-            legacy_vocab: false,
         }
     }
 
@@ -2376,9 +1940,9 @@ mod tests {
     }
 
     #[test]
-    fn bark_installer_publishes_only_verified_packs() {
+    fn installer_publishes_only_verified_files() {
         let root = tempfile::tempdir().unwrap();
-        let dest = root.path().join("bark").join("bark-fixture");
+        let dest = root.path().join("model").join("fixture");
         let staging = staging_dir(&dest);
         let pack = fixture_pack(vec![
             pin_body("encoder.int8.onnx", b"weights"),
@@ -2454,9 +2018,9 @@ mod tests {
     }
 
     #[test]
-    fn bark_cancel_after_a_cached_file_does_not_publish() {
+    fn cancel_after_a_cached_file_does_not_publish() {
         let root = tempfile::tempdir().unwrap();
-        let dest = root.path().join("bark").join("bark-fixture");
+        let dest = root.path().join("model").join("fixture");
         let staging = staging_dir(&dest);
         let pack = fixture_pack(vec![
             pin_body("encoder.int8.onnx", b"weights"),
@@ -2497,9 +2061,9 @@ mod tests {
     }
 
     #[test]
-    fn bark_cancel_resolves_during_a_stalled_body() {
+    fn cancel_resolves_during_a_stalled_body() {
         let root = tempfile::tempdir().unwrap();
-        let dest = root.path().join("bark").join("bark-fixture");
+        let dest = root.path().join("model").join("fixture");
         let pack = fixture_pack(vec![pin_body("encoder.int8.onnx", &[7u8; 4096])]);
         let base = serve(vec![(
             "encoder.int8.onnx",
@@ -2528,25 +2092,6 @@ mod tests {
         assert!(leftover_parts(&staging_dir(&dest)).is_empty());
     }
 
-    /// Real Hugging Face round trip for all three packs (~2GB).
-    /// Ignored by default: needs network. Proves the pinned URLs,
-    /// sizes and hashes against upstream.
-    #[test]
-    #[ignore]
-    fn downloads_real_bark_packs() {
-        let data = tempfile::tempdir().unwrap();
-        let cancel = AtomicBool::new(false);
-        let cb: DownloadCallback = Arc::new(|_| {});
-        for entry in BARK_MODELS {
-            download_model(data.path(), entry, &cancel, &cb).expect(entry.id);
-            assert!(is_installed(data.path(), entry), "{}", entry.id);
-            for pin in entry.files {
-                let path = model_dir(data.path(), entry).join(pin.name);
-                assert!(verified(&path, pin.name, entry.files, &cancel));
-            }
-        }
-    }
-
     #[test]
     fn find_model_resolves_all_ids() {
         for id in [
@@ -2555,9 +2100,7 @@ mod tests {
             "turbo",
             "orukeet-v0.1.0",
             "cohere-transcribe-03-2026",
-            "bark-3.0",
-            "bark-3.0-plus",
-            "bark-3.0-clean",
+            "qwen3-asr-0.6b",
         ] {
             assert!(find_model(id).is_some(), "{id}");
         }
@@ -2590,24 +2133,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
-    /// Full GPU pack round-trip (CPU pack, ~1.3MB). Ignored by
-    /// default: needs network. Proves URL, sha256, zip extract,
-    /// chmod and install layout.
-    #[test]
-    #[ignore]
-    fn downloads_cpu_pack() {
-        let data = std::env::temp_dir().join(format!("mywhisper-gpu-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        let pack = GPU_PACKS.iter().find(|p| p.id == "whisper-cpu").unwrap();
-        let cancel = AtomicBool::new(false);
-        let cb: DownloadCallback = std::sync::Arc::new(|_| {});
-        download_gpu_pack(&data, pack, &cancel, &cb).expect("cpu pack");
-        assert!(gpu_installed(&data, pack));
-        let _ = std::fs::remove_dir_all(&data);
-    }
-
     /// Real round trip of the small pinned assets (needle, Whistle,
-    /// sherpa CPU pack; ~45MB). Ignored by default: needs network.
+    /// speech engine; ~40MB). Ignored by default: needs network.
     /// Proves their URLs, archive members, sizes and hashes upstream.
     #[test]
     #[ignore]
@@ -2620,21 +2147,9 @@ mod tests {
         let whistle = find_model("whistle-v1").unwrap();
         download_model(data.path(), whistle, &cancel, &cb).expect("whistle");
         assert!(is_installed(data.path(), whistle));
-        let pack = SHERPA_PACKS.iter().find(|p| p.id == "sherpa-cpu").unwrap();
-        download_sherpa_pack(data.path(), pack, &cancel, &cb).expect("sherpa-cpu");
-        assert!(sherpa_installed(data.path(), pack));
-        let sherpa = sherpa_asset(data.path(), pack);
-        assert_eq!(
-            std::fs::read_dir(sherpa.dir.join("lib")).unwrap().count(),
-            1
-        );
-        std::fs::remove_file(sherpa.dir.join(MARKER)).unwrap();
-        assert!(
-            sherpa.installed(),
-            "legacy pack with only runtime dependencies"
-        );
-        sherpa.adopt(&cancel, &cb).unwrap();
-        assert!(sherpa.installed());
+        let engine = engine_asset(data.path()).unwrap();
+        engine.install(READ_TIMEOUT, &cancel, &cb).expect("engine");
+        assert!(engine_installed(data.path()));
     }
 
     #[test]
@@ -2658,11 +2173,8 @@ mod tests {
             WHISPER_MODELS.len()
                 + PARAKEET_MODELS.len()
                 + WHISTLE_MODELS.len()
-                + BARK_MODELS.len()
                 + QWEN_MODELS.len()
-                + GPU_PACKS.len()
-                + SHERPA_PACKS.len()
-                + 1
+                + 2
         );
         for a in &assets {
             assert!(!a.files.is_empty(), "{}", a.id);
@@ -2681,53 +2193,28 @@ mod tests {
                 assert!(a.url.starts_with("https://github.com/"), "{}", a.id);
                 assert!(a.url.ends_with(a.archive.unwrap().file.name), "{}", a.id);
             }
-            // Old installers wrote no marker; Bark's always did.
-            assert_eq!(a.legacy, !a.id.starts_with("bark-"), "{}", a.id);
         }
         // What each engine loads is among its pinned files.
         let names = |files: &[PinnedFile]| files.iter().map(|f| f.name).collect::<Vec<_>>();
-        for m in PARAKEET_MODELS.iter().chain(BARK_MODELS) {
-            let want: &[&str] = if m.id == "cohere-transcribe-03-2026" {
-                &[
-                    "encoder.int8.onnx",
-                    "encoder.int8.onnx.data",
-                    "decoder.int8.onnx",
-                    "tokens.txt",
-                ]
-            } else {
-                TRANSDUCER
-            };
-            for f in want {
-                assert!(names(m.files).contains(f), "{} misses {f}", m.id);
-            }
+        for m in PARAKEET_MODELS.iter().chain(QWEN_MODELS) {
+            let names = names(m.files);
+            assert!(names[0].ends_with(".gguf"), "{}", m.id);
+            assert_eq!(names[1..], ["LICENSE", "NOTICE"], "{}", m.id);
         }
         for m in WHISPER_MODELS {
             let bin = format!("ggml-{}.bin", whisper_file_stem(m.id));
             assert_eq!(names(m.files), [bin.as_str()]);
         }
-        for p in SHERPA_PACKS {
-            for b in p.binaries {
-                assert!(names(p.files).contains(b), "{} misses {b}", p.id);
+        for files in [ENGINE_X86_64, ENGINE_ARM64] {
+            let names = names(files);
+            for f in ["libtranscribe.so", "libggml-vulkan.so", "licenses/LICENSE"] {
+                assert!(names.contains(&f), "{f}");
             }
-            assert!(
-                names(p.files).contains(&"lib/libonnxruntime.so"),
-                "{}",
-                p.id
-            );
-        }
-        for p in GPU_PACKS {
-            assert_eq!(names(p.files), ["whisper-server"]);
-        }
-        // Orukeet keeps its CC-BY-SA notices and the BPE vocabulary
-        // that enables hotwords.
-        let oruk = find_model("orukeet-v0.1.0").unwrap();
-        for f in ["bpe.vocab", "LICENSE-WEIGHTS", "NOTICE.md"] {
-            assert!(names(oruk.files).contains(&f), "{f}");
         }
     }
 
-    fn tar_bz2_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let enc = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    fn tar_gz_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         let mut tar = tar::Builder::new(enc);
         for (name, body) in entries {
             let mut header = tar::Header::new_gnu();
@@ -2747,17 +2234,7 @@ mod tests {
         tar.into_inner().unwrap().finish().unwrap()
     }
 
-    fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for (name, body) in entries {
-            zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            zip.write_all(body).unwrap();
-        }
-        zip.finish().unwrap().into_inner()
-    }
-
-    /// Archive asset (parakeet, cohere, orukeet, sherpa/whisper packs).
+    /// Archive asset (the speech engine).
     fn archived(
         dest: &Path,
         base: &str,
@@ -2769,7 +2246,6 @@ mod tests {
             url: format!("{base}/{}", archive.file.name),
             archive: Some(archive),
             executable,
-            legacy_vocab: !executable,
             ..loose(dest, base, files)
         }
     }
@@ -2787,14 +2263,14 @@ mod tests {
             pin_body("encoder.int8.onnx", b"weights"),
             pin_body("tokens.txt", b"a 0\n"),
         ]);
-        let good = tar_bz2_of(&[
+        let good = tar_gz_of(&[
             ("top/encoder.int8.onnx", b"weights"),
             ("top/tokens.txt", b"a 0\n"),
             ("top/test_wavs/0.wav", b"RIFF"),
             ("top/../../escape.txt", b"x"),
         ]);
         let archive_of = |body: &[u8]| Archive {
-            file: pin_body("model.tar.bz2", body),
+            file: pin_body("model.tar.gz", body),
             member: below_top,
         };
         let cancel = AtomicBool::new(false);
@@ -2805,7 +2281,7 @@ mod tests {
         let mut forged = good.clone();
         let last = forged.len() - 1;
         forged[last] ^= 1;
-        let base = serve(vec![("model.tar.bz2", Route::Body(forged))]);
+        let base = serve(vec![("model.tar.gz", Route::Body(forged))]);
         let err = run(&archived(&dest, &base, archive_of(&good), files, false)).unwrap_err();
         assert!(err.contains("sha256 mismatch"), "{err}");
         assert!(!dest.exists());
@@ -2813,34 +2289,34 @@ mod tests {
 
         // A body cut short mid-transfer leaves no partial file.
         let base = serve(vec![(
-            "model.tar.bz2",
+            "model.tar.gz",
             Route::Cut(good[..good.len() / 2].to_vec(), good.len() as u64),
         )]);
         let err = run(&archived(&dest, &base, archive_of(&good), files, false)).unwrap_err();
-        assert!(err.contains("model.tar.bz2"), "{err}");
+        assert!(err.contains("model.tar.gz"), "{err}");
         assert!(!dest.exists());
         assert!(std::fs::read_dir(&staging).unwrap().next().is_none());
 
         // Archive verifies, but a member is not the pinned file.
-        let wrong = tar_bz2_of(&[
+        let wrong = tar_gz_of(&[
             ("top/encoder.int8.onnx", b"weightz"),
             ("top/tokens.txt", b"a 0\n"),
         ]);
-        let base = serve(vec![("model.tar.bz2", Route::Body(wrong.clone()))]);
+        let base = serve(vec![("model.tar.gz", Route::Body(wrong.clone()))]);
         let err = run(&archived(&dest, &base, archive_of(&wrong), files, false)).unwrap_err();
         assert!(err.contains("encoder.int8.onnx: sha256 mismatch"), "{err}");
         assert!(!dest.exists());
         assert!(leftover_parts(&staging).is_empty());
 
         // A pinned member missing from the archive.
-        let short = tar_bz2_of(&[("top/encoder.int8.onnx", b"weights")]);
-        let base = serve(vec![("model.tar.bz2", Route::Body(short.clone()))]);
+        let short = tar_gz_of(&[("top/encoder.int8.onnx", b"weights")]);
+        let base = serve(vec![("model.tar.gz", Route::Body(short.clone()))]);
         let err = run(&archived(&dest, &base, archive_of(&short), files, false)).unwrap_err();
         assert!(err.contains("archive lacks"), "{err}");
         assert!(!dest.exists());
 
         // Good archive: only the pinned files are published.
-        let base = serve(vec![("model.tar.bz2", Route::Body(good.clone()))]);
+        let base = serve(vec![("model.tar.gz", Route::Body(good.clone()))]);
         let asset = archived(&dest, &base, archive_of(&good), files, false);
         run(&asset).unwrap();
         assert!(asset.installed());
@@ -2854,7 +2330,6 @@ mod tests {
         // one. Failed repair must leave both live files and the marker.
         let offline = archived(&dest, "http://127.0.0.1:9", archive_of(&good), files, false);
         std::fs::write(dest.join("tokens.txt"), b"b 0\n").unwrap();
-        std::fs::write(dest.join("bpe.vocab"), b"legacy vocab").unwrap();
         assert!(!asset.installed());
         std::fs::create_dir(&staging).unwrap();
         std::fs::write(staging.join("encoder.int8.onnx"), b"weightz").unwrap();
@@ -2875,15 +2350,8 @@ mod tests {
             encoder_inode
         );
         assert_eq!(std::fs::read(dest.join("tokens.txt")).unwrap(), b"a 0\n");
-        assert_eq!(
-            std::fs::read(dest.join("bpe.vocab")).unwrap(),
-            b"legacy vocab"
-        );
         std::fs::remove_file(dest.join(MARKER)).unwrap();
-        assert!(
-            !offline.installed(),
-            "bark-style asset: no marker, no install"
-        );
+        assert!(!offline.installed(), "no marker, no install");
         // Interrupted extraction left valid members and a partial archive.
         // Cached members let the retry skip the download entirely.
         std::fs::create_dir(&staging).unwrap();
@@ -2909,21 +2377,14 @@ mod tests {
         );
         run(&offline).unwrap();
         assert!(offline.installed());
-        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 4);
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 3);
         assert!(!staging.exists());
     }
 
     #[test]
     fn cancel_returns_to_download_and_failures_can_be_removed() {
         let data = tempfile::tempdir().unwrap();
-        // A model, one pack of each runtime, and the Qwen environment.
-        for id in [
-            "small",
-            GPU_PACKS[0].id,
-            SHERPA_PACKS[0].id,
-            NEEDLE_ENGINE_ID,
-            QWEN_PACKS[1].id,
-        ] {
+        for id in ["small", ENGINE_PACK_ID, NEEDLE_ENGINE_ID] {
             let staging = staging_of(data.path(), id).expect(id);
             let run = |error: &'static str| {
                 let cancel = claim(id, None).expect(id);
@@ -2952,17 +2413,6 @@ mod tests {
             assert!(!staging.exists() && download_state(id).is_none(), "{id}");
             assert!(live.is_none_or(|dir| dir.join(MARKER).is_file()), "{id}");
         }
-
-        // The app was killed while installing Qwen for the first time.
-        let pack = &QWEN_PACKS[1];
-        let runtime = qwen_runtime_dir(data.path(), pack);
-        let staging = staging_of(data.path(), pack.id).unwrap();
-        for dir in [&runtime, &staging] {
-            std::fs::create_dir_all(dir).unwrap();
-            std::fs::write(dir.join("half"), b"half").unwrap();
-        }
-        discard_incomplete(data.path(), pack.id).unwrap();
-        assert!(!runtime.exists() && !staging.exists());
     }
 
     #[test]
@@ -2982,13 +2432,13 @@ mod tests {
     fn cancel_during_extraction_does_not_install() {
         let root = tempfile::tempdir().unwrap();
         let dest = root.path().join("bin").join("fixture");
-        let files = fixture_pack(vec![pin_body("whisper-server", b"\x7fELF")]);
-        let body = zip_of(&[("whisper-server-linux-x64-cpu", b"\x7fELF")]);
+        let files = fixture_pack(vec![pin_body("lib/engine.so", b"\x7fELF")]);
+        let body = tar_gz_of(&[("top/lib/engine.so", b"\x7fELF")]);
         let archive = Archive {
-            file: pin_body("server.zip", &body),
-            member: whisper_server,
+            file: pin_body("engine.tar.gz", &body),
+            member: below_top,
         };
-        let base = serve(vec![("server.zip", Route::Body(body))]);
+        let base = serve(vec![("engine.tar.gz", Route::Body(body))]);
         let asset = archived(&dest, &base, archive, files, true);
         // Cancel lands once the archive verified, as extraction starts.
         let cancel = Arc::new(AtomicBool::new(false));
@@ -3006,8 +2456,7 @@ mod tests {
         assert!(!asset.installed());
         assert!(leftover_parts(&staging_dir(&dest)).is_empty());
 
-        // Uncancelled: the release binary installs executable under
-        // the stable name.
+        // Uncancelled: the release files install executable.
         asset
             .install(
                 std::time::Duration::from_secs(5),
@@ -3016,7 +2465,7 @@ mod tests {
             )
             .unwrap();
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dest.join("whisper-server"))
+        let mode = std::fs::metadata(dest.join("lib/engine.so"))
             .unwrap()
             .permissions()
             .mode();
@@ -3096,12 +2545,11 @@ mod tests {
         std::fs::write(&untouched, b"outside staging").unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), &model_stage).unwrap();
 
-        let pack = SHERPA_PACKS.iter().find(|p| p.id == "sherpa-cpu").unwrap();
-        let runtime = sherpa_asset(data.path(), pack);
+        let runtime = engine_asset(data.path()).unwrap();
         let stage = runtime.staging();
-        std::fs::create_dir_all(stage.join("lib")).unwrap();
-        let library = stage.join("lib/libonnxruntime.so");
-        let library_part = stage.join("lib/libonnxruntime.so.part");
+        std::fs::create_dir_all(stage.join("licenses")).unwrap();
+        let library = stage.join("licenses/LICENSE");
+        let library_part = stage.join("licenses/LICENSE.part");
         let archive_part = stage.join(".archive.part");
         let unknown_part = stage.join("custom.part");
         for path in [&library, &library_part, &archive_part, &unknown_part] {
@@ -3158,390 +2606,356 @@ mod tests {
     #[test]
     fn delete_waits_for_running_jobs() {
         let data = tempfile::tempdir().unwrap();
-        let dir = fake_install(data.path(), "sherpa-cpu");
-        let pack = &SHERPA_PACKS[1];
-        let cancel = claim(pack.id, None).unwrap();
-        assert!(claim(pack.id, None).is_none(), "one job per id");
-        assert!(delete_sherpa_pack(data.path(), pack).is_err());
+        let dir = fake_install(data.path(), ENGINE_PACK_ID);
+        let cancel = claim(ENGINE_PACK_ID, None).unwrap();
+        assert!(claim(ENGINE_PACK_ID, None).is_none(), "one job per id");
+        assert!(delete_engine(data.path()).is_err());
         assert!(dir.exists());
-        run_claimed(pack.id, &cancel, Box::new(|_, _| Ok(())));
-        delete_sherpa_pack(data.path(), pack).unwrap();
+        run_claimed(ENGINE_PACK_ID, &cancel, Box::new(|_, _| Ok(())));
+        delete_engine(data.path()).unwrap();
         assert!(!dir.exists());
     }
 }
 
-// ---------------------------------------------------------------- GPU packs
+// ---------------------------------------------------------------- engine pack
 
-/// whisper-server binary packs from the pinned OpenWhispr/whisper.cpp
-/// release. CPU is tiny (~1MB); CUDA (~219MB) and Vulkan (~24MB) are
-/// large downloads, hence on-demand. Same tag + digests OpenWhispr
-/// pins, Linux x64 only (our platform). The release tag is mutable;
-/// the archive and the binary inside it are pinned by SHA-256.
-pub const WHISPER_CPP_TAG: &str = "0.0.10";
+/// transcribe.cpp, the library every local model except Whistle runs on:
+/// its release build with one module per processor generation, plus
+/// Vulkan for graphics cards of any maker. [`crate::engine`] loads it.
+pub const ENGINE_PACK_ID: &str = "speech-engine";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GpuBackend {
-    Cpu,
-    Cuda,
-    Vulkan,
-}
+const ENGINE_RELEASE: &str =
+    "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0";
 
-#[derive(Debug, Clone)]
-pub struct GpuPack {
-    pub id: &'static str,
-    pub backend: GpuBackend,
-    pub name: &'static str,
-    pub description: &'static str,
-    pub size_label: &'static str,
-    /// Release asset; its one binary installs as `whisper-server`.
-    pub archive: Archive,
-    pub files: &'static [PinnedFile],
-    /// Install subdir under `<data>/bin/`, also the binary dir.
-    pub subdir: &'static str,
-}
+const ENGINE_X86_64: &[PinnedFile] = &[
+    pin(
+        "libggml-base.so",
+        857_936,
+        "7869e9bb3f918e543228b3b192ac228e4a02dd41f31a84a9abd9d8b3cd97930e",
+    ),
+    pin(
+        "libggml-cpu-alderlake.so",
+        1_335_368,
+        "d44678a4d2b8ecdd2cdb21219fa74bae9da33da0a0558bede2911ed6864a3db3",
+    ),
+    pin(
+        "libggml-cpu-cannonlake.so",
+        1_523_784,
+        "b7d2fd4e7a0c41b9875ebc5d7019b06c1d76032e35084deef4832e1f03c833f6",
+    ),
+    pin(
+        "libggml-cpu-cascadelake.so",
+        1_536_072,
+        "836d8d74d354dccfaaa7e76a1cc8a6bc78cfa5ca914c2a31f77ad64b3a8a2fd1",
+    ),
+    pin(
+        "libggml-cpu-cooperlake.so",
+        1_536_072,
+        "eb3a3688b4da149bbb68f38da0790efeb1b7bd9cbf73bbb237f11762a483fe23",
+    ),
+    pin(
+        "libggml-cpu-haswell.so",
+        1_335_368,
+        "a0733a2a7fc2921bb93c24f241cf1dab26bcef7b50b83e322ede751d3ff5ad10",
+    ),
+    pin(
+        "libggml-cpu-icelake.so",
+        1_536_072,
+        "fda61b36a7e3b061fa64e0cf32b65bc1b0b3e915dcfe3705111d2d4f9e3193d8",
+    ),
+    pin(
+        "libggml-cpu-ivybridge.so",
+        1_265_736,
+        "e668bcb790574ceb819e70e8e200a7022c3ab34eb7bbdeef29532ffbfbbed48a",
+    ),
+    pin(
+        "libggml-cpu-piledriver.so",
+        1_261_640,
+        "54b06c91eb8b915b28bb4d8502647db48ba70dad85d1425c15c57f0fa9f749ab",
+    ),
+    pin(
+        "libggml-cpu-sandybridge.so",
+        1_249_352,
+        "5c5a4fcba5c2635ff22d99022e5b62862142b320621b179cf33d235f2b6e62c3",
+    ),
+    pin(
+        "libggml-cpu-sapphirerapids.so",
+        1_818_920,
+        "37604fb8df5b50751f99b09d23549cfe77efc512527d3bf7eb3ff07465db6f06",
+    ),
+    pin(
+        "libggml-cpu-skylakex.so",
+        1_527_880,
+        "d0c9e442ff57eeb61e753fa990a4e21f053b744817cd76be8396d3b9eb6f67a4",
+    ),
+    pin(
+        "libggml-cpu-sse42.so",
+        946_248,
+        "6bece7bd519ddc86a792867badd23737435485cbf28a5e8dcbfcfd737ac50f1c",
+    ),
+    pin(
+        "libggml-cpu-x64.so",
+        921_672,
+        "bb0b773429822a14d9dfc4c522a2aadbb2e3990dbcc6cd2c241612331a2bcb53",
+    ),
+    pin(
+        "libggml-cpu-zen4.so",
+        1_536_072,
+        "a641dcbdfcee68ff9538869f88e6277ce06bafff581196c2ae9a5f66a8859157",
+    ),
+    pin(
+        "libggml-vulkan.so",
+        43_688_072,
+        "c41cde31f5145e2b0f926f14afdd29badb4fd001be11b4a981278b00f2eab072",
+    ),
+    pin(
+        "libggml.so",
+        220_776,
+        "33d3f90688fc5438b54c9e8068725879eb6a4fd0617d845e601b6f4524f79536",
+    ),
+    pin(
+        "libtranscribe.so",
+        3_130_856,
+        "3db83a5f0e13455a3523d21933c985b3d6b4984ec4def9f2f8138d4620ffbfcf",
+    ),
+    pin(
+        "licenses/LICENSE",
+        1_083,
+        "86a53633b56f6b029d3cb42158bcc7aac0cdff898aceb13e83b93e368bbc4ac6",
+    ),
+    pin(
+        "licenses/ggml/LICENSE",
+        1_078,
+        "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+    ),
+    pin(
+        "licenses/src/third_party/miniz/LICENSE",
+        1_162,
+        "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d",
+    ),
+    pin(
+        "licenses/src/third_party/silero_vad/LICENSE",
+        1_075,
+        "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+    ),
+];
+const ENGINE_ARM64: &[PinnedFile] = &[
+    pin(
+        "libggml-base.so",
+        857_944,
+        "9917647b0307f2d2a0754cf045480fd375db7a55033cbaa2518fd8d30a01f94b",
+    ),
+    pin(
+        "libggml-cpu-armv8.0_1.so",
+        987_216,
+        "d8006e001a85437e2aacaa132fa1fbe7fe5d593d5fce9be9adf5bc4317108ed0",
+    ),
+    pin(
+        "libggml-cpu-armv8.2_1.so",
+        987_200,
+        "cd8028167818e07f7339207411b7519eb869dc7353f655c5864085505daeb184",
+    ),
+    pin(
+        "libggml-cpu-armv8.2_2.so",
+        987_200,
+        "289a2433382a947b81c0d410cd91dfe903a2ba7ddfc5987621faa6f57199e4e8",
+    ),
+    pin(
+        "libggml-cpu-armv8.2_3.so",
+        987_192,
+        "05fc01039ccb73cbea9f040b6868a9ef2bac05d9ee810ba711a7e3e4ae67cf1b",
+    ),
+    pin(
+        "libggml-cpu-armv8.6_1.so",
+        987_192,
+        "671a3ef2a088d3595f78ba2c5629fab30052bc84f6d8b1bdb1f09fc4db0e1236",
+    ),
+    pin(
+        "libggml-cpu-armv8.6_2.so",
+        987_192,
+        "0c381e7fef95133349c928f1b22efe5915a9ce168f3fbfcba0e68f161252c65e",
+    ),
+    pin(
+        "libggml-cpu-armv9.2_1.so",
+        1_052_728,
+        "95efd3d79dcfb32fb585788a48948c30afa094386fa4a32a180aac55d7e26cd7",
+    ),
+    pin(
+        "libggml-cpu-armv9.2_2.so",
+        1_052_728,
+        "6669af0a3150e8bc87336bdbf5768fdd1e21e40bcd70ed0798fd21f14e6e9096",
+    ),
+    pin(
+        "libggml-vulkan.so",
+        43_655_392,
+        "0b9d3c3d26daf4b0f73b1aea38a47e2d90af81d6c897f393d496c1fe22802476",
+    ),
+    pin(
+        "libggml.so",
+        266_024,
+        "0fc2eee5d550965d0cdb5cb22c1654b03da6dadb9abb5848a1c00c8a9174eabf",
+    ),
+    pin(
+        "libtranscribe.so",
+        2_627_120,
+        "4a1bcb4ccebdf974f2eabb4c506d6b644bd0c107bb8fbe1e9ae27f57144dc157",
+    ),
+    pin(
+        "licenses/LICENSE",
+        1_083,
+        "86a53633b56f6b029d3cb42158bcc7aac0cdff898aceb13e83b93e368bbc4ac6",
+    ),
+    pin(
+        "licenses/ggml/LICENSE",
+        1_078,
+        "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+    ),
+    pin(
+        "licenses/src/third_party/miniz/LICENSE",
+        1_162,
+        "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d",
+    ),
+    pin(
+        "licenses/src/third_party/silero_vad/LICENSE",
+        1_075,
+        "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+    ),
+];
 
-/// The zips ship the binary under its release name
-/// (`whisper-server-linux-x64-cuda`, …); runners use one stable path.
-fn whisper_server(member: &str) -> Option<&str> {
-    member
-        .starts_with("whisper-server")
-        .then_some("whisper-server")
-}
-
-const fn zip(name: &'static str, bytes: u64, sha256: &'static str) -> Archive {
+const fn tar_gz(name: &'static str, bytes: u64, sha256: &'static str) -> Archive {
     Archive {
         file: pin(name, bytes, sha256),
-        member: whisper_server,
+        member: below_top,
     }
 }
 
-pub const GPU_PACKS: &[GpuPack] = &[
-    GpuPack {
-        id: "whisper-cpu",
-        backend: GpuBackend::Cpu,
-        name: "CPU server",
-        description: "Portable whisper-server, works everywhere",
-        size_label: "1.3MB",
-        archive: zip(
-            "whisper-server-linux-x64-cpu.zip",
-            1_297_401,
-            "d10561f59eabb6e3273d721bc31e17092aa30ec543d9f3931e8ae04c58be6dd4",
-        ),
-        files: &[pin(
-            "whisper-server",
-            3_219_648,
-            "47f6d37417cd9acde262f6d4bbebb09834f9cdb7f3f05fa71cd94c235eadb970",
-        )],
-        subdir: "whisper-cpu",
-    },
-    GpuPack {
-        id: "whisper-cuda",
-        backend: GpuBackend::Cuda,
-        name: "CUDA server",
-        description: "NVIDIA GPUs (Pascal 6.1+, needs proprietary driver)",
-        size_label: "219MB",
-        archive: zip(
-            "whisper-server-linux-x64-cuda.zip",
-            218_743_566,
-            "9282d706a3c1853e10f563be5fab3d7e9e544142cc73fe9e6470aaeeaf0a5454",
-        ),
-        files: &[pin(
-            "whisper-server",
-            239_825_688,
-            "1980c73b9072b578848c7db3c0fdedaa6816ef2041a2451e636f4277a740f5d0",
-        )],
-        subdir: "whisper-cuda",
-    },
-    GpuPack {
-        id: "whisper-vulkan",
-        backend: GpuBackend::Vulkan,
-        name: "Vulkan server",
-        description: "AMD/Intel/discrete GPUs via Vulkan",
-        size_label: "24MB",
-        archive: zip(
-            "whisper-server-linux-x64-vulkan.zip",
-            24_013_074,
-            "7bcd8b226cae9b0384613ce315fd8afab533fbdc5c3731343a09de8693eca203",
-        ),
-        files: &[pin(
-            "whisper-server",
-            77_248_920,
-            "7e684ce2a976854f03438915ece0564a5d69ed0ec09dc97a4c5db54e180b9cf3",
-        )],
-        subdir: "whisper-vulkan",
-    },
-];
-
-fn gpu_url(asset: &str) -> String {
-    format!("https://github.com/OpenWhispr/whisper.cpp/releases/download/{WHISPER_CPP_TAG}/{asset}")
+/// This arch's release archive and the files installed from it.
+fn engine_build() -> Result<(Archive, &'static [PinnedFile]), String> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok((
+            tar_gz(
+                "transcribe-native-0.6.0-linux-x86_64-cpu-vulkan.tar.gz",
+                22_614_272,
+                "6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d",
+            ),
+            ENGINE_X86_64,
+        )),
+        "aarch64" => Ok((
+            tar_gz(
+                "transcribe-native-0.6.0-linux-aarch64-cpu-vulkan.tar.gz",
+                18_271_700,
+                "22f68478b923c78cb3a9bd2e7a014dc3f978397db81cffc379d47c53299184f4",
+            ),
+            ENGINE_ARM64,
+        )),
+        other => Err(format!("the speech engine has no build for {other}")),
+    }
 }
 
-pub fn gpu_bin_dir(data_dir: &Path, pack: &GpuPack) -> PathBuf {
-    data_dir.join("bin").join(pack.subdir)
+pub fn engine_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("bin").join(ENGINE_PACK_ID)
 }
 
-fn gpu_asset(data_dir: &Path, pack: &GpuPack) -> Asset {
-    Asset {
-        id: pack.id,
+fn engine_asset(data_dir: &Path) -> Result<Asset, String> {
+    let (archive, files) = engine_build()?;
+    Ok(Asset {
+        id: ENGINE_PACK_ID,
         data_dir: data_dir.to_path_buf(),
-        dir: gpu_bin_dir(data_dir, pack),
-        url: gpu_url(pack.archive.file.name),
-        archive: Some(pack.archive),
-        files: pack.files,
+        dir: engine_dir(data_dir),
+        url: format!("{ENGINE_RELEASE}/{}", archive.file.name),
+        archive: Some(archive),
+        files,
         executable: true,
-        legacy: true,
-        legacy_vocab: false,
-    }
+        legacy: false,
+    })
 }
 
-/// Installed = the verified whisper-server binary (see `is_installed`).
-pub fn gpu_installed(data_dir: &Path, pack: &GpuPack) -> bool {
-    gpu_asset(data_dir, pack).installed()
+pub fn engine_installed(data_dir: &Path) -> bool {
+    engine_asset(data_dir).is_ok_and(|a| a.installed())
 }
 
-/// Detection is advisory only (never auto-selects): NVIDIA via
-/// nvidia-smi, Vulkan via vulkaninfo presence.
-#[derive(Debug, Clone, Default)]
-pub struct GpuDetect {
-    pub nvidia_gpu: Option<String>,
-    pub vulkan_tools: bool,
+pub fn delete_engine(data_dir: &Path) -> std::io::Result<()> {
+    engine_asset(data_dir).map_or(Ok(()), |a| a.delete())
 }
 
-pub fn detect_gpu() -> GpuDetect {
-    let mut out = GpuDetect::default();
-    if let Ok(info) = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=name", "--format=csv,noheader"])
-        .output()
-        && info.status.success()
-    {
-        let name = String::from_utf8_lossy(&info.stdout)
-            .lines()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if !name.is_empty() {
-            out.nvidia_gpu = Some(name);
+/// Download the engine on a worker thread. No-op if running; fails
+/// visibly when this arch has no build.
+pub fn start_engine_download(data_dir: PathBuf) {
+    let total = engine_build().ok().map(|(archive, _)| archive.file.bytes);
+    start_job(
+        ENGINE_PACK_ID,
+        total,
+        Box::new(move |cancel, cb| engine_asset(&data_dir)?.install(READ_TIMEOUT, cancel, cb)),
+    );
+}
+
+/// What earlier versions downloaded and nothing uses any more: their
+/// server programs, the Python environment and the models in the old
+/// formats. All of it was fetched by the app and none of it is user data.
+pub fn old_engine_files(data_dir: &Path) -> Vec<PathBuf> {
+    let bin = data_dir.join("bin");
+    let models = models_dir(data_dir);
+    // Installs, and what an interrupted one left beside them.
+    let mut old: Vec<PathBuf> = std::fs::read_dir(bin)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            ["whisper-", "sherpa-", "qwen-"]
+                .iter()
+                .any(|engine| name.contains(engine))
+        })
+        .map(|entry| entry.path())
+        .chain([models.join("bark"), data_dir.join("hotwords")])
+        .collect();
+    // An old and a new install of the same model share a directory, and
+    // installing the new one replaces it.
+    for model in PARAKEET_MODELS.iter().chain(QWEN_MODELS) {
+        let dir = model_dir(data_dir, model);
+        if dir.join("tokens.txt").exists() || dir.join("merges.txt").exists() {
+            old.push(dir);
         }
     }
-    out.vulkan_tools = std::process::Command::new("vulkaninfo")
-        .arg("--summary")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    out
+    old.retain(|path| path.exists());
+    old
 }
 
-/// Human recommendation line for the picker. Manual choice always wins.
-pub fn gpu_recommendation(det: &GpuDetect) -> &'static str {
-    if det.nvidia_gpu.is_some() {
-        "Recommended for this machine: CUDA (NVIDIA detected)"
-    } else if det.vulkan_tools {
-        "Recommended for this machine: Vulkan"
-    } else {
-        "No GPU runtimes detected: CPU is the safe choice"
+/// Bytes used by [`old_engine_files`]. Walks directories: not for the
+/// GTK thread.
+pub fn old_engine_bytes(data_dir: &Path) -> u64 {
+    fn size(path: &Path) -> u64 {
+        let Ok(meta) = path.symlink_metadata() else {
+            return 0;
+        };
+        if !meta.is_dir() {
+            return meta.len();
+        }
+        std::fs::read_dir(path)
+            .map(|dir| dir.flatten().map(|entry| size(&entry.path())).sum())
+            .unwrap_or(0)
     }
+    old_engine_files(data_dir)
+        .iter()
+        .map(|path| size(path))
+        .sum()
 }
 
-/// Download + verify + install a GPU pack. Blocking; run on a worker
-/// thread.
-pub fn download_gpu_pack(
-    data_dir: &Path,
-    pack: &GpuPack,
-    cancel: &AtomicBool,
-    on_event: &DownloadCallback,
-) -> Result<(), String> {
-    gpu_asset(data_dir, pack).install(READ_TIMEOUT, cancel, on_event)
-}
-
-pub fn delete_gpu_pack(data_dir: &Path, pack: &GpuPack) -> std::io::Result<()> {
-    gpu_asset(data_dir, pack).delete()
-}
-
-/// Start a GPU pack download on a worker thread. No-op if running.
-/// Shares the download state map with model downloads.
-pub fn start_gpu_download(data_dir: PathBuf, id: &'static str) {
-    let Some(pack) = GPU_PACKS.iter().find(|p| p.id == id) else {
-        return;
-    };
-    start_job(
-        id,
-        Some(pack.archive.file.bytes),
-        Box::new(move |cancel, cb| download_gpu_pack(&data_dir, pack, cancel, cb)),
-    );
-}
-
-// ---------------------------------------------------------------- sherpa runtimes
-
-/// sherpa-onnx server runtimes for parakeet/orukeet/cohere models
-/// (whisper models use the whisper-server packs above instead).
-/// Same v1.13.8 upstream OpenWhispr fetches. The servers and their
-/// runtime libraries are pinned.
-pub const SHERPA_TAG: &str = "v1.13.8";
-
-#[derive(Debug, Clone)]
-pub struct SherpaPack {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
-    pub size_label: &'static str,
-    pub archive: Archive,
-    pub files: &'static [PinnedFile],
-    pub subdir: &'static str,
-    /// The server binaries (relative to subdir), among `files`.
-    pub binaries: &'static [&'static str],
-}
-
-const SHERPA_SERVERS: &[&str] = &[
-    "bin/sherpa-onnx-offline-websocket-server",
-    "bin/sherpa-onnx-online-websocket-server",
-];
-
-pub const SHERPA_PACKS: &[SherpaPack] = &[
-    SherpaPack {
-        id: "sherpa-cuda",
-        name: "Sherpa CUDA server",
-        description: "Offline + online websocket servers, CUDA 13 (needs system CUDA libs)",
-        size_label: "255MB",
-        archive: tar_bz2(
-            "sherpa-onnx-v1.13.8-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2",
-            254_858_007,
-            "7eddaee14a42d143ec995ed68e9ec3623dd6ca9d22076139d4c0879c3121c819",
-        ),
-        files: &[
-            pin(
-                "bin/sherpa-onnx-offline-websocket-server",
-                3_060_184,
-                "9808cf3ad8caa92bee71b000e8080bf57c6117175151dc1791868c7003f05a3f",
-            ),
-            pin(
-                "bin/sherpa-onnx-online-websocket-server",
-                2_729_584,
-                "3bd79f958e15a29524b6be4d6f56b905c1b8dc90a1fbbd2e22c3a8e144838822",
-            ),
-            pin(
-                "lib/libonnxruntime.so",
-                27_691_993,
-                "d93d9b6a7610b0084f6962eb05da1b56667c81d28031ec68ac45375460a398ff",
-            ),
-            pin(
-                "lib/libonnxruntime_providers_cuda.so",
-                279_766_824,
-                "ea130388ae67b40e1bacd1917a7aaf9254a8278a3ce7e08bbb0dcd0d3b004794",
-            ),
-            pin(
-                "lib/libonnxruntime_providers_shared.so",
-                14_632,
-                "c6a12593396095f5670160e284c35d1700b7708cf3037b7042e2a5200ccae772",
-            ),
-            pin(
-                "lib/libonnxruntime_providers_tensorrt.so",
-                863_240,
-                "da7d0520c763e2b8bc57caec275e5394aa02280cc0f0695cc9a710e6ed25dd41",
-            ),
-            pin(
-                "lib/libsherpa-onnx-c-api.so",
-                5_162_520,
-                "b6aee82c3e6d96ccc7888ec71641a0bf3003c8b2cd6bdae218d2d09448fe0b60",
-            ),
-            pin(
-                "lib/libsherpa-onnx-cxx-api.so",
-                177_112,
-                "b2d98a3f46007ce829b4534513caf275317afa7ace8b58bbcf083da10add2bcd",
-            ),
-        ],
-        subdir: "sherpa-cuda",
-        binaries: SHERPA_SERVERS,
-    },
-    SherpaPack {
-        id: "sherpa-cpu",
-        name: "Sherpa CPU server",
-        description: "Offline + online websocket servers, onnxruntime included",
-        size_label: "25MB",
-        archive: tar_bz2(
-            "sherpa-onnx-v1.13.8-linux-x64-shared-no-tts.tar.bz2",
-            24_802_494,
-            "d0f96c8b65c6cd0974fada22737e337de81bc8cd2abbec2e39caf358b1eec5fc",
-        ),
-        files: &[
-            pin(
-                "bin/sherpa-onnx-offline-websocket-server",
-                3_071_832,
-                "a119ec9d7b156164ef02f097734f736932763ee3f8c1c8f975ea558b51b33dae",
-            ),
-            pin(
-                "bin/sherpa-onnx-online-websocket-server",
-                2_770_096,
-                "1e04fb013fe3a56667b124f123e8a93ede84360b263ed60f7189367b4a0261dd",
-            ),
-            pin(
-                "lib/libonnxruntime.so",
-                27_026_609,
-                "4b3607aebd1784b26b6f9b20e4bd974c7ab8287043e4d095cb7d2cb40b5e566e",
-            ),
-            // ONNX Runtime is the only bundled library the CPU servers load.
-        ],
-        subdir: "sherpa-cpu",
-        binaries: SHERPA_SERVERS,
-    },
-];
-
-fn sherpa_url(asset: &str) -> String {
-    format!("https://github.com/k2-fsa/sherpa-onnx/releases/download/{SHERPA_TAG}/{asset}")
-}
-
-pub fn sherpa_bin_dir(data_dir: &Path, pack: &SherpaPack) -> PathBuf {
-    data_dir.join("bin").join(pack.subdir)
-}
-
-fn sherpa_asset(data_dir: &Path, pack: &SherpaPack) -> Asset {
-    Asset {
-        id: pack.id,
-        data_dir: data_dir.to_path_buf(),
-        dir: sherpa_bin_dir(data_dir, pack),
-        url: sherpa_url(pack.archive.file.name),
-        archive: Some(pack.archive),
-        files: pack.files,
-        executable: true,
-        legacy: true,
-        legacy_vocab: false,
+pub fn delete_old_engine_files(data_dir: &Path) -> std::io::Result<()> {
+    let _cache = try_lock_download_cache(data_dir)?;
+    for path in old_engine_files(data_dir) {
+        if path.is_dir() {
+            remove_dir_if_present(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
     }
-}
-
-/// Installed = servers and libraries verified (see `is_installed`).
-pub fn sherpa_installed(data_dir: &Path, pack: &SherpaPack) -> bool {
-    sherpa_asset(data_dir, pack).installed()
-}
-
-/// Download + verify + install a sherpa pack. Blocking; run on a
-/// worker thread.
-pub fn download_sherpa_pack(
-    data_dir: &Path,
-    pack: &SherpaPack,
-    cancel: &AtomicBool,
-    on_event: &DownloadCallback,
-) -> Result<(), String> {
-    sherpa_asset(data_dir, pack).install(READ_TIMEOUT, cancel, on_event)
-}
-
-pub fn delete_sherpa_pack(data_dir: &Path, pack: &SherpaPack) -> std::io::Result<()> {
-    sherpa_asset(data_dir, pack).delete()
-}
-
-/// Start a sherpa pack download on a worker thread. No-op if running.
-pub fn start_sherpa_download(data_dir: PathBuf, id: &'static str) {
-    let Some(pack) = SHERPA_PACKS.iter().find(|p| p.id == id) else {
-        return;
-    };
-    start_job(
-        id,
-        Some(pack.archive.file.bytes),
-        Box::new(move |cancel, cb| download_sherpa_pack(&data_dir, pack, cancel, cb)),
-    );
+    Ok(())
 }
 
 // ---------------------------------------------------------------- needle engine
-//
+
 // Whistle's `needle` binary: one file per arch, no archive. The first
 // pin is the download from the last needle3 commit shipping the CLI.
 // The second accepts the previous build on disk. Both hashes are LFS oids.
@@ -3601,7 +3015,6 @@ fn needle_asset(data_dir: &Path) -> Result<Asset, String> {
         files,
         executable: true,
         legacy: true,
-        legacy_vocab: false,
     })
 }
 
@@ -3633,771 +3046,4 @@ pub fn start_needle_download(data_dir: PathBuf) {
         total,
         Box::new(move |cancel, cb| download_needle_pack(&data_dir, cancel, cb)),
     );
-}
-
-// ---------------------------------------------------------------- Qwen runtime
-//
-// Qwen3-ASR runs on the upstream `qwen-asr` Python package (torch),
-// not a native binary: a "runtime pack" here is a managed Python
-// 3.12 environment under `<data>/bin/<subdir>/` (private interpreter
-// + `venv` + locked pip specs) plus the sidecar server script
-// (embedded in `crate::transcribe`, written on server ensure). Two
-// packs mirror the two `qwen-asr` backends: transformers (CPU or
-// CUDA, offline decode) and vLLM (NVIDIA GPU, offline + live
-// streaming).
-//
-// Provisioning is self-contained: a private pinned `uv` binary
-// fetches a pinned portable CPython 3.12 into owned staging
-// storage — system `python3`, `pip`, `python3-venv`, user
-// environments and shell configuration are never consulted, and
-// nothing is added to the global `PATH`. See `crate::qwen_runtime`
-// for pins, the lock audit, staging/activation and cancellation.
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QwenRuntime {
-    Transformers,
-    Vllm,
-}
-
-#[derive(Debug, Clone)]
-pub struct QwenPack {
-    pub id: &'static str,
-    pub backend: QwenRuntime,
-    pub name: &'static str,
-    pub description: &'static str,
-    pub size_label: &'static str,
-    pub size_bytes: u64,
-    pub subdir: &'static str,
-}
-
-impl QwenPack {
-    /// Locked pip specs for this backend (see `crate::qwen_runtime`).
-    pub fn pip_specs(&self) -> &'static [&'static str] {
-        match self.backend {
-            QwenRuntime::Transformers => crate::qwen_runtime::locked_specs_transformers(),
-            QwenRuntime::Vllm => crate::qwen_runtime::locked_specs_vllm(),
-        }
-    }
-
-    pub fn import_checks(&self) -> &'static [&'static str] {
-        match self.backend {
-            QwenRuntime::Transformers => crate::qwen_runtime::import_checks_transformers(),
-            QwenRuntime::Vllm => crate::qwen_runtime::import_checks_vllm(),
-        }
-    }
-}
-
-pub const QWEN_PACKS: &[QwenPack] = &[
-    QwenPack {
-        id: "qwen-transformers",
-        backend: QwenRuntime::Transformers,
-        name: "Qwen transformers runtime",
-        description: "CPU or NVIDIA GPU, offline decode (no live streaming); self-contained Python 3.12",
-        size_label: "~4GB",
-        size_bytes: 4_000_000_000,
-        subdir: "qwen-transformers",
-    },
-    QwenPack {
-        id: "qwen-vllm",
-        backend: QwenRuntime::Vllm,
-        name: "Qwen vLLM runtime",
-        description: "NVIDIA GPU only, offline + live streaming; self-contained Python 3.12",
-        size_label: "~9GB",
-        size_bytes: 9_000_000_000,
-        subdir: "qwen-vllm",
-    },
-];
-
-pub fn qwen_runtime_dir(data_dir: &Path, pack: &QwenPack) -> PathBuf {
-    crate::qwen_runtime::runtime_dir(data_dir, pack.subdir)
-}
-
-pub fn qwen_venv_python(data_dir: &Path, pack: &QwenPack) -> PathBuf {
-    crate::qwen_runtime::venv_python(&qwen_runtime_dir(data_dir, pack))
-}
-
-/// Installed = venv provisioned by the managed installer AND
-/// verified (v2 marker written after post-activation import checks
-/// at the final path) AND self-contained (the venv interpreter
-/// resolves inside the runtime dir — a venv left pointing at deleted
-/// staging is broken, never trusted). No per-poll python spawn: the
-/// marker pins the backend spec set + interpreter, so a spec bump or
-/// an old system-python (e.g. 3.14) venv reinstalls instead of being
-/// trusted. Incomplete installs never write the marker.
-pub fn qwen_installed(data_dir: &Path, pack: &QwenPack) -> bool {
-    let dir = qwen_runtime_dir(data_dir, pack);
-    if !qwen_venv_python(data_dir, pack).exists() {
-        return false;
-    }
-    if !crate::qwen_runtime::venv_python_self_contained(&dir) {
-        return false;
-    }
-    match std::fs::read_to_string(dir.join(".installed")) {
-        Ok(mark) => crate::qwen_runtime::marker_valid(&mark, pack.subdir, pack.pip_specs()),
-        Err(_) => false,
-    }
-}
-
-fn dir_bytes(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    entries.flatten().fold(0u64, |sum, entry| {
-        let size = entry.file_type().map_or(0, |kind| {
-            if kind.is_dir() {
-                dir_bytes(&entry.path())
-            } else if kind.is_file() {
-                entry.metadata().map_or(0, |m| m.len())
-            } else {
-                0
-            }
-        });
-        sum.saturating_add(size)
-    })
-}
-
-/// Approximate unpack meter scoped to exactly the dirs being
-/// written. Returns the stop flag + join handle; the caller must set
-/// the flag and join (stopping the thread) once the child exits.
-fn spawn_meter(
-    dirs: Vec<PathBuf>,
-    total: u64,
-    on_event: &DownloadCallback,
-) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
-    let done = Arc::new(AtomicBool::new(false));
-    let flag = done.clone();
-    let cb = on_event.clone();
-    let handle = std::thread::spawn(move || {
-        while !flag.load(Ordering::SeqCst) {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let mut sum = 0u64;
-            for dir in &dirs {
-                sum = sum.saturating_add(dir_bytes(dir));
-            }
-            cb(DownloadEvent::Progress {
-                received: sum.min(total),
-                total: Some(total),
-            });
-            if flag.load(Ordering::SeqCst) {
-                break;
-            }
-        }
-    });
-    (done, handle)
-}
-
-/// Download resolved wheels with exact byte progress (sizes via
-/// HEAD; unknown sizes still download, the bar clamps at 100%),
-/// then install offline from the local wheel dir. Unpack progress
-/// rides a meter scoped to the venv tree against the pack estimate.
-#[allow(clippy::too_many_arguments)]
-fn install_wheels_offline(
-    pip: &Path,
-    refs: &[crate::qwen_runtime::WheelRef],
-    wheels: &Path,
-    runtime: &Path,
-    pack: &QwenPack,
-    cancel: &AtomicBool,
-    on_event: &DownloadCallback,
-    log_path: &Path,
-) -> Result<(), String> {
-    use crate::qwen_runtime as qr;
-    let sizes = qr::wheel_sizes(refs, cancel)?;
-    let total: u64 = sizes.iter().flatten().sum::<u64>().max(1);
-    let mut base = 0u64;
-    for (w, _size) in refs.iter().zip(sizes.iter()) {
-        if cancel.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        eprintln!("[qwen] {}: fetching {}=={}", pack.id, w.name, w.version);
-        let dest = wheels.join(qr::filename_of_url(&w.url));
-        // Transient network blips must not fail a multi-GB fetch:
-        // retry the single GET (pip itself retries 5x). Cancel still
-        // aborts between attempts; the last error surfaces.
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            let cb = |rec: u64, _tot: Option<u64>| {
-                on_event(DownloadEvent::Progress {
-                    received: base.saturating_add(rec),
-                    total: Some(total),
-                });
-            };
-            match qr::download_verified(&w.url, &dest, &w.sha256, cancel, &cb) {
-                Ok(()) => break,
-                Err(e) if qr::is_cancel_error(&e) || attempt >= 3 => {
-                    if attempt >= 3 && !qr::is_cancel_error(&e) {
-                        eprintln!(
-                            "[qwen] {}: {}=={} failed after 3 attempts",
-                            pack.id, w.name, w.version
-                        );
-                    }
-                    return Err(e);
-                }
-                Err(e) => {
-                    eprintln!(
-                        "[qwen] {}: {}=={} attempt {attempt}/3 failed ({e}); retrying",
-                        pack.id, w.name, w.version
-                    );
-                    std::thread::sleep(std::time::Duration::from_secs(2 * attempt as u64));
-                }
-            }
-        }
-        base = base.saturating_add(std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0));
-    }
-    if cancel.load(Ordering::SeqCst) {
-        return Err("cancelled".to_string());
-    }
-    let wheels_s = wheels.to_string_lossy().to_string();
-    let (done, meter) = spawn_meter(vec![runtime.join("venv")], pack.size_bytes, on_event);
-    let mut cmd = std::process::Command::new(pip);
-    cmd.args([
-        "install",
-        "--no-index",
-        "--find-links",
-        &wheels_s,
-        "--prefer-binary",
-        "--disable-pip-version-check",
-    ])
-    .args(pack.pip_specs())
-    .env("PIP_NO_CACHE_DIR", "1")
-    .env_remove("PYTHONHOME")
-    .env_remove("PYTHONPATH")
-    .env_remove("VIRTUAL_ENV");
-    let r = qr::run_cancellable(&mut cmd, cancel, log_path, "pip install (offline)");
-    done.store(true, Ordering::SeqCst);
-    let _ = meter.join();
-    r
-}
-
-/// Fallback when wheels cannot be prefetched: direct install with a
-/// meter scoped to exactly the dirs pip writes (its cache + the venv
-/// tree) against the pack estimate.
-fn install_direct_with_meter(
-    pip: &Path,
-    pack: &QwenPack,
-    staging: &Path,
-    runtime: &Path,
-    cancel: &AtomicBool,
-    on_event: &DownloadCallback,
-    log_path: &Path,
-) -> Result<(), String> {
-    use crate::qwen_runtime as qr;
-    let cache = staging.join("pip-cache");
-    let (done, meter) = spawn_meter(
-        vec![cache.clone(), runtime.join("venv")],
-        pack.size_bytes,
-        on_event,
-    );
-    let mut cmd = std::process::Command::new(pip);
-    cmd.args(["install", "--prefer-binary", "--disable-pip-version-check"])
-        .args(pack.pip_specs())
-        .env("PIP_CACHE_DIR", &cache)
-        .env_remove("PYTHONHOME")
-        .env_remove("PYTHONPATH")
-        .env_remove("VIRTUAL_ENV");
-    let r = qr::run_cancellable(&mut cmd, cancel, log_path, "pip install");
-    done.store(true, Ordering::SeqCst);
-    let _ = meter.join();
-    r
-}
-
-/// Provision the managed runtime: private Python 3.12 + venv at the
-/// final path + locked deps + verification, transactionally.
-/// Blocking; run on a worker thread. Reuses the download
-/// event/cancel machinery (pip yields no byte counts, so dependency
-/// installation reports the Installing phase with stages in
-/// install.log).
-///
-/// Guarantees: GPU-gated before large vLLM downloads; staging under
-/// owned storage with sha/version verification; venv created at its
-/// final path (never relocated); previous working runtime restored
-/// on failure/cancel; `"cancelled"` preserved distinctly; detailed
-/// diagnostics in `<staging>/install.log` (+ `<runtime>/install.log`
-/// on success), concise error strings otherwise.
-pub fn download_qwen_runtime(
-    data_dir: &Path,
-    pack: &QwenPack,
-    cancel: &AtomicBool,
-    on_event: &DownloadCallback,
-) -> Result<(), String> {
-    let _locks = lock_asset_change(data_dir, pack.id).map_err(|e| format!("asset lock: {e}"))?;
-    use crate::qwen_runtime as qr;
-    qr::supported_platform()?;
-    qr::check_locked_compat()?;
-    if pack.backend == QwenRuntime::Vllm {
-        qr::check_gpu_for_vllm()?;
-    }
-    if cancel.load(Ordering::SeqCst) {
-        return Err("cancelled".to_string());
-    }
-    let _ = std::fs::remove_file(qr::failed_log(data_dir, pack.subdir));
-    let staging = qr::staging_dir(data_dir, pack.subdir);
-    let runtime = qr::runtime_dir(data_dir, pack.subdir);
-    let backup = qr::backup_dir(data_dir, pack.subdir);
-    restore_qwen_backup(data_dir, pack).map_err(|e| format!("restore previous runtime: {e}"))?;
-    // Stale staging from an interrupted (SIGKILL) run: owned, drop it.
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("mkdir staging: {e}"))?;
-    let log_path = staging.join("install.log");
-    let _ = std::fs::write(&log_path, format!("qwen {} install\n", pack.id));
-    let stage = |s: qr::Stage| {
-        eprintln!("[qwen] {}: {}", pack.id, s.label());
-        on_event(DownloadEvent::Installing);
-    };
-    let mut replacing = false;
-    let result: Result<(), String> = (|| {
-        stage(qr::Stage::FetchUv);
-        if cancel.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        let progress = |received: u64, total: Option<u64>| {
-            on_event(DownloadEvent::Progress { received, total });
-        };
-        let uv = qr::ensure_private_uv(&staging, cancel, &progress)?;
-        if cancel.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        // Preserve a working runtime across replacement; partial,
-        // legacy (system-python/3.14), or staging-linked (venv python
-        // resolving outside the runtime) installs are not working.
-        let had_working = qwen_installed(data_dir, pack);
-        if runtime.exists() {
-            if had_working {
-                let _ = std::fs::remove_dir_all(&backup);
-                std::fs::rename(&runtime, &backup)
-                    .map_err(|e| format!("stage previous runtime: {e}"))?;
-            } else {
-                std::fs::remove_dir_all(&runtime)
-                    .map_err(|e| format!("clear stale runtime: {e}"))?;
-            }
-        }
-        replacing = true;
-        std::fs::create_dir_all(&runtime).map_err(|e| format!("mkdir runtime: {e}"))?;
-        // Managed interpreter INSIDE the final runtime root: venvs
-        // symlink (and share the stdlib of) their base interpreter,
-        // so a base under staging would dangle as soon as staging is
-        // cleaned. Only downloads live in staging.
-        stage(qr::Stage::InstallPython);
-        let python =
-            qr::ensure_managed_python(&uv, &runtime.join("python"), &staging, cancel, &log_path)?;
-        if cancel.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        // Venv at the FINAL path (venvs embed absolute paths), from
-        // the FINAL interpreter above.
-        stage(qr::Stage::CreateVenv);
-        let mut venv_cmd = std::process::Command::new(&python);
-        venv_cmd
-            .args(["-m", "venv", "venv"])
-            .current_dir(&runtime)
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .env_remove("VIRTUAL_ENV");
-        qr::run_cancellable(&mut venv_cmd, cancel, &log_path, "create venv")?;
-        let venv_python = qr::venv_python(&runtime);
-        if !venv_python.exists() {
-            return Err("venv python missing after create (see install.log)".to_string());
-        }
-        // Locked deps via the venv pip (private, prefer wheels).
-        // Two phases so the multi-GB fetch has exact byte progress:
-        // pip only draws % on a TTY (a log file is not one), so we
-        // first resolve to pinned wheel URLs (`--dry-run --report`),
-        // download each wheel ourselves with per-byte events, then
-        // install offline from the local wheel dir. Anything the
-        // resolver cannot pin to sha-verified wheels (sdists, report
-        // failures) falls back to a direct install whose meter is
-        // scoped to exactly the dirs pip writes (cache + venv).
-        stage(qr::Stage::InstallDeps);
-        let pip = runtime.join("venv").join("bin").join("pip");
-        let wheels = staging.join("wheels");
-        std::fs::create_dir_all(&wheels).map_err(|e| format!("mkdir wheels: {e}"))?;
-        let report = staging.join("pip-report.json");
-        let mut resolve_cmd = std::process::Command::new(&pip);
-        resolve_cmd
-            .args([
-                "install",
-                "--dry-run",
-                "--report",
-                &report.to_string_lossy(),
-                "--prefer-binary",
-                "--disable-pip-version-check",
-            ])
-            .args(pack.pip_specs())
-            .env("PIP_NO_CACHE_DIR", "1")
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .env_remove("VIRTUAL_ENV");
-        let resolved = qr::run_cancellable(&mut resolve_cmd, cancel, &log_path, "pip resolve")
-            .and_then(|()| {
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("cancelled".to_string());
-                }
-                qr::parse_pip_report(&report)
-            });
-        match resolved {
-            Ok(refs) if refs.iter().all(|w| w.is_wheel) => install_wheels_offline(
-                &pip, &refs, &wheels, &runtime, pack, cancel, on_event, &log_path,
-            )?,
-            Ok(_) => {
-                eprintln!(
-                    "[qwen] {}: sdist in resolution set; direct install (see install.log)",
-                    pack.id
-                );
-                install_direct_with_meter(
-                    &pip, pack, &staging, &runtime, cancel, on_event, &log_path,
-                )?;
-            }
-            Err(e) => {
-                eprintln!(
-                    "[qwen] {}: wheel prefetch unavailable ({e}); direct install",
-                    pack.id
-                );
-                install_direct_with_meter(
-                    &pip, pack, &staging, &runtime, cancel, on_event, &log_path,
-                )?;
-            }
-        }
-        if cancel.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        // Post-activation verification AT the final path.
-        stage(qr::Stage::Verify);
-        let check = format!("import {}", pack.import_checks().join(", "));
-        let mut check_cmd = std::process::Command::new(&venv_python);
-        check_cmd.args(["-c", &check]);
-        check_cmd
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .env_remove("VIRTUAL_ENV");
-        qr::run_cancellable(&mut check_cmd, cancel, &log_path, "import check")?;
-        // Interpreter identity at the final path (never 3.14).
-        let out = std::process::Command::new(&venv_python)
-            .arg("--version")
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .env_remove("VIRTUAL_ENV")
-            .output()
-            .map_err(|e| format!("runtime python --version: {e}"))?;
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        match qr::parse_python_version(&text) {
-            Some((maj, min)) if qr::managed_python_ok(maj, min) => {}
-            _ => {
-                return Err(format!(
-                    "runtime python is not 3.12 (saw {text:?}; remove and reinstall)"
-                ));
-            }
-        }
-        if !qr::venv_python_self_contained(&runtime) {
-            return Err("venv interpreter escapes the runtime dir (see install.log)".to_string());
-        }
-        if cancel.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        stage(qr::Stage::Activate);
-        crate::private_fs::replace(
-            &runtime.join(".python-version"),
-            qr::QWEN_PYTHON_VERSION.as_bytes(),
-        )
-        .map_err(|e| format!("version marker: {e}"))?;
-        crate::private_fs::replace(
-            &runtime.join(".installed"),
-            qr::marker_text(pack.subdir, pack.pip_specs()).as_bytes(),
-        )
-        .map_err(|e| format!("install marker: {e}"))?;
-        let _ = std::fs::copy(&log_path, qr::install_log(&runtime));
-        let _ = std::fs::remove_dir_all(&backup);
-        let _ = std::fs::remove_dir_all(&staging);
-        on_event(DownloadEvent::Done);
-        Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            let _ = std::fs::remove_file(qr::failed_log(data_dir, pack.subdir));
-            Ok(())
-        }
-        Err(e) => {
-            // Restore the previous working runtime; never leave a
-            // half-installed tree marked installed (marker is only
-            // written on success, and partial trees are removed).
-            let rollback = if replacing {
-                std::fs::remove_dir_all(&runtime)
-                    .or_else(|error| {
-                        if error.kind() == std::io::ErrorKind::NotFound {
-                            Ok(())
-                        } else {
-                            Err(error)
-                        }
-                    })
-                    .and_then(|()| {
-                        if backup.exists() {
-                            std::fs::rename(&backup, &runtime)
-                        } else {
-                            Ok(())
-                        }
-                    })
-            } else {
-                Ok(())
-            };
-            // Persist diagnostics BEFORE staging is cleaned: the
-            // concise error references this file, which survives
-            // restarts (the in-memory Failed state does not).
-            let failed = qr::failed_log(data_dir, pack.subdir);
-            if !qr::is_cancel_error(&e) {
-                let _ = qr::copy_log_tail(&log_path, &failed, 262_144);
-            }
-            let _ = std::fs::remove_dir_all(&staging);
-            if let Err(error) = rollback {
-                return Err(format!("{e}; could not restore previous runtime: {error}"));
-            }
-            if qr::is_cancel_error(&e) {
-                return Err(e);
-            }
-            Err(format!("{e} (details: {})", failed.display()))
-        }
-    }
-}
-
-/// A killed installer can leave the old runtime in backup and an
-/// unverified replacement at its original path.
-fn restore_qwen_backup(data_dir: &Path, pack: &QwenPack) -> std::io::Result<()> {
-    let backup = crate::qwen_runtime::backup_dir(data_dir, pack.subdir);
-    if backup.exists() && !qwen_installed(data_dir, pack) {
-        let runtime = qwen_runtime_dir(data_dir, pack);
-        remove_dir_if_present(&runtime)?;
-        std::fs::rename(&backup, &runtime)?;
-    }
-    Ok(())
-}
-
-/// Remove a Qwen runtime + its staging/backup. Refuses while an
-/// install is in flight (cancel first): deleting files out from
-/// under the installer worker must not recreate them afterward.
-pub fn delete_qwen_runtime(data_dir: &Path, pack: &QwenPack) -> std::io::Result<()> {
-    if let Ok(map) = downloads().lock()
-        && let Some((snap, _)) = map.get(pack.id)
-        && matches!(snap.phase, DlPhase::Downloading | DlPhase::Installing)
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::WouldBlock,
-            "installation in progress (cancel it first)",
-        ));
-    }
-    let _locks = lock_asset_change(data_dir, pack.id)?;
-    for dir in [
-        qwen_runtime_dir(data_dir, pack),
-        crate::qwen_runtime::staging_dir(data_dir, pack.subdir),
-        crate::qwen_runtime::backup_dir(data_dir, pack.subdir),
-    ] {
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
-        }
-    }
-    let _ = std::fs::remove_file(crate::qwen_runtime::failed_log(data_dir, pack.subdir));
-    Ok(())
-}
-
-/// Start a Qwen runtime provision on a worker thread. No-op if running.
-/// Shares the download state map with model downloads (Retry after
-/// failure re-enters here; `cancel_download` sets the flag it polls).
-pub fn start_qwen_runtime_download(data_dir: PathBuf, id: &'static str) {
-    let Some(pack) = QWEN_PACKS.iter().find(|p| p.id == id) else {
-        return;
-    };
-    start_job(
-        id,
-        Some(pack.size_bytes),
-        Box::new(move |cancel, on_event| download_qwen_runtime(&data_dir, pack, cancel, on_event)),
-    );
-}
-
-#[cfg(test)]
-mod qwen_runtime_tests {
-    use super::*;
-
-    #[test]
-    fn qwen_packs_are_consistent() {
-        assert_eq!(QWEN_PACKS.len(), 2);
-        for p in QWEN_PACKS {
-            assert!(!p.pip_specs().is_empty(), "{}", p.id);
-            assert!(!p.import_checks().is_empty(), "{}", p.id);
-            assert!(p.size_bytes > 0, "{}", p.id);
-            assert!(p.description.contains("3.12"), "{}", p.id);
-        }
-        assert_eq!(QWEN_PACKS[0].backend, QwenRuntime::Transformers);
-        assert_eq!(QWEN_PACKS[1].backend, QwenRuntime::Vllm);
-    }
-
-    #[test]
-    fn qwen_models_live_under_qwen_dir() {
-        let entry = find_model("qwen3-asr-1.7b").unwrap();
-        let dir = model_dir(Path::new("/data"), entry);
-        assert_eq!(
-            dir,
-            Path::new("/data/models/qwen/qwen3-asr-1.7b"),
-            "{dir:?}"
-        );
-        assert!(model_languages("qwen3-asr-0.6b").contains(&"en"));
-        assert_eq!(model_languages("qwen3-asr-1.7b").len(), 30);
-    }
-
-    #[test]
-    fn qwen_marker_pins_specs_and_python() {
-        let pack = &QWEN_PACKS[0];
-        let mark = crate::qwen_runtime::marker_text(pack.subdir, pack.pip_specs());
-        assert!(mark.contains("qwen-runtime-v2"));
-        assert!(mark.contains("3.12"));
-        assert!(mark.contains(pack.pip_specs()[0]));
-        assert!(crate::qwen_runtime::marker_valid(
-            &mark,
-            pack.subdir,
-            pack.pip_specs()
-        ));
-        // Old system-python marker never validates.
-        assert!(!crate::qwen_runtime::marker_valid(
-            &format!("{}|{}\n", pack.id, pack.pip_specs().join(" ")),
-            pack.subdir,
-            pack.pip_specs()
-        ));
-    }
-
-    #[test]
-    fn stale_partial_runtime_is_not_installed() {
-        let data = std::env::temp_dir().join(format!("qwen-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        let pack = &QWEN_PACKS[0];
-        let dir = qwen_runtime_dir(&data, pack);
-        std::fs::create_dir_all(dir.join("venv").join("bin")).unwrap();
-        // venv shell without marker/python: incomplete.
-        assert!(!qwen_installed(&data, pack));
-        let _ = std::fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn qwen_bootstrap_cancel_preserves_working_runtime() {
-        use crate::qwen_runtime as qr;
-        let pack = &QWEN_PACKS[0];
-        for interrupted in [false, true] {
-            let data = tempfile::tempdir().unwrap();
-            let runtime = qwen_runtime_dir(data.path(), pack);
-            let python = qwen_venv_python(data.path(), pack);
-            std::fs::create_dir_all(python.parent().unwrap()).unwrap();
-            std::fs::write(&python, b"working interpreter").unwrap();
-            std::fs::write(
-                runtime.join(".installed"),
-                qr::marker_text(pack.subdir, pack.pip_specs()),
-            )
-            .unwrap();
-            assert!(qwen_installed(data.path(), pack));
-            let backup = qr::backup_dir(data.path(), pack.subdir);
-            if interrupted {
-                std::fs::rename(&runtime, &backup).unwrap();
-                std::fs::create_dir(&runtime).unwrap();
-            }
-            let cancel = Arc::new(AtomicBool::new(false));
-            let on_event: DownloadCallback = {
-                let cancel = Arc::clone(&cancel);
-                Arc::new(move |_| cancel.store(true, Ordering::SeqCst))
-            };
-            let result = download_qwen_runtime(data.path(), pack, &cancel, &on_event);
-            assert_eq!(result, Err("cancelled".to_string()));
-            assert!(qwen_installed(data.path(), pack));
-            assert_eq!(std::fs::read(python).unwrap(), b"working interpreter");
-            assert!(!backup.exists());
-        }
-    }
-
-    #[test]
-    fn removal_refused_while_installing() {
-        let data = std::env::temp_dir().join(format!("qwen-busy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        let pack = &QWEN_PACKS[0];
-        // Simulate in-flight state.
-        downloads().lock().unwrap().insert(
-            pack.id.to_string(),
-            (
-                DlSnapshot {
-                    received: 0,
-                    total: Some(pack.size_bytes),
-                    phase: DlPhase::Installing,
-                },
-                Arc::new(AtomicBool::new(false)),
-            ),
-        );
-        let err = delete_qwen_runtime(&data, pack).unwrap_err();
-        assert!(err.to_string().contains("cancel"));
-        downloads().lock().unwrap().remove(pack.id);
-        let _ = std::fs::remove_dir_all(&data);
-    }
-
-    /// Live provisioning through the real installer: full managed
-    /// install of the transformers pack into disposable storage
-    /// (network + ~9 GB free). Ignored by default; run explicitly.
-    /// Proves the venv works after staging cleanup (the shipped
-    /// staging-linked-venv regression) and that a retry heals the
-    /// broken layout left by it.
-    #[test]
-    #[ignore]
-    fn live_provision_transformers() {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-        let data = Path::new(&home)
-            .join(".cache")
-            .join(format!("qwen-live-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        let pack = QWEN_PACKS
-            .iter()
-            .find(|p| p.id == "qwen-transformers")
-            .unwrap();
-        // Plant the shipped broken layout first: marker + venv whose
-        // python points at (deleted) staging. Retry must heal it.
-        let dir = qwen_runtime_dir(&data, pack);
-        std::fs::create_dir_all(dir.join("venv").join("bin")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            data.join("bin")
-                .join(".staging-qwen-qwen-transformers")
-                .join("python"),
-            dir.join("venv").join("bin").join("python"),
-        )
-        .unwrap();
-        std::fs::write(dir.join(".installed"), "qwen-runtime-v2|stale\n").unwrap();
-        assert!(
-            !qwen_installed(&data, pack),
-            "staging-linked venv must not count as installed"
-        );
-        let cancel = AtomicBool::new(false);
-        let cb: DownloadCallback = Arc::new(|ev| match ev {
-            DownloadEvent::Progress { received, total } => {
-                eprintln!("[live] progress {received}/{total:?}");
-            }
-            DownloadEvent::Installing => eprintln!("[live] installing"),
-            DownloadEvent::Done => eprintln!("[live] done"),
-        });
-        download_qwen_runtime(&data, pack, &cancel, &cb).unwrap();
-        assert!(qwen_installed(&data, pack));
-        // Staging is gone and the venv still works: the regression.
-        assert!(
-            !crate::qwen_runtime::staging_dir(&data, pack.subdir).exists(),
-            "staging must be cleaned"
-        );
-        let out = std::process::Command::new(qwen_venv_python(&data, pack))
-            .arg("--version")
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .env_remove("VIRTUAL_ENV")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "venv python broken after cleanup");
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(text.contains("3.12"), "{text}");
-        let _ = std::fs::remove_dir_all(&data);
-    }
 }

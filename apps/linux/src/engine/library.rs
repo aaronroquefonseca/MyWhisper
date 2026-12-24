@@ -317,7 +317,10 @@ impl Model for Library {
                 (self.api.segment_init)(&mut row);
                 if (self.api.get_segment)(self.runs, i, &mut row) == OK {
                     segments.push(Segment {
-                        text: owned(row.text),
+                        text: owned(row.text)
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" "),
                         end: row.t1_ms.max(0) as usize
                             * (crate::audio::ENGINE_RATE as usize / 1000),
                     });

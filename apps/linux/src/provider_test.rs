@@ -241,25 +241,8 @@ pub fn llm_blocker(entry: &LlmEntry) -> Option<Blocker> {
 
 /// What the Local row's result depends on: a change to any of these
 /// invalidates a shown or running Local test.
-pub fn local_config(
-    s: &SttSettings,
-) -> (
-    LocalSttProvider,
-    String,
-    crate::settings::GpuBackendSetting,
-    crate::settings::SherpaBackendSetting,
-    Option<(
-        crate::settings::QwenBackendSetting,
-        crate::settings::QwenVramSetting,
-    )>,
-) {
-    (
-        s.local_provider,
-        local_model_id(s),
-        s.gpu_backend,
-        s.sherpa_backend,
-        (s.local_provider == LocalSttProvider::Qwen).then_some((s.qwen_backend, s.qwen_vram)),
-    )
+pub fn local_config(s: &SttSettings) -> (LocalSttProvider, String, bool) {
+    (s.local_provider, local_model_id(s), s.engine_cpu_only)
 }
 
 /// The local model id the Local chain entry would run.
@@ -270,7 +253,6 @@ pub fn local_model_id(s: &SttSettings) -> String {
         LocalSttProvider::Oruk => "orukeet-v0.1.0".to_string(),
         LocalSttProvider::Cohere => "cohere-transcribe-03-2026".to_string(),
         LocalSttProvider::Whistle => "whistle-v1".to_string(),
-        LocalSttProvider::Bark => s.bark_model.clone(),
         LocalSttProvider::Qwen => s.qwen_model.clone(),
     }
 }
@@ -293,15 +275,10 @@ pub fn probe_stt(entry: &SttChainEntry, s: &SttSettings, data_dir: &Path) -> Tes
     };
     let strict = entry.kind == SttEntryKind::Cloud;
     match plan {
-        Plan::WhisperHttp { .. }
-        | Plan::SherpaOnline { .. }
-        | Plan::SherpaOffline { .. }
-        | Plan::QwenHttp { .. }
-        | Plan::QwenStream { .. }
-        | Plan::WhistleCli { .. } => {
+        Plan::Local { .. } | Plan::WhistleCli { .. } => {
             timed(
                 fallback_model,
-                || match crate::transcribe::plan_runtime_ready(&plan, s, data_dir) {
+                || match crate::transcribe::plan_runtime_ready(&plan, data_dir) {
                     Ok(()) => Outcome::Installed,
                     Err(_) => Outcome::NotInstalled,
                 },
@@ -1073,45 +1050,15 @@ mod tests {
     }
 
     #[test]
-    fn local_whisper_and_sherpa_need_runtime_pack() {
+    fn local_models_need_the_model_and_the_engine() {
+        use crate::transcribe::Missing;
         let data = scratch("runtime");
         let local = stt(SttEntryKind::Local, "", "", "");
-        let touch = |path: std::path::PathBuf| {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, b"").unwrap();
-        };
-        // Whisper: model installed; whisper-cpu missing, then empty.
         let whisper = SttSettings {
             local_provider: LocalSttProvider::OpenAi,
-            gpu_backend: crate::settings::GpuBackendSetting::Cpu,
             ..SttSettings::default()
         };
-        assert_eq!(
-            crate::transcribe::engine_missing(
-                &SttSettings {
-                    entries: vec![local.clone()],
-                    ..whisper.clone()
-                },
-                &data
-            ),
-            Some(crate::transcribe::Missing::Model)
-        );
-        crate::stt::fake_install(&data, &whisper.whisper_model);
-        assert_eq!(
-            probe_stt(&local, &whisper, &data).outcome,
-            Outcome::NotInstalled
-        );
-        let pack = crate::stt::GPU_PACKS
-            .iter()
-            .find(|p| p.id == "whisper-cpu")
-            .unwrap();
-        touch(crate::stt::gpu_bin_dir(&data, pack).join("whisper-server"));
-        assert_eq!(
-            probe_stt(&local, &whisper, &data).outcome,
-            Outcome::NotInstalled
-        );
         // Activity says the same as Test, unless another engine can do it.
-        use crate::transcribe::Missing;
         let missing = |entries: Vec<SttChainEntry>| {
             let settings = SttSettings {
                 entries,
@@ -1119,50 +1066,35 @@ mod tests {
             };
             crate::transcribe::engine_missing(&settings, &data)
         };
+        let outcome = |s: &SttSettings| probe_stt(&local, s, &data).outcome;
+        assert_eq!(missing(vec![local.clone()]), Some(Missing::Model));
+        crate::stt::fake_install(&data, &whisper.whisper_model);
+        assert_eq!(outcome(&whisper), Outcome::NotInstalled);
+        // One file of the engine alone is not the engine.
+        let library = crate::stt::engine_dir(&data).join("libtranscribe.so");
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::write(&library, b"").unwrap();
+        assert_eq!(outcome(&whisper), Outcome::NotInstalled);
         let server = stt(SttEntryKind::SelfHosted, "", "http://localhost:8000", "");
         assert_eq!(missing(vec![local.clone()]), Some(Missing::Engine));
         assert_eq!(missing(vec![local.clone(), server]), None);
         let no_key = stt(SttEntryKind::Cloud, "openai", "", "");
         assert_eq!(missing(vec![no_key]), Some(Missing::Setup));
-        crate::stt::fake_install(&data, "whisper-cpu");
+        crate::stt::fake_install(&data, crate::stt::ENGINE_PACK_ID);
         assert_eq!(missing(vec![local.clone()]), None);
-        assert_eq!(
-            probe_stt(&local, &whisper, &data).outcome,
-            Outcome::Installed
-        );
-        // Sherpa (Oruk, offline): empty model files are not a model.
+        assert_eq!(outcome(&whisper), Outcome::Installed);
+        // Another family: an empty model file is not a model.
         let oruk = SttSettings {
             local_provider: LocalSttProvider::Oruk,
-            sherpa_backend: crate::settings::SherpaBackendSetting::Cpu,
             ..SttSettings::default()
         };
-        crate::stt::fake_install(&data, "sherpa-cpu");
-        let dir = crate::stt::model_dir(&data, crate::stt::find_model("orukeet-v0.1.0").unwrap());
-        for f in [
-            "encoder.int8.onnx",
-            "decoder.int8.onnx",
-            "joiner.int8.onnx",
-            "tokens.txt",
-        ] {
-            touch(dir.join(f));
-        }
-        assert_eq!(
-            probe_stt(&local, &oruk, &data).outcome,
-            Outcome::NotInstalled
-        );
+        let model = crate::stt::find_model("orukeet-v0.1.0").unwrap();
+        let dir = crate::stt::model_dir(&data, model);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(model.files[0].name), b"").unwrap();
+        assert_eq!(outcome(&oruk), Outcome::NotInstalled);
         crate::stt::fake_install(&data, "orukeet-v0.1.0");
-        assert_eq!(probe_stt(&local, &oruk, &data).outcome, Outcome::Installed);
-        // The server binary alone is not the sherpa pack.
-        let pack = crate::stt::SHERPA_PACKS
-            .iter()
-            .find(|p| p.id == "sherpa-cpu")
-            .unwrap();
-        std::fs::remove_file(crate::stt::sherpa_bin_dir(&data, pack).join("lib/libonnxruntime.so"))
-            .unwrap();
-        assert_eq!(
-            probe_stt(&local, &oruk, &data).outcome,
-            Outcome::NotInstalled
-        );
+        assert_eq!(outcome(&oruk), Outcome::Installed);
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -1180,15 +1112,11 @@ mod tests {
             whisper_model: "other".into(),
             ..base.clone()
         };
-        let runtime = SttSettings {
-            gpu_backend: crate::settings::GpuBackendSetting::Vulkan,
+        let processor = SttSettings {
+            engine_cpu_only: true,
             ..base.clone()
         };
-        let sherpa = SttSettings {
-            sherpa_backend: crate::settings::SherpaBackendSetting::Cuda,
-            ..base.clone()
-        };
-        for changed in [&cohere, &model, &runtime, &sherpa] {
+        for changed in [&cohere, &model, &processor] {
             assert_ne!(local_config(&base), local_config(changed));
         }
         assert_eq!(local_config(&base), local_config(&base.clone()));

@@ -389,26 +389,9 @@ impl HotkeySettings {
 // Speech to text
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GpuBackendSetting {
-    Cpu,
-    Cuda,
-    Vulkan,
-}
-
-/// Sherpa runtime backend. CPU everywhere; CUDA where onnxruntime
-/// has an EP (no Vulkan EP exists upstream).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum SherpaBackendSetting {
-    #[default]
-    Cpu,
-    Cuda,
-}
-
 /// Local vendor tabs, mirroring OpenWhispr: Oruk and Cohere ship
-/// exactly one model each; OpenAI is the whisper.cpp family, NVIDIA
-/// the sherpa parakeet/nemotron family, Bark the English Bark 3.0
-/// family, and Qwen the local Qwen3-ASR sidecar.
+/// exactly one model each; OpenAI is the Whisper family, NVIDIA the
+/// Parakeet and Nemotron family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LocalSttProvider {
     #[serde(alias = "Whisper")]
@@ -418,45 +401,7 @@ pub enum LocalSttProvider {
     Oruk,
     Cohere,
     Whistle,
-    Bark,
     Qwen,
-}
-
-/// Qwen runtime backend. Transformers runs on CPU or CUDA (offline
-/// decode only); vLLM needs an NVIDIA GPU but adds live streaming.
-/// Manual choice, never auto-switched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum QwenBackendSetting {
-    #[default]
-    Transformers,
-    Vllm,
-}
-
-/// vLLM GPU footprint preset: vLLM preallocates its whole share
-/// eagerly, so the 4.7 GB weights always read larger in VRAM.
-/// Measured on a 24 GB card (1.7B serves in ~7.5 GB at Balanced):
-/// Compact fits the 0.6B model only (1.7B refuses to boot under it —
-/// the installer errors clearly instead of OOMing later).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum QwenVramSetting {
-    Compact,
-    #[default]
-    Balanced,
-    Large,
-}
-
-impl QwenVramSetting {
-    /// (gpu_memory_utilization, max_model_len).
-    pub fn profile(self) -> (f64, u32) {
-        match self {
-            // ~6 GB cap, 4k context (~2.5 min audio).
-            QwenVramSetting::Compact => (0.25, 4096),
-            // ~9 GB cap, 8k context (~5 min audio).
-            QwenVramSetting::Balanced => (0.375, 8192),
-            // ~14 GB cap, 16k context (~10 min audio).
-            QwenVramSetting::Large => (0.6, 16384),
-        }
-    }
 }
 
 /// Pre-chain engine selector. Deprecated: the chain supersedes it,
@@ -504,10 +449,6 @@ fn lenient_local_provider<'de, D: serde::Deserializer<'de>>(
     Ok(serde_json::from_value(value).unwrap_or(LocalSttProvider::OpenAi))
 }
 
-fn default_bark_model() -> String {
-    "bark-3.0-clean".to_string()
-}
-
 fn default_qwen_model() -> String {
     "qwen3-asr-1.7b".to_string()
 }
@@ -537,10 +478,6 @@ pub struct SttSettings {
     pub local_provider: LocalSttProvider,
     pub whisper_model: String,
     pub parakeet_model: String,
-    /// Bark 3.0 model id (registry id, e.g. "bark-3.0-clean").
-    /// serde-defaulted so pre-Bark databases keep loading.
-    #[serde(default = "default_bark_model")]
-    pub bark_model: String,
     /// Qwen3-ASR model id (registry id, e.g. "qwen3-asr-1.7b").
     /// serde-defaulted so pre-Qwen databases keep loading.
     #[serde(default = "default_qwen_model")]
@@ -566,41 +503,23 @@ pub struct SttSettings {
     /// pass and the final tail.
     #[serde(default = "default_spec_overlap")]
     pub spec_overlap_secs: f32,
-    /// Start servers at service boot when a local option is enabled
-    /// (default on). Off = lazy: first press records instantly while
-    /// the server spins up, then the buffered audio feeds in.
+    /// Load the local model when the service starts (default on). Off =
+    /// the first press records at once while the model loads.
     #[serde(default = "default_true")]
     pub auto_start_server: bool,
     /// Keep-warm idle timeout («» = forever, else 1m/5m/15m/30m/1h):
-    /// servers idle longer are stopped. Server families only.
+    /// a model idle longer is unloaded.
     #[serde(default)]
     pub keep_warm: String,
-    /// Server port ("" = each engine's default: whisper 8080,
-    /// sherpa-online 6006, sherpa-offline 6007; set = that port for
-    /// whichever server runs — only one runs at a time). Whistle
-    /// has no server: network options don't apply to it.
+    /// Saved by versions whose engines were servers, for sharing them.
     #[serde(default)]
     pub server_port: String,
-    /// Expose servers on the LAN (0.0.0.0) instead of loopback.
-    /// Default off. Whisper-only in practice: the sherpa binaries
-    /// have no bind flag and always listen on 0.0.0.0 (upstream),
-    /// so this can't restrict them — reported, not silently
-    /// papered over.
     #[serde(default)]
     pub lan_expose: bool,
     pub live_preview: bool,
-    /// Manual GPU backend choice (never auto-switched).
-    pub gpu_backend: GpuBackendSetting,
-    /// Manual sherpa backend choice (never auto-switched).
+    /// Run local models without the graphics card.
     #[serde(default)]
-    pub sherpa_backend: SherpaBackendSetting,
-    /// Manual Qwen backend choice (never auto-switched):
-    /// transformers (CPU/CUDA, offline) vs vLLM (CUDA, streaming).
-    #[serde(default)]
-    pub qwen_backend: QwenBackendSetting,
-    /// vLLM GPU footprint preset (ignored by transformers).
-    #[serde(default)]
-    pub qwen_vram: QwenVramSetting,
+    pub engine_cpu_only: bool,
 }
 
 impl Default for SttSettings {
@@ -621,7 +540,6 @@ impl Default for SttSettings {
             local_provider: LocalSttProvider::OpenAi,
             whisper_model: "base".to_string(),
             parakeet_model: "parakeet-tdt-0.6b-v3".to_string(),
-            bark_model: default_bark_model(),
             qwen_model: default_qwen_model(),
             cloud_provider: "OpenAI".to_string(),
             cloud_model: "whisper-1".to_string(),
@@ -639,10 +557,7 @@ impl Default for SttSettings {
             server_port: String::new(),
             lan_expose: false,
             live_preview: false,
-            gpu_backend: GpuBackendSetting::Cpu,
-            sherpa_backend: SherpaBackendSetting::Cpu,
-            qwen_backend: QwenBackendSetting::Transformers,
-            qwen_vram: QwenVramSetting::Balanced,
+            engine_cpu_only: false,
         }
     }
 }

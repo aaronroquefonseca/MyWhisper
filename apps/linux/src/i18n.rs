@@ -113,34 +113,8 @@ pub(crate) fn backend_text(text: &'static str) -> &'static str {
         "Multilingual streaming, 15 languages" => "backend.caption.10",
         "14 languages, no auto-detect (single-language server)" => "backend.caption.11",
         "Multilingual Parakeet fine-tune (CC-BY-SA-4.0)" => "backend.caption.12",
-        "Portable whisper-server, works everywhere" => "backend.caption.13",
-        "NVIDIA GPUs (Pascal 6.1+, needs proprietary driver)" => "backend.caption.14",
-        "AMD/Intel/discrete GPUs via Vulkan" => "backend.caption.15",
-        "Offline + online websocket servers, CUDA 13 (needs system CUDA libs)" => {
-            "backend.caption.16"
-        }
-        "Offline + online websocket servers, onnxruntime included" => "backend.caption.17",
-        "CPU server" => "backend.caption.18",
-        "CUDA server" => "backend.caption.19",
-        "Vulkan server" => "backend.caption.20",
-        "Sherpa CUDA server" => "backend.caption.21",
-        "Sherpa CPU server" => "backend.caption.22",
-        "English dictation ASR, drops ums and uhs (CC-BY-4.0)" => "backend.caption.23",
-        "English verbatim ASR, SOTA at its size (CC-BY-4.0)" => "backend.caption.24",
-        "English verbatim ASR, larger sibling (CC-BY-4.0)" => "backend.caption.25",
         "LLM-based multilingual ASR, 30 languages + dialects" => "backend.caption.26",
         "Lightweight LLM-based ASR, 30 languages + dialects" => "backend.caption.27",
-        "Qwen transformers runtime" => "backend.caption.28",
-        "Qwen vLLM runtime" => "backend.caption.29",
-        "CPU or NVIDIA GPU, offline decode (no live streaming); self-contained Python 3.12" => {
-            "backend.caption.30"
-        }
-        "NVIDIA GPU only, offline + live streaming; self-contained Python 3.12" => {
-            "backend.caption.31"
-        }
-        "Recommended for this machine: CUDA (NVIDIA detected)" => "backend.caption.32",
-        "Recommended for this machine: Vulkan" => "backend.caption.33",
-        "No GPU runtimes detected: CPU is the safe choice" => "backend.caption.34",
         _ => return text,
     };
     tr(tag)
@@ -326,37 +300,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.installing" => ("Installing…", "Instalando…"),
         "action.retry" => ("Retry", "Reintentar"),
         "stt.dl.failed" => ("Failed: {err}", "Falló: {err}"),
-        "stt.sherpa.installed" => ("Installed", "Instalado"),
-        "stt.gpu.title" => ("Engines", "Motores"),
-        "stt.gpu.backend" => ("Engine", "Motor"),
-        "stt.gpu.cpu" => ("CPU", "CPU"),
-        "stt.gpu.cuda" => ("CUDA (NVIDIA)", "CUDA (NVIDIA)"),
-        "stt.gpu.vulkan" => ("Vulkan (AMD/Intel)", "Vulkan (AMD/Intel)"),
-        "stt.gpu.detected" => (
-            "NVIDIA: {gpu} · Vulkan tools: {vulkan}",
-            "NVIDIA: {gpu} · Herramientas de Vulkan: {vulkan}",
-        ),
-        "stt.gpu.none" => ("none", "ninguna"),
-        "opt.yes" => ("yes", "sí"),
-        "opt.no" => ("no", "no"),
-        "stt.gpu.recommend" => ("Detected hardware", "Hardware detectado"),
-        "stt.sherpa.backend" => ("Sherpa backend", "Motor Sherpa"),
-        "stt.sherpa.cpu" => ("CPU", "CPU"),
-        "stt.sherpa.cuda" => ("CUDA", "CUDA"),
-        "stt.qwen.backend" => ("Qwen backend", "Motor Qwen"),
-        "stt.qwen.vram" => ("vLLM GPU footprint", "Memoria GPU vLLM"),
-        "stt.qwen.vram.compact" => ("Compact (~6 GB, 0.6B only)", "Compacta (~6 GB, solo 0.6B)"),
-        "stt.qwen.vram.balanced" => ("Balanced (~9 GB)", "Equilibrada (~9 GB)"),
-        "stt.qwen.vram.large" => ("Large (~14 GB)", "Amplia (~14 GB)"),
-        "stt.qwen.transformers" => (
-            "Transformers (CPU/GPU, offline)",
-            "Transformers (CPU/GPU, sin streaming)",
-        ),
-        "stt.qwen.vllm" => (
-            "vLLM (NVIDIA GPU, streaming)",
-            "vLLM (GPU NVIDIA, streaming)",
-        ),
-        "stt.qwen.installed" => ("Installed", "Instalado"),
         "stt.dl.discard" => ("Remove incomplete download", "Eliminar descarga incompleta"),
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
         "stt.models.full" => ("Fully supported", "Totalmente compatible"),
@@ -369,6 +312,43 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "El texto aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
         ),
         "stt.models.nodict" => ("No dictionary hinting", "Sin sugerencias del diccionario"),
+        "group.speechengine" => ("Speech engine", "Motor de voz"),
+        "engine.pack" => ("Speech engine", "Motor de voz"),
+        "engine.pack.about" => (
+            "Runs speech models on this computer · 23 MB",
+            "Ejecuta los modelos de voz en este ordenador · 23 MB",
+        ),
+        "engine.needle.about" => (
+            "Runs Whistle once per dictation",
+            "Ejecuta Whistle una vez por dictado",
+        ),
+        "engine.status" => ("Status", "Estado"),
+        "engine.off" => ("Off", "Apagado"),
+        "engine.starting" => ("Loading {model}…", "Cargando {model}…"),
+        "engine.ready" => ("{model} ready ({device})", "{model} listo ({device})"),
+        "engine.busy" => ("Transcribing with {model}…", "Transcribiendo con {model}…"),
+        "engine.stopping" => ("Stopping…", "Deteniendo…"),
+        "engine.failed" => (
+            "{model} couldn't start: {err}",
+            "{model} no ha podido iniciarse: {err}",
+        ),
+        "engine.needs" => (
+            "Download the engine and a model first.",
+            "Descarga antes el motor y un modelo.",
+        ),
+        "engine.device" => ("Run models on", "Ejecutar los modelos en"),
+        "engine.device.auto" => (
+            "Graphics card, if possible",
+            "Tarjeta gráfica, si es posible",
+        ),
+        "engine.device.cpu" => ("Processor only", "Solo el procesador"),
+        "engine.autostart" => ("Load the model at startup", "Cargar el modelo al iniciar"),
+        "engine.keepwarm" => ("Keep the model in memory", "Mantener el modelo en memoria"),
+        "engine.old" => ("Old engine files", "Archivos de motores antiguos"),
+        "engine.old.size" => (
+            "{size} from earlier versions, no longer used",
+            "{size} de versiones anteriores que ya no se usan",
+        ),
         "stt.needle.engine" => ("Needle engine", "Motor Needle"),
         "row.resettodefault" => ("Reset to default", "Restablecer valores"),
         "row.mode" => ("Mode", "Modo"),
@@ -456,34 +436,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.storedtranscripts" => ("Stored transcripts", "Transcripciones guardadas"),
         "row.keephistory" => ("Keep dictation history", "Guardar historial de dictados"),
         "row.autodelete" => ("Auto-delete transcripts", "Borrado automático"),
-        "group.sttservers" => ("Servers", "Servidores"),
-        "row.autostartserver" => ("Auto-start servers", "Iniciar servidores"),
-        "row.keepwarm" => ("Keep server ready", "Mantener el servidor preparado"),
-        "row.serverstatus" => ("Server status", "Estado del servidor"),
-        "server.none" => ("No server running", "Ningún servidor en marcha"),
-        "server.running" => ("Running", "En marcha"),
-        "server.external" => ("external, not managed", "externo, no gestionado"),
-        "servers.note" => (
-            "Only one server runs at a time; starting one stops the other.",
-            "Solo un servidor funciona a la vez; al iniciar uno se detiene el otro.",
-        ),
-        "action.coldstart" => ("Start server", "Iniciar servidor"),
-        "coldstart.tip.disabled" => (
-            "Can't start: add a local option to the chain and enable it.",
-            "No se puede iniciar: añade una opción local a la cadena y actívala.",
-        ),
-        "servers.net.note" => (
-            "Not compatible with Whistle (no server: it runs once per dictation).",
-            "No compatible con Whistle (sin servidor: se ejecuta una vez por dictado).",
-        ),
-        "section.network" => ("Network", "Red"),
-        "row.netport" => ("Server port", "Puerto del servidor"),
-        "net.port.empty" => ("Empty = default", "Vacío = predeterminado"),
-        "net.port.tip" => (
-            "Empty = default (whisper 8080, sherpa-online 6006, sherpa-offline 6007). Set = that port for whichever server runs. Applies on next server start.",
-            "Vacío = predeterminado (whisper 8080, sherpa-online 6006, sherpa-offline 6007). Si se indica, ese puerto para el servidor que se ejecute. Se aplica al próximo arranque.",
-        ),
-        "row.lanexpose" => ("Expose on local network", "Exponer en la red local"),
         "home.update.open" => ("View update", "Ver actualización"),
         "home.failed.one" => (
             "One dictation couldn't be transcribed",
@@ -530,10 +482,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "sys.update.failed" => (
             "Couldn't reach releases (offline?).",
             "No se pudo contactar (¿sin conexión?).",
-        ),
-        "row.lanexpose.note" => (
-            "Except for Sherpa: Sherpa always listens on all interfaces, so disabling this option won't take effect for Sherpa.",
-            "Excepto Sherpa: Sherpa siempre escucha en todas las interfaces, así que desactivar esta opción no tendrá efecto en Sherpa.",
         ),
         "row.streaming" => ("Streaming", "Streaming"),
         "stt.selfhost.key.note" => (
@@ -1143,10 +1091,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "El modelo detecta el idioma de cada dictado.",
         ),
         "stt.thiscomputer" => ("On this computer", "En este ordenador"),
-        "stt.runningon" => (
-            "**{model}** running on **{engine}**",
-            "**{model}** se ejecuta con **{engine}**",
-        ),
         "stt.changeengine" => ("Change engine", "Cambiar de motor"),
         "dict.subtitle" => (
             "Add names and terms to help MyWhisper spell them correctly. Use snippets to insert saved text by saying a phrase.",
@@ -1308,47 +1252,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Multilingual Parakeet fine-tune (CC-BY-SA-4.0)",
             "Modelo Parakeet ajustado para varios idiomas (CC-BY-SA-4.0)",
         ),
-        "backend.caption.13" => (
-            "Portable whisper-server, works everywhere",
-            "Servidor Whisper portátil para CPU",
-        ),
-        "backend.caption.14" => (
-            "NVIDIA GPUs (Pascal 6.1+, needs proprietary driver)",
-            "GPU NVIDIA (Pascal 6.1 o posterior, requiere controlador propietario)",
-        ),
-        "backend.caption.15" => (
-            "AMD/Intel/discrete GPUs via Vulkan",
-            "GPU AMD, Intel y dedicadas mediante Vulkan",
-        ),
-        "backend.caption.16" => (
-            "Offline + online websocket servers, CUDA 13 (needs system CUDA libs)",
-            "Servidores WebSocket offline y online, CUDA 13 (requiere bibliotecas CUDA)",
-        ),
-        "backend.caption.17" => (
-            "Offline + online websocket servers, onnxruntime included",
-            "Servidores WebSocket offline y online, con onnxruntime incluido",
-        ),
-        "backend.caption.18" => ("CPU server", "Servidor CPU"),
-        "backend.caption.19" => ("CUDA server", "Servidor CUDA"),
-        "backend.caption.20" => ("Vulkan server", "Servidor Vulkan"),
-        "backend.caption.21" => ("Sherpa CUDA server", "Servidor Sherpa CUDA"),
-        "backend.caption.22" => ("Sherpa CPU server", "Servidor Sherpa CPU"),
-        "stt.bark.attribution" => (
-            "Model by Conway Research ({source}), licensed {license}. Unofficial ONNX conversion with int8 quantization by velddev ({converter}); weights otherwise unchanged. Offered as-is, without warranties. NOTICE, LICENSE and the conversion notes install with the model.",
-            "Modelo de Conway Research ({source}), con licencia {license}. Conversión ONNX no oficial con cuantización int8 de velddev ({converter}); pesos sin otros cambios. Se ofrece tal cual, sin garantías. NOTICE, LICENSE y las notas de conversión se instalan con el modelo.",
-        ),
-        "backend.caption.23" => (
-            "English · Omits “um” and “uh” (CC-BY-4.0)",
-            "Inglés · Omite las muletillas «um» y «uh» (CC-BY-4.0)",
-        ),
-        "backend.caption.24" => (
-            "English · Word for word · Very accurate for its size (CC-BY-4.0)",
-            "Inglés · Palabra por palabra · Muy preciso para su tamaño (CC-BY-4.0)",
-        ),
-        "backend.caption.25" => (
-            "English · Word for word · Larger and more accurate (CC-BY-4.0)",
-            "Inglés · Palabra por palabra · Más grande y preciso (CC-BY-4.0)",
-        ),
         "backend.caption.26" => (
             "30 languages and dialects · Larger model",
             "30 idiomas y dialectos · Modelo más grande",
@@ -1356,28 +1259,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "backend.caption.27" => (
             "30 languages and dialects · Lightweight model",
             "30 idiomas y dialectos · Modelo ligero",
-        ),
-        "backend.caption.28" => ("Qwen engine (transformers)", "Motor de Qwen (transformers)"),
-        "backend.caption.29" => ("Qwen engine (vLLM)", "Motor de Qwen (vLLM)"),
-        "backend.caption.30" => (
-            "CPU or NVIDIA GPU, offline decode (no live streaming); self-contained Python 3.12",
-            "CPU o GPU NVIDIA, decodificación offline (sin streaming); Python 3.12 incluido",
-        ),
-        "backend.caption.32" => (
-            "Recommended for this machine: CUDA (NVIDIA detected)",
-            "Recomendado para este equipo: CUDA (NVIDIA detectada)",
-        ),
-        "backend.caption.33" => (
-            "Recommended for this machine: Vulkan",
-            "Recomendado para este equipo: Vulkan",
-        ),
-        "backend.caption.34" => (
-            "No compatible GPU detected: CPU is the safe choice",
-            "No se ha detectado una GPU compatible: la CPU es la opción segura",
-        ),
-        "backend.caption.31" => (
-            "NVIDIA GPU only, offline + live streaming; self-contained Python 3.12",
-            "Solo GPU NVIDIA, offline + streaming en directo; Python 3.12 incluido",
         ),
         "lm.residency.default" => ("Ollama default", "Predeterminado de Ollama"),
         "lm.residency.forever" => ("Until server restarts", "Hasta reiniciar el servidor"),
@@ -1393,10 +1274,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "engine.keepone" => (
             "Keep at least one configuration. Use its switch to turn it off.",
             "Conserva al menos una configuración. Usa su interruptor para desactivarla.",
-        ),
-        "server.requested" => (
-            "Server request sent to the dictation service",
-            "Solicitud de servidor enviada al servicio de dictado",
         ),
         _ => return None,
     })

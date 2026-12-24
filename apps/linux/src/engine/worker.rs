@@ -91,7 +91,7 @@ pub(super) fn read_frame<T: DeserializeOwned>(
     let [a, b, c, d, e, f, g, h] = lengths;
     let header_len = u32::from_ne_bytes([a, b, c, d]) as usize;
     let body_len = u32::from_ne_bytes([e, f, g, h]) as usize;
-    if header_len > HEADER_LIMIT || body_len % 4 != 0 {
+    if header_len > HEADER_LIMIT || !body_len.is_multiple_of(4) {
         return Err(std::io::Error::other("malformed frame"));
     }
     let mut header = vec![0u8; header_len];

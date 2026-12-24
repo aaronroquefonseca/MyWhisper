@@ -6,7 +6,8 @@
 //! release binds (Sway `--release`, Hyprland `bindr`) and `toggle`
 //! works everywhere.
 //! `retry` transcribes the recordings that failed before (Activity's
-//! Retry button sends it).
+//! Retry button sends it); `engine-start` and `engine-stop` are the
+//! buttons of the speech engine in Settings.
 
 use super::{COMMAND_SINK, HotkeyAction, HotkeyEvent};
 use std::os::unix::fs::PermissionsExt;
@@ -16,7 +17,15 @@ use std::path::PathBuf;
 /// Binding index for command events: never collides with a key binding.
 pub(super) const COMMAND_BINDING: usize = usize::MAX;
 
-const ACTIONS: [&str; 5] = ["press", "release", "toggle", "cancel", "retry"];
+const ACTIONS: [&str; 7] = [
+    "press",
+    "release",
+    "toggle",
+    "cancel",
+    "retry",
+    "engine-start",
+    "engine-stop",
+];
 
 /// In the per-user runtime dir (0700), so only this user can send.
 fn socket_path() -> Option<PathBuf> {
@@ -73,15 +82,24 @@ pub fn serve() {
 }
 
 fn dispatch(action: &str) {
-    // Not a key press: works with shortcuts turned off.
-    if action == "retry" {
-        if let Err(e) =
-            crate::runtime::spawn_dedicated("stt-retry", crate::transcribe::retry_failed)
-        {
-            eprintln!("[stt] retry: {e}");
+    // Not key presses: they work with shortcuts turned off.
+    let spawned = match action {
+        "retry" => crate::runtime::spawn_dedicated("stt-retry", crate::transcribe::retry_failed),
+        "engine-start" => {
+            crate::runtime::spawn_dedicated("engine-start", crate::service::start_engine)
         }
-        return;
+        "engine-stop" => {
+            crate::engine::engine().stop();
+            return;
+        }
+        _ => return dispatch_key(action),
+    };
+    if let Err(e) = spawned {
+        eprintln!("[service] {action}: {e}");
     }
+}
+
+fn dispatch_key(action: &str) {
     // Same gate as the key sources: muted hotkeys ignore commands too.
     if !crate::transcribe::hotkeys_listening() {
         return;

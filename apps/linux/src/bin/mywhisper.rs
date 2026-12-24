@@ -17,6 +17,14 @@ const SERVICE_APP_ID: &str = "com.mywhisper.Service";
 /// service isn't running, the GUI says so and offers to start it.
 fn main() -> gtk4::glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    // Before anything else: the engine process has no window, no files of
+    // its own and no log but the service's.
+    if args
+        .get(1)
+        .is_some_and(|a| a == mywhisper::engine::WORKER_ARG)
+    {
+        mywhisper::engine::worker_main();
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("mywhisper {}", mywhisper::APP_VERSION);
         return gtk4::glib::ExitCode::SUCCESS;
@@ -205,7 +213,6 @@ fn run_headless(
     );
     mywhisper::hotkey::command::serve();
     mywhisper::service::spawn_hotkey_watcher(db_path.clone(), &initial.hotkeys, down, up, cancel);
-    mywhisper::service::spawn_stt_watcher(db_path.clone());
     mywhisper::service::spawn_pill_watcher(db_path.clone(), tx.clone());
     // Fixed task runtime first: every background job below flows
     // through it (bounded pool, no panicking spawns). If even this
@@ -214,68 +221,11 @@ fn run_headless(
         eprintln!("[service] FATAL: {e}");
         return gtk4::glib::ExitCode::FAILURE;
     }
-    // Reap crash orphans first (pidfile), then start the keep-warm
-    // reaper. PDEATHSIG on every spawn is the real guarantee; this
-    // cleans up runs that died before it existed.
-    {
-        let db_path = paths.db_file();
-        let data_dir = db_path
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_default();
-        mywhisper::transcribe::reap_stale_servers(&data_dir);
-        mywhisper::transcribe::spawn_server_reaper(data_dir);
-    }
+    // Loads the chosen local model, so the first press only arms capture.
+    mywhisper::engine::engine().publish_to(paths.state_dir.join(mywhisper::engine::STATUS_FILE));
+    mywhisper::service::spawn_engine_watcher(db_path.clone());
     // Service heartbeat for the home banner (5 s cadence).
     mywhisper::service::spawn_heartbeat(paths.state_dir.clone());
-    // Warm the configured STT engine now (model load takes seconds):
-    // first press then only arms capture instead of cold-starting.
-    {
-        let db_path = paths.db_file();
-        let generation = mywhisper::transcribe::server_generation();
-        if let Err(e) = mywhisper::runtime::submit("startup-warmup", move || {
-            let data_dir = db_path
-                .parent()
-                .map(|p| p.to_path_buf())
-                .unwrap_or_default();
-            match mywhisper::store::Store::open(&db_path) {
-                Ok(store) => {
-                    let settings = store.load_settings();
-                    let local_on = settings.stt.entries.iter().any(|e| {
-                        matches!(e.kind, mywhisper::settings::SttEntryKind::Local) && e.enabled
-                    });
-                    if !settings.stt.auto_start_server || !local_on {
-                        eprintln!("[stt] warmup skipped (lazy start)");
-                        return;
-                    }
-                    match mywhisper::transcribe::plan_for(&settings.stt, &data_dir) {
-                        Ok(plan) => {
-                            eprintln!("[stt] startup warmup: {}", plan.describe());
-                            let net = mywhisper::transcribe::server_net(&settings.stt);
-                            if let Err(e) = mywhisper::transcribe::ensure_for_plan_at_gen(
-                                &plan,
-                                &data_dir,
-                                settings.stt.gpu_backend,
-                                settings.stt.sherpa_backend,
-                                &net,
-                                generation,
-                                // Startup work has no owning utterance:
-                                // defer whenever any recording is active.
-                                None,
-                            ) {
-                                eprintln!("[stt] startup warmup: {e}");
-                            }
-                        }
-                        Err(e) => eprintln!("[stt] startup warmup: {e}"),
-                    }
-                }
-                Err(e) => eprintln!("[stt] startup warmup store: {e}"),
-            }
-        }) {
-            eprintln!("[stt] {e}");
-        }
-    }
-
     app.connect_activate(move |app| {
         eprintln!("[service] activate, headless engine");
         let overlay = mywhisper::overlay::VoiceOverlay::new(app);

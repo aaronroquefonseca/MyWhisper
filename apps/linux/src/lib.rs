@@ -22,7 +22,6 @@ pub mod overlay;
 pub mod overlay_x11;
 pub mod paths;
 pub mod provider_test;
-pub mod qwen_runtime;
 mod reset;
 pub mod retention;
 pub mod runtime;

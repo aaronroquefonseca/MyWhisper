@@ -69,7 +69,7 @@ fn pretend_worker() {
     });
 }
 
-fn pretend() -> Engine {
+pub(super) fn pretend() -> Engine {
     Engine::new(|| {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command

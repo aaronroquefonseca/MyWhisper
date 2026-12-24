@@ -1,116 +1,42 @@
-//! Transcription engines: local servers, cloud APIs, utterance flow.
+//! Transcription: local models, cloud APIs, utterance flow.
 //!
 //! Audio never touches disk: the mic tap ([`crate::audio`]) fills a
-//! RAM [`Recorder`](crate::audio::Recorder), engines receive bytes
-//! over localhost HTTP/WebSocket or HTTPS, and only the final text
-//! is stored (history) and pasted.
+//! RAM [`Recorder`](crate::audio::Recorder), engines receive samples
+//! over a private socket pair or HTTPS, and only the final text is
+//! stored (history) and pasted.
 //!
 //! Routing:
 //!
-//! - Local / OpenAI (whisper) → `whisper-server` HTTP `POST /inference`
-//!   after release. whisper.cpp's server has no streaming API, so
-//!   realtime partials are impossible here by construction.
-//! - Local / NVIDIA, `ParakeetRuntime::Online` (nemotron streaming)
-//!   → `sherpa-onnx-online-websocket-server`, true realtime: chunks
-//!   stream during the hotkey hold, decoding continues after release
-//!   if the engine lags, paste happens when the final arrives.
-//! - Local / NVIDIA offline-or-unmarked (parakeet TDT) and Local /
-//!   Oruk (orukeet) → `sherpa-onnx-offline-websocket-server`, whole
-//!   utterance after release.
-//! - Local / Bark (bark-3.0, plus, clean) → the same offline server:
-//!   the velddev ONNX builds keep the NeMo transducer layout, so no
-//!   new runtime. Only installed, registry-pinned Bark packs route
-//!   here; English is fixed in the plan, never written to settings.
-//!   Leading silence follows each pack's eval condition and `<unk>`
-//!   is stripped for Bark only.
-//! - Local / Qwen, transformers runtime → sidecar `qwen_server.py`
-//!   HTTP `POST /inference` after release (offline decode).
-//! - Local / Qwen, vLLM runtime → the same sidecar, true realtime:
-//!   16 kHz chunks stream during the hotkey hold (`/stream/*`),
-//!   decoding continues after release if the engine lags, paste
-//!   happens when the final arrives. Dictionary words ride the
-//!   upstream `context` bias in both modes.
-//! - Local / Cohere → offline Sherpa WebSocket with a dedicated
-//!   encoder, decoder, and explicitly selected language.
-//! - Cloud OpenAI / Groq / Mistral → OpenAI-compatible
-//!   `POST {base}/audio/transcriptions` after release. (Mistral's
-//!   endpoint mirrors the OpenAI shape for its transcription model;
-//!   if upstream drifts, the server error surfaces in the log.)
+//! - Local models → our speech engine ([`crate::engine`]), a process of
+//!   ours without a port. Models that can stream write during the hold;
+//!   the others decode after release.
+//! - Local / Whistle → the `needle` program, once per utterance.
+//! - Self-hosted `ws://` → a sherpa-protocol server the user runs
+//!   (binary float32-LE chunks; the client ends with text `"Done"`, the
+//!   server answers JSON partials until text `"Done!"`).
+//! - Cloud OpenAI / Groq / Mistral and self-hosted `http://` →
+//!   OpenAI-compatible `POST {base}/audio/transcriptions` after release.
+//!   (Mistral's endpoint mirrors the OpenAI shape for its transcription
+//!   model; if upstream drifts, the server error surfaces in the log.)
 //! - Cloud Deepgram → `POST {base}/v1/listen` (pre-recorded REST).
 //! - Cloud Gemini → `generateContent` with inline WAV (REST).
-//!
-//! Language: whisper-server gets `-l` at spawn; OpenAI-compatible
-//! endpoints get the `language` field, Deepgram a `&language=`
-//! query, Gemini a prompt hint ("auto" omits everywhere). The
-//! sherpa-side models in the registry are English-only, so the
-//! option doesn't apply there (nothing to pass: the servers expose
-//! no language flag in v1.13.8).
-//!
-//! Wire references: sherpa online/offline python websocket clients
-//! (binary float32-LE chunks; online ends with text `"Done"` and
-//! answers JSON partials until text `"Done!"`; offline sends
-//! `[rate u32-LE][frames u32-LE][float32…]` chunked at 10 KiB and
-//! answers one JSON text), whisper.cpp `examples/server` README
-//! (`multipart /inference` + `response_format=json`, `/load`).
 
-use std::collections::HashMap;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
 use std::time::{Duration, Instant};
 use tempfile::TempPath;
 
 use crate::audio::{self, ENGINE_RATE, MIN_SAMPLES_16K, Recorder, Resampler, wav_bytes_16k};
-use crate::settings::{
-    GpuBackendSetting, LocalSttProvider, QwenBackendSetting, QwenVramSetting, SherpaBackendSetting,
-    SttSettings,
-};
+use crate::engine::{self, engine};
+use crate::settings::{LocalSttProvider, SttSettings};
 use crate::stt;
 
-// ---------------------------------------------------------------- ports
-
-const WHISPER_PORT: u16 = 8080;
-const SHERPA_ONLINE_PORT: u16 = 6006;
-const SHERPA_OFFLINE_PORT: u16 = 6007;
-/// Qwen sidecar default (clear of whisper/sherpa/self-hosted ports).
-const QWEN_PORT: u16 = 8011;
-/// vLLM engine init (weights + KV cache + warmup) takes ~40 s for
-/// the 1.7B model before it binds; the native servers answer in
-/// milliseconds. Cold starts must wait it out instead of failing at
-/// the shared 20 s budget (the child stays supervised, so a timeout
-/// error on first use would be pure UX damage).
-const QWEN_START_TIMEOUT: Duration = Duration::from_secs(180);
-
-/// Effective server bind + port override, resolved from settings
-/// once per utterance/ensure (see Network section). One server runs
-/// at a time, so one override suffices: set = that port for
-/// whichever engine runs; empty = each engine's default.
-/// Clients always dial loopback; only the whisper bind follows
-/// lan_expose — the sherpa binaries have no bind flag and always
-/// listen on 0.0.0.0 (upstream limitation, surfaced in the UI).
-#[derive(Debug, Clone)]
-pub struct ServerNet {
-    pub host: &'static str,
-    pub port_override: Option<u16>,
-}
-
-pub fn server_net(s: &SttSettings) -> ServerNet {
-    ServerNet {
-        host: if s.lan_expose { "0.0.0.0" } else { "127.0.0.1" },
-        port_override: s.server_port.trim().parse::<u16>().ok().filter(|p| *p != 0),
-    }
-}
-
-/// Port for one engine: the override when set, else its default.
-fn engine_port(net: &ServerNet, def: u16) -> u16 {
-    net.port_override.unwrap_or(def)
-}
-const SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
 const INFERENCE_TIMEOUT: Duration = Duration::from_secs(180);
 
 // ---------------------------------------------------------------- plans
@@ -118,19 +44,11 @@ const INFERENCE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Fully resolved transcription target for one utterance.
 #[derive(Debug, Clone)]
 pub enum Plan {
-    WhisperHttp {
-        model_bin: PathBuf,
-        lang: String,
-    },
-    SherpaOnline {
-        model_dir: PathBuf,
-    },
-    SherpaOffline {
-        model_dir: PathBuf,
-        /// Spoken language (dropdown-validated). Only the Cohere
-        /// server takes it (--cohere-transcribe-language, required);
-        /// other offline models ignore it. Part of the server key so
-        /// a language switch respawns.
+    /// A model on this computer, run by our speech engine.
+    Local {
+        model: &'static stt::ModelEntry,
+        spec: engine::Spec,
+        /// "auto" for models that detect it on their own.
         lang: String,
     },
     WhistleCli {
@@ -138,32 +56,14 @@ pub enum Plan {
         model: PathBuf,
         lang: String,
     },
-    /// Qwen3-ASR sidecar, transformers runtime: whole utterance over
-    /// HTTP after release (no live streaming on this runtime).
-    QwenHttp {
-        model_dir: PathBuf,
-        lang: String,
-    },
-    /// Qwen3-ASR sidecar, vLLM runtime: live `/stream/*` session
-    /// during the hold, final read after release.
-    QwenStream {
-        model_dir: PathBuf,
-        lang: String,
-        vram: QwenVramSetting,
-    },
     CloudOpenAiCompat {
         base: String,
         key: String,
         model: String,
         lang: String,
     },
-    /// Self-hosted sherpa-protocol server (ws:// URL, e.g. our own
-    /// sherpa-online on :6006). Never spawned (foreign by
-    /// definition); streaming like SherpaOnline.
-    SelfHostedWs {
-        url: String,
-        key: String,
-    },
+    /// Self-hosted sherpa-protocol server (ws:// URL).
+    SelfHostedWs { url: String, key: String },
     CloudDeepgram {
         base: String,
         key: String,
@@ -179,31 +79,18 @@ pub enum Plan {
 
 impl Plan {
     pub fn streaming(&self) -> bool {
-        matches!(
-            self,
-            Plan::SherpaOnline { .. } | Plan::SelfHostedWs { .. } | Plan::QwenStream { .. }
-        )
+        match self {
+            Plan::Local { model, .. } => model.streaming,
+            Plan::SelfHostedWs { .. } => true,
+            _ => false,
+        }
     }
 
     pub fn describe(&self) -> String {
         match self {
-            Plan::WhisperHttp { model_bin, .. } => {
-                format!("whisper-server ({})", model_bin.display())
-            }
-            Plan::SherpaOnline { model_dir } => {
-                format!("sherpa-online ({})", model_dir.display())
-            }
-            Plan::SherpaOffline { model_dir, .. } => {
-                format!("sherpa-offline ({})", model_dir.display())
-            }
+            Plan::Local { model, .. } => format!("local {}", model.id),
             Plan::WhistleCli { model, .. } => {
                 format!("whistle ({})", model.display())
-            }
-            Plan::QwenHttp { model_dir, .. } => {
-                format!("qwen-offline ({})", model_dir.display())
-            }
-            Plan::QwenStream { model_dir, .. } => {
-                format!("qwen-stream ({})", model_dir.display())
             }
             Plan::CloudOpenAiCompat { base, model, .. } => {
                 format!("cloud {base} ({model})")
@@ -358,172 +245,104 @@ fn default_cloud_model(provider: &str) -> String {
 }
 
 fn local_plan(s: &SttSettings, data_dir: &Path) -> Result<Plan, String> {
-    match s.local_provider {
-        LocalSttProvider::OpenAi => {
-            let entry = stt::find_model(&s.whisper_model)
-                .ok_or_else(|| format!("unknown whisper model {:?}", s.whisper_model))?;
-            let dir = stt::model_dir(data_dir, entry);
-            let bin = dir.join(format!("ggml-{}.bin", stt::whisper_file_stem(entry.id)));
-            if !stt::is_installed(data_dir, entry) {
-                return Err(missing(&format!("whisper model {}", entry.id)));
-            }
-            Ok(Plan::WhisperHttp {
-                model_bin: bin,
-                lang: s.language.clone(),
-            })
-        }
-        LocalSttProvider::Nvidia => {
-            let entry = stt::find_model(&s.parakeet_model)
-                .ok_or_else(|| format!("unknown parakeet model {:?}", s.parakeet_model))?;
-            let dir = stt::model_dir(data_dir, entry);
-            require_model(data_dir, entry)?;
-            match entry.runtime {
-                Some(stt::ParakeetRuntime::Online) => Ok(Plan::SherpaOnline { model_dir: dir }),
-                _ => Ok(Plan::SherpaOffline {
-                    model_dir: dir,
-                    lang: s.language.clone(),
-                }),
-            }
-        }
-        LocalSttProvider::Oruk => {
-            let entry = stt::find_model("orukeet-v0.1.0").ok_or_else(|| missing("orukeet"))?;
-            let dir = stt::model_dir(data_dir, entry);
-            require_model(data_dir, entry)?;
-            Ok(Plan::SherpaOffline {
-                model_dir: dir,
-                lang: s.language.clone(),
-            })
-        }
-        LocalSttProvider::Bark => {
-            // Registry-pinned Bark ids only: a foreign id in bark_model
-            // must not route another family's dir through Bark.
-            let entry = stt::find_model(&s.bark_model)
-                .filter(|m| m.kind == stt::ModelKind::Bark)
-                .ok_or_else(|| format!("unknown bark model {:?}", s.bark_model))?;
-            if !stt::is_installed(data_dir, entry) {
-                return Err(missing(&format!("bark model {}", entry.id)));
-            }
-            // English-only family: the lock lives here, not in the
-            // shared dictation language other chain entries use.
-            Ok(Plan::SherpaOffline {
-                model_dir: stt::model_dir(data_dir, entry),
-                lang: "en".to_string(),
-            })
-        }
-        LocalSttProvider::Whistle => {
-            let entry = stt::find_model("whistle-v1").ok_or_else(|| missing("whistle"))?;
-            let dir = stt::model_dir(data_dir, entry);
-            let model = dir.join("whistle.cact");
-            if !stt::is_installed(data_dir, entry) {
-                return Err(missing("whistle model (download it in Language Models)"));
-            }
-            // The `needle` engine: `<data>/bin/needle/needle`, verified.
-            let engine = needle_engine_path(data_dir);
-            if !stt::needle_installed(data_dir) {
-                return Err(missing(
-                    "needle engine binary at bin/needle/needle (see Whistle docs)",
-                ));
-            }
-            Ok(Plan::WhistleCli {
-                engine,
-                model,
-                lang: s.language.clone(),
-            })
-        }
-        LocalSttProvider::Cohere => {
-            let entry = stt::find_model("cohere-transcribe-03-2026")
-                .ok_or_else(|| missing("Cohere Transcribe model"))?;
-            let model_dir = stt::model_dir(data_dir, entry);
-            cohere_lang(&model_dir, &s.language)?;
-            if !stt::is_installed(data_dir, entry) {
-                return Err(missing("Cohere Transcribe model"));
-            }
-            Ok(Plan::SherpaOffline {
-                model_dir,
-                lang: s.language.clone(),
-            })
-        }
-        LocalSttProvider::Qwen => {
-            let entry = stt::find_model(&s.qwen_model)
-                .ok_or_else(|| format!("unknown qwen model {:?}", s.qwen_model))?;
-            let dir = stt::model_dir(data_dir, entry);
-            if entry.kind != stt::ModelKind::Qwen {
-                return Err(format!("not a Qwen model: {}", entry.id));
-            }
-            require_model(data_dir, entry)?;
-            // Backend picks the sidecar mode: vLLM streams live,
-            // transformers decodes whole utterances after release.
-            match s.qwen_backend {
-                QwenBackendSetting::Vllm => Ok(Plan::QwenStream {
-                    model_dir: dir,
-                    lang: s.language.clone(),
-                    vram: s.qwen_vram,
-                }),
-                QwenBackendSetting::Transformers => Ok(Plan::QwenHttp {
-                    model_dir: dir,
-                    lang: s.language.clone(),
-                }),
-            }
-        }
+    let id = match s.local_provider {
+        LocalSttProvider::OpenAi => s.whisper_model.as_str(),
+        LocalSttProvider::Nvidia => &s.parakeet_model,
+        LocalSttProvider::Qwen => &s.qwen_model,
+        LocalSttProvider::Oruk => "orukeet-v0.1.0",
+        LocalSttProvider::Cohere => COHERE_MODEL,
+        LocalSttProvider::Whistle => "whistle-v1",
+    };
+    let model = stt::models_for_vendor(s.local_provider)
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("unknown {:?} model {id:?}", s.local_provider))?;
+    // The one model that cannot detect the language.
+    if id == COHERE_MODEL && !stt::model_languages(id).contains(&s.language.as_str()) {
+        return Err("Cohere Transcribe requires a specific supported language. \
+                    Choose one in Speech to Text."
+            .to_string());
     }
+    if !stt::is_installed(data_dir, model) {
+        return Err(missing(&format!("model {id}")));
+    }
+    let file = stt::model_dir(data_dir, model).join(model.files[0].name);
+    if model.kind == stt::ModelKind::Whistle {
+        // The `needle` engine: `<data>/bin/needle/needle`, verified.
+        if !stt::needle_installed(data_dir) {
+            return Err(missing(
+                "needle engine binary at bin/needle/needle (see Whistle docs)",
+            ));
+        }
+        return Ok(Plan::WhistleCli {
+            engine: needle_engine_path(data_dir),
+            model: file,
+            lang: s.language.clone(),
+        });
+    }
+    // The Parakeet family detects the language; told a wrong one, it
+    // writes nothing.
+    let detects = model.kind == stt::ModelKind::Parakeet && id != COHERE_MODEL;
+    Ok(Plan::Local {
+        model,
+        spec: engine::Spec {
+            id: model.id,
+            library: stt::engine_dir(data_dir),
+            model: file,
+            cpu_only: s.engine_cpu_only,
+        },
+        lang: if detects { "auto" } else { &s.language }.to_string(),
+    })
 }
 
-/// Every pinned model file present and verified, as Settings shows it.
-fn require_model(data_dir: &Path, entry: &stt::ModelEntry) -> Result<(), String> {
-    if stt::is_installed(data_dir, entry) {
-        Ok(())
+const COHERE_MODEL: &str = "cohere-transcribe-03-2026";
+
+/// Dictionary words `model` takes, in order, within what it can read.
+fn model_words(model: &stt::ModelEntry, words: &[String]) -> Vec<String> {
+    let limit = match model.kind {
+        _ if model.id == COHERE_MODEL => 0,
+        stt::ModelKind::Whisper => crate::textnorm::WHISPER_PROMPT_CHARS,
+        stt::ModelKind::Qwen => crate::textnorm::QWEN_CONTEXT_CHARS,
+        _ => usize::MAX,
+    };
+    capped_words(words, limit)
+}
+
+fn capped_words(words: &[String], limit: usize) -> Vec<String> {
+    crate::textnorm::dictionary_prompt(words, limit)
+        .map(|list| list.split(", ").map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Cohere refuses more than 400 s at once.
+const COHERE_WINDOW: usize = 380 * ENGINE_RATE as usize;
+
+fn local_transcribe(
+    model: &stt::ModelEntry,
+    spec: &engine::Spec,
+    lang: &str,
+    audio: &[f32],
+    words: &[String],
+    engine_ticket: u64,
+) -> Result<String, String> {
+    let words = model_words(model, words);
+    let window = if model.id == COHERE_MODEL {
+        COHERE_WINDOW
     } else {
-        Err(missing(&format!("parakeet model {}", entry.id)))
+        usize::MAX
+    };
+    let mut text = String::new();
+    for part in audio.chunks(window) {
+        text += &engine()
+            .transcribe(spec, engine_ticket, part, lang, &words)?
+            .text;
+        text.push(' ');
     }
+    // Models break lines at timing cuts, not where the speaker meant to.
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// Bark pack served from `model_dir` (`<data>/models/bark/<id>`).
-fn bark_pack_for_dir(model_dir: &Path) -> Option<&'static stt::BarkPack> {
-    let family = model_dir.parent()?.file_name()?;
-    if family != "bark" {
-        return None;
-    }
-    stt::bark_pack(model_dir.file_name()?.to_str()?)
-}
-
-/// Bark frontend: leading silence per the pack's eval condition
-/// (16 kHz samples), and sherpa's `<unk>` rendering removed (the
-/// reference decoding leaves it out). Other models pass through.
-/// Borrows the input when no pad applies (every non-Bark model).
-fn bark_input<'a>(samples: &'a [f32], model_dir: &Path) -> std::borrow::Cow<'a, [f32]> {
-    let pad = bark_pack_for_dir(model_dir).map_or(0, |p| p.leading_silence_ms as usize * 16);
-    if pad == 0 {
-        return std::borrow::Cow::Borrowed(samples);
-    }
-    let mut out = vec![0.0f32; pad];
-    out.extend_from_slice(samples);
-    std::borrow::Cow::Owned(out)
-}
-
-fn bark_output(text: String, model_dir: &Path) -> String {
-    if bark_pack_for_dir(model_dir).is_none() {
-        return text;
-    }
-    text.replace("<unk>", "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-// ------------------------------------------------------- server lifetime
-
-struct Supervised {
-    instance: u64,
-    key: String,
-    child: Child,
-    /// whisper-server only: model currently loaded (for /load).
-    loaded_model: Option<PathBuf>,
-    /// Last use (ensure hit): drives the keep-warm reaper.
-    last_used: Instant,
-    /// True once listen + probe passed. Reuse waits for ready so a
-    /// second starter never transcribes against a loading model.
-    ready: bool,
-}
+// ------------------------------------------------------- health
 
 /// Consecutive engine failures (worker errors without success).
 /// Feeds the home health banner; reset on any success.
@@ -582,9 +401,8 @@ pub fn hotkeys_listening() -> bool {
     HOTKEYS_LISTENING.load(Ordering::SeqCst)
 }
 
-/// Server children die with the service (Linux prctl PDEATHSIG):
-/// no orphans on any exit path, including SIGKILL (which no handler
-/// could catch). Applied to every server spawn below.
+/// Children die with the service (Linux prctl PDEATHSIG): no orphans
+/// on any exit path, including SIGKILL (which no handler could catch).
 fn kill_on_parent_death(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     const PR_SET_PDEATHSIG: std::os::raw::c_int = 1;
@@ -608,831 +426,6 @@ fn kill_on_parent_death(cmd: &mut Command) {
     }
 }
 
-/// Supervised servers on disk (status metadata only, never kill
-/// authority). Written on spawn, cleared on clean replace; stale
-/// entries are discarded, never signalled. Format is
-/// `{name: {pid, start_ticks, port}}`; legacy `{name: pid}` files
-/// still parse but never validate as managed (no start time/port).
-fn pidfile(data_dir: &Path) -> PathBuf {
-    data_dir.join("servers.json")
-}
-
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-struct ServerRecord {
-    pid: u32,
-    start_ticks: u64,
-    port: u16,
-}
-
-fn pidfile_records(data_dir: &Path) -> HashMap<String, ServerRecord> {
-    let text = std::fs::read_to_string(pidfile(data_dir)).unwrap_or_default();
-    if text.trim().is_empty() {
-        return HashMap::new();
-    }
-    if let Ok(map) = serde_json::from_str::<HashMap<String, ServerRecord>>(&text) {
-        return map;
-    }
-    // Legacy PID-only metadata: kept for cleanup, never managed.
-    serde_json::from_str::<HashMap<String, u32>>(&text)
-        .map(|legacy| {
-            legacy
-                .into_iter()
-                .map(|(name, pid)| {
-                    (
-                        name,
-                        ServerRecord {
-                            pid,
-                            start_ticks: 0,
-                            port: 0,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn pidfile_record(data_dir: &Path, name: &str, pid: u32, port: u16) {
-    let Some(start_ticks) = proc_start_ticks(pid) else {
-        return;
-    };
-    let path = pidfile(data_dir);
-    let mut map = pidfile_records(data_dir);
-    map.insert(
-        name.to_string(),
-        ServerRecord {
-            pid,
-            start_ticks,
-            port,
-        },
-    );
-    let _ = std::fs::write(&path, serde_json::to_vec(&map).unwrap_or_default());
-}
-
-fn pidfile_remove(data_dir: &Path, name: &str) {
-    let path = pidfile(data_dir);
-    let mut map = pidfile_records(data_dir);
-    if map.remove(name).is_some() {
-        if map.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else {
-            let _ = std::fs::write(&path, serde_json::to_vec(&map).unwrap_or_default());
-        }
-    } else if std::fs::read_to_string(&path)
-        .map(|t| t.trim().is_empty())
-        .unwrap_or(true)
-    {
-        let _ = std::fs::remove_file(&path);
-    }
-}
-
-/// Control generation: bumped on every owned stop/replace so queued
-/// warmups from an older configuration abort instead of resurrecting
-/// it. Per-process (service authority); GUI Stop routes through the
-/// service DB command so the service bumps its own generation.
-static SERVER_GENERATION: AtomicU64 = AtomicU64::new(0);
-
-pub fn server_generation() -> u64 {
-    SERVER_GENERATION.load(Ordering::Acquire)
-}
-
-fn bump_generation() {
-    SERVER_GENERATION.fetch_add(1, Ordering::AcqRel);
-}
-
-/// Accepted utterances (press-armed until worker completion/cancel).
-/// Incremented inside startup admission (`SERVER_START_LOCK`) so a
-/// concurrent reconciliation check+stop serializes with new captures:
-/// either the capture wins (reconcile defers) or the stop wins (the
-/// capture re-read the already-new Store settings and warms the new
-/// config). Decremented on stale/cancel/busy-drop/worker completion.
-static ACTIVE_UTTERANCES: AtomicUsize = AtomicUsize::new(0);
-
-fn active_inc() {
-    ACTIVE_UTTERANCES.fetch_add(1, Ordering::AcqRel);
-}
-
-fn active_dec() {
-    ACTIVE_UTTERANCES.fetch_sub(1, Ordering::AcqRel);
-}
-
-/// Monotonic utterance identities for warmup ownership. `begin`
-/// assigns the next id inside admission; every terminal path
-/// (cancel, release-take, stale-takeover, busy-drop, early failure)
-/// revokes it. A press warmup may only destroy inside admission while
-/// its owner is still the latest admitted AND unrevoked — so a stale
-/// queued warmup can never kill a newer recording's server, even when
-/// the control generation did not move (cancellation and
-/// first-spawn-into-empty-map bump nothing).
-static UTTERANCE_SEQ: AtomicU64 = AtomicU64::new(0);
-static ADMITTED_ID: AtomicU64 = AtomicU64::new(0);
-static REVOKED_ID: AtomicU64 = AtomicU64::new(0);
-
-fn admit_owner() -> u64 {
-    let id = UTTERANCE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
-    ADMITTED_ID.store(id, Ordering::Release);
-    id
-}
-
-fn revoke_owner(id: u64) {
-    REVOKED_ID.fetch_max(id, Ordering::AcqRel);
-}
-
-/// Explicit-Stop authority. Public `drop_servers` (user Stop only —
-/// never config-driven drops) records the post-bump generation and the
-/// fingerprint it stopped whenever it actually stopped something. A
-/// queued autostart observes the newer Stop and settles instead of
-/// resurrecting, on its own tick and all later ones, until a deliberate
-/// settings change or a user press starts normally again.
-/// Suppression lifetime: applying a newer deliberate configuration
-/// (autostart-ensure success, leaving-local or lazy handling of a moved
-/// fingerprint, autostart re-enable) expires it, so returning to a
-/// previously stopped config restarts; stale queued work must never
-/// clear a newer Stop (freshness-gated below).
-static LAST_STOP_GEN: AtomicU64 = AtomicU64::new(0);
-static STOPPED_FP: Mutex<String> = Mutex::new(String::new());
-/// Generation at which the watcher last observed autostart disabled.
-/// Together with `LAST_STOP_GEN` this orders a Stop against the
-/// deliberate toggle that suppression-expiry would serve: a Stop
-/// recorded after the last observed disable is newer than any toggle
-/// observation predating it, so the older transition must settle cold.
-/// A bare tick-top generation cannot express this (it postdates an
-/// enable-save and a Stop in either order); the disable observation
-/// can — but only when captured alongside the observation itself, never
-/// sampled when a delayed update runs.
-static LAST_DISABLE_OBSERVED_GEN: AtomicU64 = AtomicU64::new(0);
-
-/// Record an observed autostart disable (service watcher only).
-/// `gen_at_observe` must be the generation sampled with the settings
-/// snapshot being recorded: sampling it here instead would let a
-/// delayed update acquire a newer Stop's authority and incorrectly
-/// authorize restart.
-pub(crate) fn note_disable_observed(gen_at_observe: u64) {
-    // Test seam (cfg(test) only): park before recording, so a test can
-    // land an explicit Stop between observation and update and prove the
-    // stale update settles instead of authorizing restart.
-    #[cfg(test)]
-    if let Some((entered, proceed_)) = NOTE_PAUSE.lock().ok().and_then(|mut g| g.take()) {
-        let _ = entered.send(());
-        let _ = proceed_.recv_timeout(Duration::from_secs(10));
-    }
-    LAST_DISABLE_OBSERVED_GEN.store(gen_at_observe, Ordering::Release);
-}
-
-/// Test-only barrier parked at disable-observation entry, so a test can
-/// land an explicit Stop between a tick's observation and its marker
-/// update and prove the older transition settles instead of acquiring
-/// the Stop's authority. Production builds contain no hook.
-#[cfg(test)]
-static NOTE_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> = Mutex::new(None);
-
-/// Install the disable-observation barrier (single-shot).
-#[cfg(test)]
-pub(crate) fn set_note_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *NOTE_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_note_pause() {
-    NOTE_PAUSE.lock().unwrap().take();
-}
-
-/// Test-only barrier parked between the watcher's control-generation
-/// witness and its settings/fingerprint reads. Lets a test land a Stop
-/// (or any bumping transition) strictly inside the snapshot window and
-/// prove the torn tick discards instead of pairing stale settings with
-/// newer authority. Production builds contain no hook.
-#[cfg(test)]
-pub(crate) static TICK_SNAPSHOT_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> =
-    Mutex::new(None);
-
-/// Install the snapshot-window barrier (single-shot).
-#[cfg(test)]
-pub(crate) fn set_tick_snapshot_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *TICK_SNAPSHOT_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_tick_snapshot_pause() {
-    TICK_SNAPSHOT_PAUSE.lock().unwrap().take();
-}
-
-/// Validated watcher observation carried into apply calls so queued work
-/// can never authorize stale settings with a fresh generation, nor
-/// destroy or clear on behalf of a superseded snapshot.
-#[derive(Clone, Debug)]
-pub struct ReconcileAuthority {
-    /// Control generation validated at observation time (never re-sampled
-    /// downstream: a newer control transition revokes this authority).
-    pub witness: u64,
-    /// Fingerprint of the observed settings snapshot.
-    pub snapshot_fp: String,
-}
-
-/// Expire Stop suppression for a deliberate control transition (service
-/// watcher: autostart re-enable), validated end to end: the witness must
-/// still match (no control transition since observation), the snapshot
-/// must still be current (recomputed under admission — a Store read of
-/// milliseconds, same scale as the kill/wait sections it guards), and no
-/// Stop strictly newer than the last observed disable may target the
-/// current configuration. Anything stale defers (returns false) without
-/// touching suppression, so a newer Stop survives and later ticks stay
-/// cold. `LAST_STOP_GEN` is never cleared here, so in-flight stale work
-/// still settles against it.
-/// Returns true when the suppression was expired.
-pub fn expire_stop_suppression_at(data_dir: &Path, auth: &ReconcileAuthority) -> bool {
-    // Test seam (cfg(test) only): park before touching any lock, so a
-    // test can land an explicit Stop inside this window and prove the
-    // older transition settles instead of clearing.
-    #[cfg(test)]
-    if let Some((entered, proceed_)) = EXPIRY_PAUSE.lock().ok().and_then(|mut g| g.take()) {
-        let _ = entered.send(());
-        let _ = proceed_.recv_timeout(Duration::from_secs(10));
-    }
-    let _admission = match SERVER_START_LOCK.lock() {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
-    if server_generation() != auth.witness {
-        return false;
-    }
-    let fp_now = current_fingerprint(data_dir);
-    if fp_now.is_empty() || fp_now != auth.snapshot_fp {
-        return false;
-    }
-    if LAST_STOP_GEN.load(Ordering::Acquire) > LAST_DISABLE_OBSERVED_GEN.load(Ordering::Acquire)
-        && STOPPED_FP
-            .lock()
-            .map(|g| g.as_str() == fp_now)
-            .unwrap_or(false)
-    {
-        return false;
-    }
-    *STOPPED_FP.lock().unwrap_or_else(|p| p.into_inner()) = String::new();
-    true
-}
-
-/// Test-only barrier parked at expiry entry, so a test can land an
-/// explicit Stop between a tick's observation and its expiry and prove
-/// the older transition settles instead of clearing. Production builds
-/// contain no hook.
-#[cfg(test)]
-static EXPIRY_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> = Mutex::new(None);
-
-/// Install the expiry barrier (single-shot: entering takes it).
-#[cfg(test)]
-pub(crate) fn set_expiry_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *EXPIRY_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_expiry_pause() {
-    EXPIRY_PAUSE.lock().unwrap().take();
-}
-
-#[cfg(test)]
-pub(crate) fn active_count() -> usize {
-    ACTIVE_UTTERANCES.load(Ordering::Acquire)
-}
-
-/// Latest admitted utterance id (0 = none yet). Tests use it to bind a
-/// parked warmup to a real admission, instead of inventing ids.
-#[cfg(test)]
-pub(crate) fn last_admitted_id() -> u64 {
-    ADMITTED_ID.load(Ordering::Acquire)
-}
-
-/// Test-only barrier parked between reconciliation's outer idle check
-/// and its startup admission, so a test can land an explicit Stop
-/// deterministically inside that window. Production builds contain no
-/// hook: the window there is microseconds with no blocking between the
-/// two admissions.
-#[cfg(test)]
-static RECONCILE_ENSURE_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> =
-    Mutex::new(None);
-
-/// Install the pause barrier. The next `reconcile_servers` autostart
-/// path signals entry and blocks (up to 10 s) until the test releases
-/// it. Single-shot: installing entry takes it.
-#[cfg(test)]
-pub(crate) fn set_reconcile_ensure_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *RECONCILE_ENSURE_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_reconcile_ensure_pause() {
-    RECONCILE_ENSURE_PAUSE.lock().unwrap().take();
-}
-
-/// Test-only barrier parked at settlement classification entry, before
-/// the settlement admission acquires its holding (never while holding
-/// it, so a test's real Stop cannot deadlock). Lets a test land a
-/// newer Stop or a restore strictly between startup rejection and the
-/// coherent snapshot read. Production builds contain no hook: the
-/// parked worker holds nothing, so the main test thread acts freely.
-#[cfg(test)]
-static RECONCILE_SETTLE_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> =
-    Mutex::new(None);
-
-/// Install the settlement-classification barrier (single-shot).
-#[cfg(test)]
-pub(crate) fn set_reconcile_settle_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *RECONCILE_SETTLE_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_reconcile_settle_pause() {
-    RECONCILE_SETTLE_PAUSE.lock().unwrap().take();
-}
-
-/// Test-only barrier parked at reconcile admission entries, before any
-/// lock is taken, so a test can land a transition strictly between a
-/// queued call's arrival and its authoritative checks. Production builds
-/// contain no hook: the parked worker holds nothing, so the main test
-/// thread acts freely.
-#[cfg(test)]
-static RECONCILE_OUTER_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> =
-    Mutex::new(None);
-
-/// Install the outer-admission barrier (single-shot).
-#[cfg(test)]
-pub(crate) fn set_reconcile_outer_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *RECONCILE_OUTER_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_reconcile_outer_pause() {
-    RECONCILE_OUTER_PAUSE.lock().unwrap().take();
-}
-
-/// Test-only barrier parked at leaving-destroy admission entry, before
-/// any lock is taken (same rationale as above, for the leaving path).
-#[cfg(test)]
-static RECONCILE_LEAVING_PAUSE: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> =
-    Mutex::new(None);
-
-/// Install the leaving-admission barrier (single-shot).
-#[cfg(test)]
-pub(crate) fn set_reconcile_leaving_pause(tx: mpsc::Sender<()>, rx: mpsc::Receiver<()>) {
-    *RECONCILE_LEAVING_PAUSE.lock().unwrap() = Some((tx, rx));
-}
-
-/// Clear a parked (never reached) barrier so later tests never block.
-#[cfg(test)]
-pub(crate) fn clear_reconcile_leaving_pause() {
-    RECONCILE_LEAVING_PAUSE.lock().unwrap().take();
-}
-
-/// Startup admission: serializes the quick check/spawn/insert section
-/// so generation validation cannot race a concurrent Stop bump. The
-/// long listen/probe wait runs without it (revoked via instance).
-///
-/// Ownership contract (global lock order: `SERVER_START_LOCK` →
-/// `LIVE` → `servers()`; never held across long waits, DB reads for
-/// hints aside, or transcription):
-/// - Capture admission (`begin_utterance`) holds `SERVER_START_LOCK` →
-///   `LIVE` while handling stale takeovers, re-reading current Store
-///   settings, incrementing `ACTIVE_UTTERANCES`, assigning the utterance
-///   owner id and capturing the generation, so every admitted capture
-///   pairs current settings with a current generation and a verifiable
-///   owner. Every terminal path (cancel, release-take, stale-takeover,
-///   busy-drop, early failure) revokes the owner.
-/// - Press warmups carry `(generation, owner)` and may only destroy
-///   inside admission while their owner is still the latest admitted
-///   AND unrevoked; startup warmups carry no owner and defer on any
-///   recording. Useful warming during the requesting recording is
-///   preserved; stale queued warmups can never kill a newer server,
-///   even when cancellation moved no generation.
-/// - Destructive control (reconciliation drop paths, keep-warm reaper)
-///   holds the inference lease + `SERVER_START_LOCK` → `LIVE` across
-///   the idle revalidation AND the kill/clear, so a capture admitted
-///   in between either wins (control defers) or loses (it re-read the
-///   already-new settings and warms the new config). Check and destroy
-///   are never split across lock releasings.
-/// - Watcher observations travel as `ReconcileAuthority` (validated
-///   witness plus attested snapshot fingerprint, never re-sampled):
-///   every apply branch verifies both under admission before mutating,
-///   so queued work can never start, stop or clear on behalf of
-///   superseded settings. Snapshot checks apply uniformly — including
-///   to direct calls, whose snapshots must also be current — while
-///   generation checks are skipped only by synchronous callers with no
-///   window. Pure settings saves move no generation, so identity
-///   comparison (not the counter alone) decides.
-/// - `ensure_server` revalidates staleness (`expected_gen`) and idleness
-///   (`defer`) inside its own admission; long waits revoke via the
-///   per-startup `baseline` (own bumps included) plus instance/map.
-/// - Explicit Stop (`drop_servers`) is immediate (no idle check) but
-///   still serialized via `SERVER_START_LOCK` for bump ordering, and
-///   records Stop authority (`LAST_STOP_GEN` + `STOPPED_FP`) whenever
-///   its fingerprint is known — even with an empty map, so pending
-///   startup settles cold. A queued autostart observes the newer Stop
-///   and settles instead of resurrecting — this tick and later ones,
-///   until a deliberate settings change or user press.
-static SERVER_START_LOCK: Mutex<()> = Mutex::new(());
-static SERVER_INSTANCE: AtomicU64 = AtomicU64::new(0);
-/// Explicit-Stop epoch: bumped by every `drop_servers` under
-/// `SERVER_START_LOCK`. Presses capture it at admission; a newer Stop
-/// revokes that utterance's right to start a server on release.
-static STOP_EPOCH: AtomicU64 = AtomicU64::new(0);
-
-/// Local audio gate: only a ready supervised child whose own socket
-/// listens on `port` may receive audio (never a foreign listener that
-/// happens to answer there).
-fn owned_ready_listener(name: &str, port: u16) -> Result<(), String> {
-    let pid = {
-        let mut map = servers().lock().map_err(|e| format!("server lock: {e}"))?;
-        match map.get_mut(name) {
-            Some(s) if s.ready => match s.child.try_wait() {
-                Ok(None) => s.child.id(),
-                _ => return Err(format!("owned {name} server exited; audio not sent")),
-            },
-            _ => return Err(format!("no ready owned {name} server; audio not sent")),
-        }
-    };
-    if proc_start_ticks(pid).is_some_and(|t| proc_listening_on(pid, t, port)) {
-        Ok(())
-    } else {
-        Err(format!(
-            "port {port} is not served by the owned {name} server; audio not sent"
-        ))
-    }
-}
-
-/// Idle policy rechecked inside startup admission (under
-/// `SERVER_START_LOCK`, so no capture can slip between the check and
-/// the destructive quick section).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ActiveDefer {
-    /// Authority paths: active inference (holds the blocking lease),
-    /// release-worker fallback ensures, explicit cold start.
-    Never,
-    /// Reconciliation/startup starts: no own utterance exists; any
-    /// recording, inference hangover or admitted press defers.
-    IfAnyActive,
-    /// Press warmup bound to utterance `owner`: proceeds only while its
-    /// capture is still the latest admitted AND unrevoked (cancellation
-    /// or replacement revokes), plus no *other* utterance is active —
-    /// so useful warming during the requesting recording is preserved
-    /// while stale queued warmups can never kill a newer server. The
-    /// second field is the press's Stop epoch (as `Utterance`).
-    Owned(u64, u64),
-    /// Release worker for an utterance admitted at Stop epoch `e`: like
-    /// `Never`, but a newer explicit Stop forbids starting a server
-    /// (reusing an already-ready one stays allowed).
-    Utterance(u64),
-}
-
-struct StartupGuard {
-    data_dir: PathBuf,
-    name: String,
-    instance: u64,
-    ready: bool,
-}
-
-impl Drop for StartupGuard {
-    fn drop(&mut self) {
-        if self.ready {
-            return;
-        }
-        if let Ok(mut map) = servers().lock()
-            && map
-                .get(&self.name)
-                .is_some_and(|s| s.instance == self.instance)
-            && let Some(mut s) = map.remove(&self.name)
-        {
-            let _ = s.child.kill();
-            let _ = s.child.wait();
-            pidfile_remove(&self.data_dir, &self.name);
-        }
-    }
-}
-
-/// Exclusive inference ownership (minimal lease, no Operation).
-/// Warmups / reconciliation / keep-warm acquire non-blocking and
-/// defer when held; active inference acquires blocking and holds for
-/// the whole transcribe so replacement cannot kill mid-inference.
-static ENGINE_LEASED: AtomicBool = AtomicBool::new(false);
-
-struct EngineLease;
-
-impl EngineLease {
-    fn acquire(wait: bool) -> Result<Self, String> {
-        if !wait {
-            return ENGINE_LEASED
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .map(|_| Self)
-                .map_err(|_| "local engine is in use; configuration warmup deferred".to_string());
-        }
-        let deadline = Instant::now() + INFERENCE_TIMEOUT;
-        loop {
-            if ENGINE_LEASED
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                return Ok(Self);
-            }
-            if Instant::now() >= deadline {
-                return Err("local engine ownership deadline exceeded".to_string());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-impl Drop for EngineLease {
-    fn drop(&mut self) {
-        ENGINE_LEASED.store(false, Ordering::Release);
-    }
-}
-
-/// Read-only Linux process identity + listening-socket evidence.
-/// Reused logic from fix/release-audit's process_status (inspected:
-/// std-only, bounded reads, no new deps): start-tick equality guards
-/// PID reuse, socket-inode matching guards port ownership. These
-/// checks never authorize signalling a process.
-fn proc_file_text(path: &str, limit: u64) -> Option<String> {
-    use std::io::Read;
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    (text.len() as u64 <= limit).then_some(text)
-}
-
-fn proc_start_ticks(pid: u32) -> Option<u64> {
-    let stat = proc_file_text(&format!("/proc/{pid}/stat"), 8192)?;
-    stat.rsplit_once(") ")?
-        .1
-        .split_ascii_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()
-}
-
-fn proc_listening_on(pid: u32, started: u64, port: u16) -> bool {
-    use std::collections::HashSet;
-    if proc_start_ticks(pid) != Some(started) {
-        return false;
-    }
-    let mut inodes = HashSet::new();
-    for protocol in ["tcp", "tcp6"] {
-        let Some(text) = proc_file_text(&format!("/proc/{pid}/net/{protocol}"), 1024 * 1024) else {
-            continue;
-        };
-        for line in text.lines().skip(1) {
-            let fields: Vec<_> = line.split_ascii_whitespace().take(10).collect();
-            if fields.len() != 10 || fields[3] != "0A" {
-                continue;
-            }
-            let Some((_, encoded)) = fields[1].rsplit_once(':') else {
-                continue;
-            };
-            if u16::from_str_radix(encoded, 16).ok() == Some(port)
-                && let Ok(inode) = fields[9].parse::<u64>()
-            {
-                inodes.insert(inode);
-                if inodes.len() > 32 {
-                    return false;
-                }
-            }
-        }
-    }
-    if inodes.is_empty() {
-        return false;
-    }
-    let Ok(files) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return false;
-    };
-    for file in files.take(4096).flatten() {
-        let Ok(target) = std::fs::read_link(file.path()) else {
-            continue;
-        };
-        let Some(inode) = target
-            .to_str()
-            .and_then(|p| p.strip_prefix("socket:["))
-            .and_then(|p| p.strip_suffix(']'))
-            .and_then(|p| p.parse::<u64>().ok())
-        else {
-            continue;
-        };
-        if inodes.contains(&inode) {
-            return proc_start_ticks(pid) == Some(started);
-        }
-    }
-    false
-}
-
-/// Listening local addresses (e.g. `0.0.0.0`, `127.0.0.1`) for one
-/// PID + port, read from `/proc/<pid>/net/tcp`. Used to verify the
-/// Whisper bind host actually flips when LAN exposure toggles.
-/// IPv4 only (synthetic + real servers bind IPv4 loopback/wildcard).
-#[cfg(test)]
-fn proc_listen_addrs(pid: u32, port: u16) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(text) = proc_file_text(&format!("/proc/{pid}/net/tcp"), 1024 * 1024) else {
-        return out;
-    };
-    for line in text.lines().skip(1) {
-        let fields: Vec<_> = line.split_ascii_whitespace().take(10).collect();
-        if fields.len() != 10 || fields[3] != "0A" {
-            continue;
-        }
-        let Some((ip_hex, port_hex)) = fields[1].split_once(':') else {
-            continue;
-        };
-        if u16::from_str_radix(port_hex, 16).ok() != Some(port) {
-            continue;
-        }
-        if let Ok(raw) = u32::from_str_radix(ip_hex, 16) {
-            let b = raw.to_le_bytes();
-            out.push(format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3]));
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// Effective Sherpa hotwords hash (server key derivation plus word
-/// content: `sherpa_hotwords` args joined + sorted words). Empty when
-/// no BPE vocab / no words. Pure for fingerprinting except the
-/// idempotent hotwords-file write that `sherpa_hotwords` already
-/// performs on ensure.
-fn hotwords_hash(data_dir: &Path, model_dir: &Path) -> String {
-    let words = load_hint_words(data_dir);
-    let (_file, args) = sherpa_hotwords(data_dir, model_dir, &words);
-    hotwords_digest(&args, &words)
-}
-
-/// Hash of the exact hotwords args + words a server is launched with.
-fn hotwords_digest(args: &[String], words: &[String]) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    args.join("\n").hash(&mut h);
-    let mut sorted = words.to_vec();
-    sorted.sort();
-    sorted.join("\n").hash(&mut h);
-    format!("{:x}", h.finish())
-}
-
-/// Discard stale status metadata. PID files are never authority to
-/// signal: children die with the service via PDEATHSIG, so boot only
-/// drops the file. Unrelated processes are never touched.
-pub fn reap_stale_servers(data_dir: &Path) {
-    let _ = std::fs::remove_file(pidfile(data_dir));
-}
-
-/// Live servers: one entry per answering listener, never one per
-/// engine name. With a custom port all engines share that port, so a
-/// naive per-engine TCP check reports whisper + sherpa-offline +
-/// sherpa-online for a single sherpa-online listener (the reported
-/// bug). Here distinct ports are checked once each; the entry name is
-/// the validated owner (live supervised child or pidfile record with
-/// matching start time + listening socket), otherwise a single
-/// `unknown :port` entry that invents no engine identity.
-/// GUI Stop/Cold-start key off this: Stop iff any managed, Cold iff
-/// empty (foreign listeners hide Cold but never show Stop).
-pub fn server_status(data_dir: &Path, net: &ServerNet) -> Vec<(String, bool)> {
-    let records = pidfile_records(data_dir);
-    let engines = [
-        ("whisper", engine_port(net, WHISPER_PORT)),
-        ("sherpa-offline", engine_port(net, SHERPA_OFFLINE_PORT)),
-        ("sherpa-online", engine_port(net, SHERPA_ONLINE_PORT)),
-        ("qwen", engine_port(net, QWEN_PORT)),
-    ];
-    // Deduplicate ports (custom override collapses all three).
-    let mut distinct: Vec<(u16, Vec<&str>)> = Vec::new();
-    for (name, port) in engines {
-        if let Some(slot) = distinct.iter_mut().find(|(p, _)| *p == port) {
-            slot.1.push(name);
-        } else {
-            distinct.push((port, vec![name]));
-        }
-    }
-    let mut out = Vec::new();
-    let configured: Vec<u16> = distinct.iter().map(|(p, _)| *p).collect();
-    for (port, _names) in distinct {
-        if !port_open(port) {
-            continue;
-        }
-        // Managed claimant: live supervised child whose socket owns
-        // this port, else a pidfile record with matching start time
-        // and listening socket. Stale port/PID/start-time, stopped
-        // servers and PID reuse never validate.
-        let mut claimant: Option<String> = None;
-        if let Ok(mut map) = servers().lock() {
-            for (live_name, s) in map.iter_mut() {
-                let alive = s.child.try_wait().map(|e| e.is_none()).unwrap_or(false);
-                if !alive {
-                    continue;
-                }
-                let pid = s.child.id();
-                if let Some(started) = proc_start_ticks(pid)
-                    && proc_listening_on(pid, started, port)
-                {
-                    claimant = Some(live_name.clone());
-                    break;
-                }
-            }
-        }
-        if claimant.is_none() {
-            for (rec_name, rec) in &records {
-                if rec.port != port {
-                    continue;
-                }
-                if proc_listening_on(rec.pid, rec.start_ticks, port) {
-                    claimant = Some(rec_name.clone());
-                    break;
-                }
-            }
-        }
-        match claimant {
-            Some(name) => out.push((name, true)),
-            None => out.push((format!("unknown :{port}"), false)),
-        }
-    }
-    // Owned servers still listening on a port the settings no longer
-    // name (launched for earlier settings): visible, so they can be
-    // stopped instead of staying warm unseen.
-    for (rec_name, rec) in &records {
-        if !configured.contains(&rec.port)
-            && !out.iter().any(|(n, _)| n == rec_name)
-            && proc_listening_on(rec.pid, rec.start_ticks, rec.port)
-        {
-            out.push((rec_name.clone(), true));
-        }
-    }
-    out
-}
-
-/// Stop only owned servers (same-process supervised children).
-/// Cross-process Stop routes GUI -> service via the `stt_server_cmd`
-/// DB row; the service calls this in its own process where it owns
-/// the children. Persisted PID metadata is never signalled, so stale
-/// entries and PID reuse cannot kill unrelated processes. Bumps the
-/// control generation (serialized with startup admission via
-/// `SERVER_START_LOCK`) so queued warmups abort, including
-/// Stop-between-validation-and-launch. Explicit semantics: always
-/// stops, even while recording (unlike reconciliation/reaper).
-pub fn drop_servers(data_dir: &Path) {
-    // Explicit user Stop: immediate (no idle checks, no lease waits),
-    // so it stays prompt during startup and inference.
-    // Order: START_LOCK -> servers(). Admission quick sections use the
-    // same order; long waits never hold START_LOCK (revoked by
-    // instance), so Stop never blocks on startup.
-    // The fingerprint is read before locking (plain Store read, no
-    // locks held). When this Stop actually stopped something it records
-    // Stop authority (`LAST_STOP_GEN` + `STOPPED_FP`) so a queued
-    // autostart observes the newer Stop and settles instead of
-    // resurrecting — on its own tick and all later ones, until a
-    // deliberate settings change or a user press starts normally again.
-    let stopped_fp = current_fingerprint(data_dir);
-    let _admission = match SERVER_START_LOCK.lock() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    STOP_EPOCH.fetch_add(1, Ordering::AcqRel);
-    drop_servers_locked(data_dir);
-    // Record Stop intent even when nothing was running: an empty map
-    // still bumps the generation above, so a reconcile parked before
-    // its own startup (or retrying on later ticks) observes the newer
-    // Stop instead of starting. Fingerprint-gated, so unrelated later
-    // configurations are unaffected.
-    if !stopped_fp.is_empty() {
-        LAST_STOP_GEN.store(server_generation(), Ordering::Release);
-        *STOPPED_FP.lock().unwrap_or_else(|p| p.into_inner()) = stopped_fp;
-    }
-}
-
-fn drop_servers_locked(data_dir: &Path) {
-    bump_generation();
-    let mut map = match servers().lock() {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    for (name, s) in map.iter_mut() {
-        let _ = s.child.kill();
-        let _ = s.child.wait();
-        pidfile_remove(data_dir, name);
-        eprintln!("[stt] stopped {name}");
-    }
-    map.clear();
-    // Drop any leftover metadata for names we owned (e.g. a replace
-    // that died before cleanup). Never signal the PIDs inside.
-    for name in ["whisper", "sherpa-offline", "sherpa-online", "qwen"] {
-        pidfile_remove(data_dir, name);
-    }
-}
-
 /// Parse keep-warm values («»/forever/never = none, else minutes).
 pub fn keep_warm_timeout(value: &str) -> Option<Duration> {
     match value.trim().to_lowercase().as_str() {
@@ -1446,526 +439,34 @@ pub fn keep_warm_timeout(value: &str) -> Option<Duration> {
     }
 }
 
-/// Active recording or inference: press-held capture (`has_live`)
-/// or release worker transcribing (`BUSY`). Reconciliation and the
-/// keep-warm reaper defer while true (explicit safe policy: never
-/// replace/stop a server mid-utterance; the pending switch applies
-/// on the next idle tick).
+/// A recording is held or being transcribed: leave the engine alone.
 pub fn inference_active() -> bool {
     has_live() || BUSY.load(Ordering::SeqCst)
 }
 
-#[cfg(test)]
-pub(crate) fn test_set_busy(active: bool) {
-    BUSY.store(active, Ordering::SeqCst);
-}
-
-/// Background reaper: every 30 s, stop servers idle past keep-warm.
-/// No-op when unset (forever) or while recording/inference is active.
-/// The keep-warm hint is read before taking locks (stale-by-ms is
-/// harmless; the next tick corrects). The idle revalidation and the
-/// kill/clear then run under one admission holding (lease retained
-/// across both, order `START_LOCK` → `LIVE` → `servers()`), so a
-/// capture admitted between checking and shutting down is impossible.
-/// Generation advances iff this tick actually removed something; idle
-/// no-op ticks leave it unchanged. Started once at service boot.
-/// Owned children only.
-pub fn spawn_server_reaper(data_dir: PathBuf) {
-    let _ = crate::runtime::spawn_dedicated("server-reaper", move || {
-        loop {
-            std::thread::sleep(Duration::from_secs(30));
-            reap_expired_servers(&data_dir);
-        }
-    });
-}
-
-/// One keep-warm tick: stop ready servers idle past the configured
-/// timeout. Returns true when anything was removed (and the control
-/// generation was advanced to invalidate queued warmups).
-fn reap_expired_servers(data_dir: &Path) -> bool {
-    // Hint first, outside all locks.
-    let keep = crate::store::Store::open(&data_dir.join("state.db"))
-        .map(|store| store.load_settings().stt.keep_warm.clone())
-        .unwrap_or_default();
-    let Some(timeout) = keep_warm_timeout(&keep) else {
-        return false;
-    };
-    // Non-blocking lease, retained across the atomic check+destroy
-    // below: inference cannot begin mid-destroy, and an admitted
-    // capture (ACTIVE/LIVE, including presses that incremented ACTIVE
-    // but have not installed LIVE yet) defers us instead of dying.
-    let _lease = match EngineLease::acquire(false) {
-        Ok(l) => l,
-        Err(_) => return false,
-    };
-    let _admission = match SERVER_START_LOCK.lock() {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
-    let live_guard = match live().lock() {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
-    if live_guard.is_some()
-        || BUSY.load(Ordering::SeqCst)
-        || ACTIVE_UTTERANCES.load(Ordering::Acquire) > 0
-    {
-        return false;
-    }
-    drop(live_guard);
-    let mut map = match servers().lock() {
-        Ok(m) => m,
-        Err(_) => return false,
-    };
-    let mut dead = Vec::new();
-    for (name, s) in map.iter_mut() {
-        if !s.ready || s.last_used.elapsed() < timeout {
-            continue;
-        }
-        let alive = s.child.try_wait().map(|s| s.is_none()).unwrap_or(false);
-        if !alive {
-            dead.push(name.clone());
-            continue;
-        }
-        eprintln!("[stt] keep-warm expired for {name}; stopping");
-        let _ = s.child.kill();
-        let _ = s.child.wait();
-        pidfile_remove(data_dir, name);
-        dead.push(name.clone());
-    }
-    for name in &dead {
-        map.remove(name);
-    }
-    // Bump only on an actual removal: stopping the sole server advances
-    // (queued warmups for it must abort); a tick that removed nothing —
-    // including one that merely kept a non-expired server — changes
-    // nothing and must not invalidate queued work.
-    if !dead.is_empty() {
-        bump_generation();
-    }
-    !dead.is_empty()
-}
-
-static SERVERS: OnceLock<Mutex<HashMap<String, Supervised>>> = OnceLock::new();
-
-fn servers() -> &'static Mutex<HashMap<String, Supervised>> {
-    SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn port_open(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &format!("127.0.0.1:{port}").parse().unwrap(),
-        Duration::from_millis(300),
-    )
-    .is_ok()
-}
-
-fn threads_arg() -> String {
-    std::thread::available_parallelism()
-        .map(|n| n.get().min(8).to_string())
-        .unwrap_or_else(|_| "4".to_string())
-}
-
-/// Spawn (or reuse) a supervised localhost server keyed by `name`.
-/// A dead child is reaped and respawned (its exit status is logged);
-/// a different `key` kills the old one first (model/language/host
-/// switches). `probe` runs only on fresh spawns: TCP-accept does not
-/// imply the model finished loading (sherpa listens early).
-/// Safety: only same-process supervised children are ever stopped;
-/// a port held by another process is an error (never reused,
-/// adopted, or killed based on port/cmdline substrings).
-/// `expected_gen` (press/startup warmups) aborts when the control
-/// generation moved: validated once inside startup admission (holding
-/// `SERVER_START_LOCK`, so no concurrent Stop/switch bump can slip
-/// between validation and launch). Authority paths (reconciliation
-/// after its own atomic idle check, active inference holding the
-/// blocking lease, explicit cold start) pass `None`.
-///
-/// `defer` revalidates idleness inside the same admission: a capture
-/// admitted between the caller's outer check and this admission defers
-/// instead of killing. Long waits revoke via `baseline` (sampled after
-/// this call's own bumps, so a valid replacement never invalidates
-/// itself) plus instance/map.
-#[allow(clippy::too_many_arguments)]
-fn ensure_server(
-    data_dir: &Path,
-    name: &str,
-    key: String,
-    port: u16,
-    spawn: impl FnOnce() -> Result<Child, String>,
-    probe: impl FnOnce() -> Result<(), String>,
-    expected_gen: Option<u64>,
-    defer: ActiveDefer,
-    expected_fp: Option<String>,
-) -> Result<(), String> {
-    // Port is part of identity: a custom-port switch must replace,
-    // not reuse, the old listener. (Bind host is folded into the
-    // caller key where it affects launch: whisper; sherpa has no bind
-    // flag and always listens on 0.0.0.0.)
-    let key = format!("{key}|port={port}");
-    // Quick admission, serialized with Stop bumps via START_LOCK.
-    // Order everywhere: START_LOCK -> LIVE -> servers(). Long waits run
-    // without START_LOCK (revoked via baseline/instance).
-    let instance: u64;
-    let baseline: u64;
-    let mut startup: StartupGuard;
-    {
-        let _admission = SERVER_START_LOCK.lock().map_err(|e| e.to_string())?;
-        if let Some(exp) = expected_gen
-            && exp != server_generation()
-        {
-            return Err("obsolete generation, skipping".to_string());
-        }
-        // Settings-identity check: a queued call for superseded settings
-        // aborts here, inside admission, before any removal/spawn. Pure
-        // settings saves move no generation, so the counter alone cannot
-        // detect them; the fingerprint recompute below (millisecond Store
-        // read, same scale as the kill/wait sections) closes that gap.
-        // Callers without an observed snapshot (`None`: warmups bound by
-        // owner/generation, authority paths executing accepted plans)
-        // skip it, each covered by its own authority rule.
-        if let Some(ref expected) = expected_fp
-            && current_fingerprint(data_dir) != *expected
-        {
-            return Err("superseded configuration, skipping".to_string());
-        }
-        // Authoritative idle/ownership revalidation: no capture admitted
-        // ahead of us is killed by the removals below.
-        if matches!(defer, ActiveDefer::IfAnyActive | ActiveDefer::Owned(..)) {
-            let live_active = live().lock().map(|g| g.is_some()).unwrap_or(true);
-            let busy = BUSY.load(Ordering::SeqCst);
-            let leased = ENGINE_LEASED.load(Ordering::Acquire);
-            let active = ACTIVE_UTTERANCES.load(Ordering::Acquire);
-            let occupied = match defer {
-                ActiveDefer::Never | ActiveDefer::Utterance(_) => false,
-                ActiveDefer::IfAnyActive => live_active || busy || leased || active > 0,
-                // Own utterance counts as one: other overlapping captures
-                // or inference hangovers still defer, but the requesting
-                // recording itself never blocks its own warmup.
-                ActiveDefer::Owned(id, _) => {
-                    ADMITTED_ID.load(Ordering::Acquire) != id
-                        || REVOKED_ID.load(Ordering::Acquire) >= id
-                        || busy
-                        || leased
-                        || active > 1
-                }
-            };
-            if occupied {
-                return Err("deferred: capture or inference active".to_string());
-            }
-        }
-        let mut map = servers().lock().map_err(|e| format!("server lock: {e}"))?;
-        // Stop mid-hold: the release (or the press warmup) may reuse a
-        // ready server for this exact key, but never start (or replace)
-        // one after a newer Stop.
-        if let ActiveDefer::Utterance(epoch) | ActiveDefer::Owned(_, epoch) = defer
-            && STOP_EPOCH.load(Ordering::Acquire) != epoch
-            && !map.get_mut(name).is_some_and(|s| {
-                s.ready && s.key == key && s.child.try_wait().is_ok_and(|e| e.is_none())
-            })
-        {
-            return Err("stopped since this utterance began; not restarting".to_string());
-        }
-        // Single STT server at a time (one local configuration): any
-        // OTHER *owned* server dies here, on every ensure — reuse or
-        // spawn. Fallback chains still work serially (each plan ensures
-        // its own server when tried). Owned only: pidfile entries for
-        // other names are stale metadata and are forgotten, never
-        // signalled. Every removal below bumps the generation so older
-        // queued warmups abort.
-        let others: Vec<String> = map.keys().filter(|k| k.as_str() != name).cloned().collect();
-        for other in others {
-            if let Some(mut o) = map.remove(&other) {
-                let _ = o.child.kill();
-                let _ = o.child.wait();
-                pidfile_remove(data_dir, &other);
-                eprintln!("[stt] single-server rule: stopped {other} for {name}");
-                bump_generation();
-            } else {
-                pidfile_remove(data_dir, &other);
-            }
-        }
-        // Forget stale metadata for other names without signalling.
-        for other in ["whisper", "sherpa-offline", "sherpa-online", "qwen"] {
-            if other != name {
-                pidfile_remove(data_dir, other);
-            }
-        }
-        if let Some(s) = map.get_mut(name) {
-            let alive = s.child.try_wait().map(|s| s.is_none()).unwrap_or(false);
-            if alive && s.key == key && s.ready {
-                s.last_used = Instant::now();
-                return Ok(());
-            }
-            if alive && s.key == key && !s.ready {
-                // Another starter is warming the same config: wait for
-                // it outside admission (released below).
-                instance = s.instance;
-                baseline = server_generation();
-            } else {
-                match s.child.try_wait() {
-                    Ok(Some(status)) => {
-                        eprintln!("[stt] {name} died ({status}); respawning")
-                    }
-                    _ => eprintln!("[stt] {name} key changed; replacing"),
-                }
-                let _ = s.child.kill();
-                let _ = s.child.wait();
-                map.remove(name);
-                pidfile_remove(data_dir, name);
-                // Bump so warmups queued for the old key abort. Our own
-                // `expected_gen` was authorized above; the long-phase
-                // revocation below uses `baseline` (post-bump), so this
-                // valid transition never invalidates itself.
-                bump_generation();
-                instance = SERVER_INSTANCE.fetch_add(1, Ordering::AcqRel) + 1;
-                // Fall through to spawn below (new instance).
-                startup = StartupGuard {
-                    data_dir: data_dir.to_path_buf(),
-                    name: name.to_string(),
-                    instance,
-                    ready: false,
-                };
-                // Spawn while still holding admission (serialized with
-                // Stop bumps): no concurrent bump can land between the
-                // entry validation above and this spawn.
-                if port_open(port) {
-                    return Err(format!(
-                        "port {port} is owned by another process; choose a free local port or configure a self-hosted endpoint"
-                    ));
-                }
-                let child = spawn()?;
-                let child_pid = child.id();
-                pidfile_record(data_dir, name, child_pid, port);
-                map.insert(
-                    name.to_string(),
-                    Supervised {
-                        instance,
-                        key,
-                        child,
-                        loaded_model: None,
-                        last_used: Instant::now(),
-                        ready: false,
-                    },
-                );
-                // Every map mutation bumps: a fresh spawn into an empty
-                // map still invalidates authority captured before it, so
-                // a parked control decision cannot miss it.
-                bump_generation();
-                startup.ready = false;
-                baseline = server_generation();
-                drop(map);
-                drop(_admission);
-                return wait_ready(name, instance, port, probe, startup, baseline);
-            }
-            // Reuse path for starting instance: wait outside admission.
-            drop(map);
-            drop(_admission);
-            return wait_ready_existing(name, instance, port, baseline);
-        }
-        if port_open(port) {
-            // Never reuse/adopt: TCP connectivity proves nothing about
-            // engine identity or ownership. The caller (or the user)
-            // must free the port or pick another.
-            return Err(format!(
-                "port {port} is owned by another process; choose a free local port or configure a self-hosted endpoint"
-            ));
-        }
-        instance = SERVER_INSTANCE.fetch_add(1, Ordering::AcqRel) + 1;
-        startup = StartupGuard {
-            data_dir: data_dir.to_path_buf(),
-            name: name.to_string(),
-            instance,
-            ready: false,
-        };
-        let child = spawn()?;
-        let child_pid = child.id();
-        pidfile_record(data_dir, name, child_pid, port);
-        map.insert(
-            name.to_string(),
-            Supervised {
-                instance,
-                key,
-                child,
-                loaded_model: None,
-                last_used: Instant::now(),
-                ready: false,
-            },
-        );
-        // See above: every map mutation bumps, including fresh spawns.
-        bump_generation();
-        baseline = server_generation();
-        drop(map);
-        drop(_admission);
-    }
-    wait_ready(name, instance, port, probe, startup, baseline)
-}
-
-/// Wait for listen + probe for a freshly spawned instance.
-/// Revoked when the map entry vanishes, the instance changes, or a
-/// concurrent transition bumps the generation past `baseline`
-/// (Stop/switch during startup); the guard reaps on abandon.
-/// `baseline` is sampled after this call's own bumps, so a valid
-/// replacement never revokes itself — only someone else's transition.
-fn server_start_timeout(name: &str) -> Duration {
-    if name == "qwen" {
-        QWEN_START_TIMEOUT
-    } else {
-        SERVER_START_TIMEOUT
-    }
-}
-
-fn wait_ready(
-    name: &str,
-    instance: u64,
-    port: u16,
-    probe: impl FnOnce() -> Result<(), String>,
-    mut startup: StartupGuard,
-    baseline: u64,
-) -> Result<(), String> {
-    // Wait for listen, but fail fast when the child dies first (e.g.
-    // cuda binary with no CUDA libs exits 127 in ms — no 20 s mystery).
-    let start_timeout = server_start_timeout(name);
-    let start = Instant::now();
-    loop {
-        if server_generation() != baseline {
-            return Err(format!("{name} startup ownership was revoked"));
-        }
-        let (exited, pid) = {
-            let mut map = servers().lock().map_err(|e| format!("server lock: {e}"))?;
-            match map.get_mut(name) {
-                Some(s) if s.instance == instance => {
-                    (s.child.try_wait().ok().flatten(), s.child.id())
-                }
-                _ => {
-                    return Err(format!("{name} startup ownership was revoked"));
-                }
-            }
-        };
-        // Ready only when OUR child owns the listening socket: a foreign
-        // process binding the port first must never pass for the engine.
-        if exited.is_none()
-            && proc_start_ticks(pid).is_some_and(|t| proc_listening_on(pid, t, port))
-        {
-            break;
-        }
-        if let Some(status) = exited {
-            if name == "qwen" {
-                return Err(format!("qwen exited during startup ({status})"));
-            }
-            return Err(format!(
-                "{name} exited during startup ({status}); \
-                 see /tmp/mywhisper-{name}.log (missing shared libs?)"
-            ));
-        }
-        if start.elapsed() >= start_timeout {
-            return Err(format!(
-                "server on port {port} did not answer in {} s",
-                start_timeout.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    probe()?;
-    // Mark ready only for the owning instance at the owning baseline; a
-    // concurrent Stop/switch revokes (map cleared, instance replaced,
-    // or generation moved).
-    {
-        if server_generation() != baseline {
-            return Err(format!("{name} startup ownership was revoked"));
-        }
-        let mut map = servers().lock().map_err(|e| e.to_string())?;
-        match map.get_mut(name) {
-            Some(s) if s.instance == instance => {
-                s.ready = true;
-                s.last_used = Instant::now();
-            }
-            _ => {
-                return Err(format!("{name} startup ownership was revoked"));
-            }
-        }
-    }
-    startup.ready = true;
-    Ok(())
-}
-
-/// Wait for an already-starting instance (same key, not ready yet).
-/// Revoked like `wait_ready` (instance/baseline).
-fn wait_ready_existing(name: &str, instance: u64, port: u16, baseline: u64) -> Result<(), String> {
-    let start = Instant::now();
-    loop {
-        {
-            if server_generation() != baseline {
-                return Err(format!("{name} startup ownership was revoked"));
-            }
-            let mut map = servers().lock().map_err(|e| format!("server lock: {e}"))?;
-            match map.get_mut(name) {
-                Some(s) if s.instance == instance => {
-                    if s.ready {
-                        s.last_used = Instant::now();
-                        return Ok(());
-                    }
-                    if !s.child.try_wait().map(|e| e.is_none()).unwrap_or(false) {
-                        return Err(format!("{name} died during startup"));
-                    }
-                }
-                _ => {
-                    return Err(format!("{name} startup ownership was revoked"));
-                }
-            }
-        }
-        if start.elapsed() >= server_start_timeout(name) + Duration::from_secs(60) {
-            return Err(format!(
-                "server on port {port} did not become ready in time"
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn whisper_binary(data_dir: &Path, backend: GpuBackendSetting) -> Result<PathBuf, String> {
-    // Strict: the dropdown is the single selector. No silent fallback
-    // to another backend (that mismatch was reported as "cuda selected
-    // but cpu used / nothing works").
-    let want = match backend {
-        GpuBackendSetting::Cuda => "whisper-cuda",
-        GpuBackendSetting::Vulkan => "whisper-vulkan",
-        GpuBackendSetting::Cpu => "whisper-cpu",
-    };
-    let pack = stt::GPU_PACKS
-        .iter()
-        .find(|p| p.id == want)
-        .ok_or_else(|| format!("unknown whisper pack {want}"))?;
-    let bin = stt::gpu_bin_dir(data_dir, pack).join("whisper-server");
-    if stt::gpu_installed(data_dir, pack) {
-        Ok(bin)
-    } else {
-        Err(missing(&format!("{want} runtime pack")))
-    }
-}
-
-/// The engine binary `plan` would start, checked without starting it
-/// (the settings Test uses this; dictation's `ensure_*` does the same).
-pub fn plan_runtime_ready(plan: &Plan, s: &SttSettings, data_dir: &Path) -> Result<(), String> {
+/// Whether the program `plan` needs is downloaded.
+pub fn plan_runtime_ready(plan: &Plan, data_dir: &Path) -> Result<(), String> {
     match plan {
-        Plan::QwenHttp { .. } | Plan::QwenStream { .. } => {
-            qwen_python(data_dir, s.qwen_backend).map(drop)
-        }
-        Plan::WhisperHttp { .. } => whisper_binary(data_dir, s.gpu_backend).map(drop),
-        Plan::SherpaOnline { .. } => sherpa_binary(
-            data_dir,
-            s.sherpa_backend,
-            "sherpa-onnx-online-websocket-server",
-        )
-        .map(drop),
-        Plan::SherpaOffline { .. } => sherpa_binary(
-            data_dir,
-            s.sherpa_backend,
-            "sherpa-onnx-offline-websocket-server",
-        )
-        .map(drop),
+        Plan::Local { .. } if !stt::engine_installed(data_dir) => Err(missing("speech engine")),
         _ => Ok(()),
     }
+}
+
+/// What the engine should keep loaded with these settings: the first
+/// local model of the chain that could run now, and whether dictation
+/// starts with it (a later entry is only a fallback).
+pub fn engine_target(s: &SttSettings, data_dir: &Path) -> Option<(engine::Spec, bool)> {
+    let plans = plans_for(s, data_dir).ok()?;
+    if !stt::engine_installed(data_dir) {
+        return None;
+    }
+    plans
+        .into_iter()
+        .enumerate()
+        .find_map(|(place, (_, plan))| match plan {
+            Plan::Local { spec, .. } => Some((spec, place == 0)),
+            _ => None,
+        })
 }
 
 /// Why no enabled engine can transcribe.
@@ -1985,7 +486,7 @@ pub fn engine_missing(s: &SttSettings, data_dir: &Path) -> Option<Missing> {
     let mut missing = Missing::Setup;
     for entry in s.chain() {
         match entry_plan(s, entry, data_dir) {
-            Ok(plan) if plan_runtime_ready(&plan, s, data_dir).is_ok() => return None,
+            Ok(plan) if plan_runtime_ready(&plan, data_dir).is_ok() => return None,
             Ok(_) => missing = Missing::Engine,
             Err(_)
                 if entry.kind == crate::settings::SttEntryKind::Local
@@ -1999,288 +500,9 @@ pub fn engine_missing(s: &SttSettings, data_dir: &Path) -> Option<Missing> {
     Some(missing)
 }
 
-fn sherpa_binary(
-    data_dir: &Path,
-    backend: SherpaBackendSetting,
-    which: &str,
-) -> Result<PathBuf, String> {
-    let want = match backend {
-        SherpaBackendSetting::Cuda => "sherpa-cuda",
-        SherpaBackendSetting::Cpu => "sherpa-cpu",
-    };
-    let pack = stt::SHERPA_PACKS
-        .iter()
-        .find(|p| p.id == want)
-        .ok_or_else(|| format!("unknown sherpa pack {want}"))?;
-    let rel = pack
-        .binaries
-        .iter()
-        .find(|b| b.ends_with(which))
-        .ok_or_else(|| format!("sherpa pack lacks {which}"))?;
-    let bin = stt::sherpa_bin_dir(data_dir, pack).join(rel);
-    if stt::sherpa_installed(data_dir, pack) {
-        Ok(bin)
-    } else {
-        Err(missing(&format!("{want} runtime pack")))
-    }
-}
-
-/// Loader path for server children: our CUDA .so set, the binary's
-/// sibling lib dir (pack onnxruntime), and the system CUDA dir when
-/// present.
-fn server_ld_path(data_dir: &Path, bin: &Path) -> String {
-    let mut parts = vec![data_dir.join("lib").display().to_string()];
-    if let Some(lib) = bin.parent().map(|b| b.join("..").join("lib")) {
-        parts.push(lib.display().to_string());
-    }
-    let opt_cuda = Path::new("/opt/cuda/lib64");
-    if opt_cuda.is_dir() {
-        parts.push(opt_cuda.display().to_string());
-    }
-    match std::env::var("LD_LIBRARY_PATH") {
-        Ok(prev) if !prev.is_empty() => {
-            parts.push(prev);
-            parts.join(":")
-        }
-        _ => parts.join(":"),
-    }
-}
-
 /// User-placed Whistle engine binary (`<data>/bin/needle/needle`).
 pub fn needle_engine_path(data_dir: &Path) -> PathBuf {
     data_dir.join("bin").join("needle").join("needle")
-}
-
-/// Launch keys, shared by the `ensure_*` spawns and `launch_drift` so
-/// both always agree on what "this configuration's server" is.
-/// Bind host is launch identity for whisper: toggling LAN exposure must
-/// rebind.
-fn whisper_key(bin: &Path, model: &Path, lang: &str, net: &ServerNet) -> String {
-    format!(
-        "{}|{}|{lang}|host={}",
-        bin.display(),
-        model.display(),
-        net.host
-    )
-}
-
-fn is_cohere_model(model_dir: &Path) -> bool {
-    model_dir.file_name() == Some(std::ffi::OsStr::new("cohere-transcribe-03-2026"))
-}
-
-/// Cohere requires exactly one supported language. Other offline
-/// Sherpa models ignore the shared language setting.
-fn cohere_lang<'a>(model_dir: &Path, lang: &'a str) -> Result<Option<&'a str>, String> {
-    if !is_cohere_model(model_dir) {
-        return Ok(None);
-    }
-    if stt::model_languages("cohere-transcribe-03-2026").contains(&lang) {
-        return Ok(Some(lang));
-    }
-    Err(
-        "Cohere Transcribe requires a specific supported language. Choose one in Speech to Text."
-            .to_string(),
-    )
-}
-
-/// Sherpa has no bind flag (always 0.0.0.0): host is intentionally
-/// absent from identity (documented upstream limitation). Hotwords
-/// identity includes word content (not just args paths) so dictionary
-/// edits replace the server and pick up the new file.
-fn sherpa_offline_key(
-    bin: &Path,
-    model_dir: &Path,
-    hw_hash: &str,
-    cohere_lang: Option<&str>,
-) -> String {
-    format!(
-        "{}|{}|{hw_hash}|{}",
-        bin.display(),
-        model_dir.display(),
-        cohere_lang.unwrap_or("")
-    )
-}
-
-/// `(server name, full supervised key)` the plan would launch, exactly
-/// as `ensure_server` stores it (port included). `None` for non-local
-/// plans or when the runtime pack is missing.
-fn launch_key(
-    plan: &Plan,
-    data_dir: &Path,
-    gpu: GpuBackendSetting,
-    sherpa: SherpaBackendSetting,
-    net: &ServerNet,
-) -> Option<(&'static str, String)> {
-    let qwen = |model: &Path, backend, vram| {
-        let (mem, len) = qwen_vram_profile(vram);
-        Some(qwen_server_key(
-            &qwen_python(data_dir, backend).ok()?,
-            model,
-            backend,
-            &mem,
-            &len,
-            net.host,
-        ))
-    };
-    let (name, key, port) = match plan {
-        Plan::QwenHttp { model_dir, .. } => (
-            "qwen",
-            qwen(
-                model_dir,
-                QwenBackendSetting::Transformers,
-                QwenVramSetting::Balanced,
-            )?,
-            engine_port(net, QWEN_PORT),
-        ),
-        Plan::QwenStream {
-            model_dir, vram, ..
-        } => (
-            "qwen",
-            qwen(model_dir, QwenBackendSetting::Vllm, *vram)?,
-            engine_port(net, QWEN_PORT),
-        ),
-        Plan::WhisperHttp { model_bin, lang } => (
-            "whisper",
-            whisper_key(&whisper_binary(data_dir, gpu).ok()?, model_bin, lang, net),
-            engine_port(net, WHISPER_PORT),
-        ),
-        Plan::SherpaOffline { model_dir, lang } => (
-            "sherpa-offline",
-            sherpa_offline_key(
-                &sherpa_binary(data_dir, sherpa, "sherpa-onnx-offline-websocket-server").ok()?,
-                model_dir,
-                &hotwords_hash(data_dir, model_dir),
-                cohere_lang(model_dir, lang).ok()?,
-            ),
-            engine_port(net, SHERPA_OFFLINE_PORT),
-        ),
-        Plan::SherpaOnline { model_dir } => (
-            "sherpa-online",
-            format!(
-                "{}|{}|{}",
-                sherpa_binary(data_dir, sherpa, "sherpa-onnx-online-websocket-server")
-                    .ok()?
-                    .display(),
-                model_dir.display(),
-                hotwords_hash(data_dir, model_dir)
-            ),
-            engine_port(net, SHERPA_ONLINE_PORT),
-        ),
-        _ => return None,
-    };
-    Some((name, format!("{key}|port={port}")))
-}
-
-/// A supervised server is running whose launch identity is not the
-/// current settings' local plan (e.g. a press warmed B, then A was
-/// restored before the watcher saw B). Cold (empty map) never drifts,
-/// so intentional cold state is kept. An uncomputable local identity
-/// (runtime pack missing) is drift too: nothing running can be it, and
-/// a stale server must not keep serving the old configuration.
-pub fn launch_drift(stt: &SttSettings, data_dir: &Path) -> bool {
-    let running: Vec<(String, String)> = match servers().lock() {
-        Ok(map) => map
-            .iter()
-            .map(|(n, s)| (n.clone(), s.key.clone()))
-            .collect(),
-        Err(_) => return false,
-    };
-    if running.is_empty() {
-        return false;
-    }
-    let local_on = stt
-        .entries
-        .iter()
-        .any(|e| matches!(e.kind, crate::settings::SttEntryKind::Local) && e.enabled);
-    let local = local_on
-        .then(|| plans_for(stt, data_dir).ok())
-        .flatten()
-        .and_then(|plans| plans.into_iter().map(|(_, p)| p).find(local_server));
-    let Some(plan) = local else {
-        return true;
-    };
-    let net = server_net(stt);
-    let Some((want_name, want_key)) =
-        launch_key(&plan, data_dir, stt.gpu_backend, stt.sherpa_backend, &net)
-    else {
-        return true;
-    };
-    running
-        .iter()
-        .any(|(name, key)| name != want_name || *key != want_key)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ensure_whisper(
-    data_dir: &Path,
-    backend: GpuBackendSetting,
-    model: &Path,
-    lang: &str,
-    net: &ServerNet,
-    expected_gen: Option<u64>,
-    defer: ActiveDefer,
-    expected_fp: Option<String>,
-) -> Result<(), String> {
-    let bin = whisper_binary(data_dir, backend)?;
-    let key = whisper_key(&bin, model, lang, net);
-    let model_arg = model.to_string_lossy().to_string();
-    let lang_arg = lang.to_string();
-    let ld_path = server_ld_path(data_dir, &bin);
-    let whisper_port = engine_port(net, WHISPER_PORT);
-    let whisper_host = net.host;
-    ensure_server(
-        data_dir,
-        "whisper",
-        key,
-        whisper_port,
-        || {
-            let mut cmd = Command::new(&bin);
-            kill_on_parent_death(&mut cmd);
-            cmd.args([
-                "--model",
-                &model_arg,
-                "--host",
-                whisper_host,
-                "--port",
-                &whisper_port.to_string(),
-                "--language",
-                &lang_arg,
-                "--threads",
-                &threads_arg(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .env("LD_LIBRARY_PATH", &ld_path)
-            .spawn()
-            .map_err(|e| format!("spawn whisper-server: {e}"))
-        },
-        || Ok(()), // model loads before listen: TCP-ready ≈ serving
-        expected_gen,
-        defer,
-        expected_fp,
-    )?;
-    // /load when the running server holds another model. The instance
-    // is pinned across the HTTP round-trip so a concurrent replacement
-    // cannot misrecord a stale model against the new server.
-    let instance = servers()
-        .lock()
-        .map_err(|e| format!("server lock: {e}"))?
-        .get(&"whisper".to_string())
-        .map(|s| (s.instance, s.loaded_model.as_deref() != Some(model)));
-    let Some((instance, swap)) = instance else {
-        return Ok(());
-    };
-    if swap {
-        whisper_load(model, whisper_port)?;
-        let mut map = servers().lock().map_err(|e| format!("server lock: {e}"))?;
-        if let Some(s) = map.get_mut("whisper")
-            && s.instance == instance
-        {
-            s.loaded_model = Some(model.to_path_buf());
-        }
-    }
-    Ok(())
 }
 
 /// Multipart/related body builder (no extra deps): fields + one file.
@@ -2354,72 +576,6 @@ fn is_loopback_url(url: &str) -> bool {
         }
 }
 
-fn whisper_load(model: &Path, port: u16) -> Result<(), String> {
-    let boundary = "mywhisperload";
-    let body = multipart_body(boundary, &[("model", &model.to_string_lossy())], None);
-    let client = local_http_client()?;
-    owned_ready_listener("whisper", port)?;
-    let res = client
-        .post(format!("http://127.0.0.1:{port}/load"))
-        .header(
-            "Content-Type",
-            format!("multipart/form-data; boundary={boundary}"),
-        )
-        .body(body)
-        .send()
-        .map_err(|e| format!("whisper /load: {e}"))?;
-    if res.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("whisper /load: http {}", res.status()))
-    }
-}
-
-/// Dictionary hotwords for a sherpa model dir. Only when the dir
-/// carries bpe.vocab (BPE modeling unit): raw words, one per line —
-/// the server encodes them (verified: zymurgy fixed, no crash).
-/// Returns (hotwords-file, extra server args).
-fn sherpa_hotwords(
-    data_dir: &Path,
-    model_dir: &Path,
-    words: &[String],
-) -> (Option<PathBuf>, Vec<String>) {
-    let vocab = model_dir.join("bpe.vocab");
-    if is_cohere_model(model_dir) || !vocab.exists() {
-        return (None, Vec::new());
-    }
-    let clean: Vec<&str> = words
-        .iter()
-        .map(|w| w.trim())
-        .filter(|w| !w.is_empty())
-        .collect();
-    if clean.is_empty() {
-        return (None, Vec::new());
-    }
-    let name = model_dir
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "model".to_string());
-    let path = data_dir.join("hotwords").join(format!("{name}.txt"));
-    let content = clean.join("\n");
-    let rewrite = std::fs::read_to_string(&path).unwrap_or_default() != content;
-    if rewrite
-        && crate::private_fs::directory(&data_dir.join("hotwords"))
-            .and_then(|()| crate::private_fs::replace(&path, content.as_bytes()))
-            .is_err()
-    {
-        return (None, Vec::new());
-    }
-    let args = vec![
-        "--decoding-method=modified_beam_search".to_string(),
-        format!("--hotwords-file={}", path.display()),
-        "--hotwords-score=2.0".to_string(),
-        "--modeling-unit=bpe".to_string(),
-        format!("--bpe-vocab={}", vocab.display()),
-    ];
-    (Some(path), args)
-}
-
 /// Fresh dictionary words for server-side bias (best effort).
 fn load_hint_words(data_dir: &Path) -> Vec<String> {
     crate::store::Store::open(&data_dir.join("state.db"))
@@ -2428,151 +584,9 @@ fn load_hint_words(data_dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn ensure_sherpa_offline(
-    data_dir: &Path,
-    backend: SherpaBackendSetting,
-    model_dir: &Path,
-    lang: &str,
-    net: &ServerNet,
-    expected_gen: Option<u64>,
-    defer: ActiveDefer,
-    expected_fp: Option<String>,
-) -> Result<(), String> {
-    let bin = sherpa_binary(data_dir, backend, "sherpa-onnx-offline-websocket-server")?;
-    let cohere_lang = cohere_lang(model_dir, lang)?;
-    let words = load_hint_words(data_dir);
-    let (_hw_file, hw_args) = sherpa_hotwords(data_dir, model_dir, &words);
-    let key = sherpa_offline_key(
-        &bin,
-        model_dir,
-        &hotwords_digest(&hw_args, &words),
-        cohere_lang,
-    );
-    let (bin_s, dir_s) = (bin.clone(), model_dir.to_path_buf());
-    let offline_port = engine_port(net, SHERPA_OFFLINE_PORT);
-    ensure_server(
-        data_dir,
-        "sherpa-offline",
-        key,
-        offline_port,
-        || {
-            let f = |n: &str| dir_s.join(n).to_string_lossy().to_string();
-            let mut cmd = Command::new(&bin_s);
-            kill_on_parent_death(&mut cmd);
-            // The binary defaults to CPU inference even from the CUDA
-            // pack: the provider flag is what actually engages the GPU.
-            let provider_flag = match backend {
-                SherpaBackendSetting::Cuda => "--provider=cuda",
-                SherpaBackendSetting::Cpu => "--provider=cpu",
-            }
-            .to_string();
-            // No --host upstream: sherpa always binds 0.0.0.0.
-            let mut args = vec![
-                format!("--port={offline_port}"),
-                provider_flag,
-                format!("--tokens={}", f("tokens.txt")),
-                format!("--num-threads={}", threads_arg()),
-                "--log-file=/dev/null".to_string(),
-            ];
-            if let Some(lang) = cohere_lang {
-                args.extend([
-                    format!("--cohere-transcribe-encoder={}", f("encoder.int8.onnx")),
-                    format!("--cohere-transcribe-decoder={}", f("decoder.int8.onnx")),
-                    format!("--cohere-transcribe-language={lang}"),
-                ]);
-            } else {
-                args.extend([
-                    format!("--encoder={}", f("encoder.int8.onnx")),
-                    format!("--decoder={}", f("decoder.int8.onnx")),
-                    format!("--joiner={}", f("joiner.int8.onnx")),
-                ]);
-            }
-            args.extend(hw_args);
-            cmd.args(args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .env("LD_LIBRARY_PATH", server_ld_path(data_dir, &bin_s))
-                .spawn()
-                .map_err(|e| format!("spawn sherpa offline server: {e}"))
-        },
-        move || probe_sherpa_offline(offline_port),
-        expected_gen,
-        defer,
-        expected_fp,
-    )
-}
-
-fn ensure_sherpa_online(
-    data_dir: &Path,
-    backend: SherpaBackendSetting,
-    model_dir: &Path,
-    net: &ServerNet,
-    expected_gen: Option<u64>,
-    defer: ActiveDefer,
-    expected_fp: Option<String>,
-) -> Result<(), String> {
-    let bin = sherpa_binary(data_dir, backend, "sherpa-onnx-online-websocket-server")?;
-    let words = load_hint_words(data_dir);
-    let (_hw_file, hw_args) = sherpa_hotwords(data_dir, model_dir, &words);
-    let key = format!(
-        "{}|{}|{}",
-        bin.display(),
-        model_dir.display(),
-        hotwords_digest(&hw_args, &words)
-    );
-    let (bin_s, dir_s) = (bin.clone(), model_dir.to_path_buf());
-    let online_port = engine_port(net, SHERPA_ONLINE_PORT);
-    ensure_server(
-        data_dir,
-        "sherpa-online",
-        key,
-        online_port,
-        || {
-            let f = |n: &str| dir_s.join(n).to_string_lossy().to_string();
-            let mut cmd = Command::new(&bin_s);
-            kill_on_parent_death(&mut cmd);
-            // See offline: the pack binary alone doesn't engage CUDA.
-            let provider_flag = match backend {
-                SherpaBackendSetting::Cuda => "--provider=cuda",
-                SherpaBackendSetting::Cpu => "--provider=cpu",
-            }
-            .to_string();
-            // No --host upstream: sherpa always binds 0.0.0.0.
-            let mut args = vec![
-                format!("--port={online_port}"),
-                provider_flag,
-                format!("--tokens={}", f("tokens.txt")),
-                format!("--encoder={}", f("encoder.int8.onnx")),
-                format!("--decoder={}", f("decoder.int8.onnx")),
-                format!("--joiner={}", f("joiner.int8.onnx")),
-                format!("--num-threads={}", threads_arg()),
-                "--log-file=/dev/null".to_string(),
-            ];
-            args.extend(hw_args);
-            cmd.args(args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .env("LD_LIBRARY_PATH", server_ld_path(data_dir, &bin_s))
-                .spawn()
-                .map_err(|e| format!("spawn sherpa online server: {e}"))
-        },
-        move || probe_sherpa_online(online_port),
-        expected_gen,
-        defer,
-        expected_fp,
-    )
-}
-
 // ------------------------------------------------------------- ws client
 
 type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
-
-fn ws_connect(port: u16, read_timeout: Duration) -> Result<Ws, String> {
-    ws_connect_url(&format!("ws://127.0.0.1:{port}"), "", read_timeout)
-}
 
 /// Bound for TCP connect (per address) and, separately, the whole
 /// WS/TLS upgrade: a peer that accepts and never answers must not
@@ -2736,433 +750,6 @@ fn sherpa_message(msg: &str) -> Result<(String, bool), String> {
     Ok((text, is_final))
 }
 
-/// Legacy text-only view (offline single reply).
-fn sherpa_text(msg: &str) -> Result<String, String> {
-    sherpa_message(msg).map(|(t, _)| t)
-}
-
-/// Tiny-decode readiness probes: 0.5 s of silence must come back
-/// within 60 s. Catches "port open, model still loading" (sherpa
-/// listens before the recognizer is ready).
-fn probe_sherpa_offline(port: u16) -> Result<(), String> {
-    let silence = vec![0.0f32; 8000];
-    eprintln!("[stt] sherpa-offline probe: 0.5s silence");
-    sherpa_offline_transcribe_inner(&silence, Duration::from_secs(60), port)?;
-    eprintln!("[stt] sherpa-offline probe ok");
-    Ok(())
-}
-
-fn probe_sherpa_online(port: u16) -> Result<(), String> {
-    eprintln!("[stt] sherpa-online probe: 0.5s silence");
-    let mut s = OnlineSession::open_with(port, Duration::from_secs(60))?;
-    s.send_chunk(&vec![0.0f32; 8000])?;
-    s.finish()?;
-    eprintln!("[stt] sherpa-online probe ok");
-    Ok(())
-}
-
-// ------------------------------------------------------- Qwen sidecar
-//
-// Qwen3-ASR runs in the managed Python 3.12 runtime (see
-// `stt::QWEN_PACKS` + `crate::qwen_runtime`) under the embedded
-// `qwen_server.py` sidecar: stdlib HTTP + the upstream `qwen-asr`
-// package, no extra daemons. The script is written to
-// `<data>/bin/qwen/server.py` on ensure (rewritten when the embedded
-// source changes, hashed into the server key so the child
-// respawns). The port joins the key (custom-port switches respawn
-// instead of reusing a foreign listener). The model loads before
-// serving, so TCP-ready means ready to decode — same contract as
-// whisper-server.
-
-pub const QWEN_SERVER_SOURCE: &str = include_str!("qwen_server.py");
-
-/// User-visible sidecar path (`<data>/bin/qwen/server.py`).
-pub fn qwen_server_path(data_dir: &Path) -> PathBuf {
-    stt::models_dir(data_dir)
-        .parent()
-        .unwrap_or(data_dir)
-        .join("bin")
-        .join("qwen")
-        .join("server.py")
-}
-
-fn qwen_pack_for(backend: QwenBackendSetting) -> Result<&'static stt::QwenPack, String> {
-    let want = match backend {
-        QwenBackendSetting::Transformers => "qwen-transformers",
-        QwenBackendSetting::Vllm => "qwen-vllm",
-    };
-    stt::QWEN_PACKS
-        .iter()
-        .find(|p| p.id == want)
-        .ok_or_else(|| format!("unknown qwen pack {want}"))
-}
-
-fn qwen_python(data_dir: &Path, backend: QwenBackendSetting) -> Result<PathBuf, String> {
-    // Strict: the dropdown is the single selector. No silent fallback
-    // to another backend (same rule as the whisper/sherpa pickers).
-    // Distinguish missing runtime (download it) from an incompatible
-    // leftover (old system-python/3.14 install: remove + reinstall).
-    let pack = qwen_pack_for(backend)?;
-    let python = stt::qwen_venv_python(data_dir, pack);
-    if !python.exists() {
-        return Err(missing(&format!("{} runtime pack", pack.id)));
-    }
-    if !stt::qwen_installed(data_dir, pack) {
-        let dir = stt::qwen_runtime_dir(data_dir, pack);
-        let has_marker = dir.join(".installed").exists();
-        if has_marker {
-            return Err(format!(
-                "{} runtime is incompatible (older installer or interrupted install): \
-                 remove it in Settings and reinstall (download it in Settings → Speech to Text)",
-                pack.id
-            ));
-        }
-        return Err(missing(&format!("{} runtime pack", pack.id)));
-    }
-    Ok(python)
-}
-
-fn qwen_backend_arg(backend: QwenBackendSetting) -> &'static str {
-    match backend {
-        QwenBackendSetting::Transformers => "transformers",
-        QwenBackendSetting::Vllm => "vllm",
-    }
-}
-
-fn qwen_server_key(
-    python: &Path,
-    model_dir: &Path,
-    backend: QwenBackendSetting,
-    mem: &str,
-    max_len: &str,
-    host: &str,
-) -> String {
-    use sha2::Digest;
-    let mut hasher = sha2::Sha256::new();
-    hasher.update(QWEN_SERVER_SOURCE.as_bytes());
-    let script_hash: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!(
-        "{}|{}|{}|{}|mem={mem}|len={max_len}|host={host}",
-        python.display(),
-        model_dir.display(),
-        qwen_backend_arg(backend),
-        script_hash
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ensure_qwen(
-    data_dir: &Path,
-    backend: QwenBackendSetting,
-    vram: QwenVramSetting,
-    model_dir: &Path,
-    net: &ServerNet,
-    expected_gen: Option<u64>,
-    defer: ActiveDefer,
-    expected_fp: Option<String>,
-) -> Result<(), String> {
-    let python = qwen_python(data_dir, backend)?;
-    // Compact fits the 0.6B model only (measured: 1.7B refuses to
-    // boot under a 0.25 share). Fail here with an actionable picker
-    // hint instead of a vLLM OOM deep in the log.
-    let model_id = model_dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if backend == QwenBackendSetting::Vllm
-        && vram == QwenVramSetting::Compact
-        && model_id != "qwen3-asr-0.6b"
-    {
-        return Err("Qwen3-ASR 1.7B needs the Balanced (or larger) GPU footprint; Compact fits the 0.6B model".to_string());
-    }
-    // (Re)write the sidecar when the embedded source moved on.
-    let script = qwen_server_path(data_dir);
-    let qwen_port = engine_port(net, QWEN_PORT);
-    let (mem, max_len) = qwen_vram_profile(vram);
-    let key = qwen_server_key(&python, model_dir, backend, &mem, &max_len, net.host);
-    let (python_s, script_s, dir_s) = (python.clone(), script.clone(), model_dir.to_path_buf());
-    let backend_s = qwen_backend_arg(backend);
-    let qwen_host = net.host;
-    ensure_server(
-        data_dir,
-        "qwen",
-        key,
-        qwen_port,
-        || {
-            let parent = script_s.parent().ok_or("invalid Qwen sidecar path")?;
-            crate::private_fs::directory(parent).map_err(|e| format!("mkdir: {e}"))?;
-            if std::fs::read_to_string(&script_s).ok().as_deref() != Some(QWEN_SERVER_SOURCE) {
-                crate::private_fs::replace(&script_s, QWEN_SERVER_SOURCE.as_bytes())
-                    .map_err(|e| format!("write sidecar: {e}"))?;
-            }
-            let mut cmd = Command::new(&python_s);
-            kill_on_parent_death(&mut cmd);
-            cmd.args([
-                script_s.to_string_lossy().as_ref(),
-                "--model",
-                &dir_s.to_string_lossy(),
-                "--backend",
-                backend_s,
-                "--host",
-                qwen_host,
-                "--port",
-                &qwen_port.to_string(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            // Local snapshot only: never reach for the network when a
-            // file is missing (fail fast instead of downloading).
-            .env("HF_HUB_OFFLINE", "1")
-            .env("TRANSFORMERS_OFFLINE", "1")
-            // Dictation-sized context: the upstream 64k default costs
-            // gigabytes of KV cache and tens of seconds of engine
-            // init for no ASR benefit. Explicit operator override
-            // still wins; otherwise the footprint preset decides.
-            .env("QWEN_GPU_MEM_UTIL", mem.clone())
-            .env("QWEN_MAX_MODEL_LEN", max_len.clone())
-            // Keep the vLLM engine inside the child managed by ensure_server.
-            .env("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .spawn()
-            .map_err(|e| format!("spawn qwen sidecar: {e}"))
-        },
-        move || probe_qwen(qwen_port),
-        expected_gen,
-        defer,
-        expected_fp,
-    )
-}
-
-/// vLLM sizing for the sidecar from the footprint preset: operator
-/// process env wins per knob, otherwise the preset profile.
-fn qwen_vram_profile(vram: QwenVramSetting) -> (String, String) {
-    let (share, len) = vram.profile();
-    let mem = std::env::var("QWEN_GPU_MEM_UTIL")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| share.to_string());
-    let max_len = std::env::var("QWEN_MAX_MODEL_LEN")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| len.to_string());
-    (mem, max_len)
-}
-
-/// Readiness probe: /health answers, then 0.5 s of silence decodes
-/// within the budget. Catches "port open, model still loading".
-fn probe_qwen(port: u16) -> Result<(), String> {
-    eprintln!("[stt] qwen probe: /health + 0.5s silence");
-    let client = local_http_client()?;
-    let res = client
-        .get(format!("http://127.0.0.1:{port}/health"))
-        .send()
-        .map_err(|e| format!("qwen /health: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("qwen /health: http {}", res.status()));
-    }
-    let silence = vec![0.0f32; 8000];
-    qwen_transcribe_inner(&silence, None, "auto", port)?;
-    Ok(())
-}
-
-fn qwen_pcm_b64(samples_16k: &[f32]) -> String {
-    use base64::Engine as _;
-    let mut bytes = Vec::with_capacity(samples_16k.len() * 4);
-    for s in samples_16k {
-        bytes.extend_from_slice(&s.to_le_bytes());
-    }
-    base64::engine::general_purpose::STANDARD.encode(&bytes)
-}
-
-/// POST one JSON body to the sidecar without logging response content.
-fn qwen_post(port: u16, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
-    let res = local_http_client()?
-        .post(format!("http://127.0.0.1:{port}{path}"))
-        .header("Content-Type", "application/json")
-        .body(serde_json::to_string(&body).map_err(|e| format!("qwen body: {e}"))?)
-        .send()
-        .map_err(|e| format!("qwen {path}: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("qwen {path}: http {}", res.status()));
-    }
-    serde_json::from_reader(res).map_err(|e| format!("qwen JSON: {e}"))
-}
-
-fn qwen_transcribe_inner(
-    samples_16k: &[f32],
-    context: Option<&str>,
-    lang: &str,
-    port: u16,
-) -> Result<String, String> {
-    let v = qwen_post(
-        port,
-        "/inference",
-        serde_json::json!({
-            "pcm_b64": qwen_pcm_b64(samples_16k),
-            "sample_rate": ENGINE_RATE,
-            "language": lang,
-            "context": context.unwrap_or(""),
-        }),
-    )?;
-    Ok(v.get("text")
-        .and_then(|t| t.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string())
-}
-
-/// Whole-utterance decode against the Qwen sidecar. `words` become
-/// the upstream `context` bias (capped like every other prompt
-/// channel); `lang` is the ISO code ("auto" = detect).
-pub fn qwen_transcribe(
-    samples_16k: &[f32],
-    words: &[String],
-    lang: &str,
-    port: u16,
-) -> Result<String, String> {
-    owned_ready_listener("qwen", port)?;
-    let context = crate::textnorm::dictionary_prompt(words, crate::textnorm::QWEN_CONTEXT_CHARS);
-    qwen_transcribe_inner(samples_16k, context.as_deref(), lang, port)
-}
-
-/// Live session over the sidecar `/stream/*` endpoints (vLLM
-/// runtime): 16 kHz float32 goes out during the hold in ~1 s posts,
-/// the final is read after `finish`. Partials feed the pill preview.
-pub struct QwenStreamSession {
-    port: u16,
-    session: String,
-    /// Live pill preview: publish partials on change.
-    pub preview: bool,
-}
-
-impl QwenStreamSession {
-    pub fn open(port: u16, lang: &str, context: Option<&str>) -> Result<Self, String> {
-        owned_ready_listener("qwen", port)?;
-        let v = qwen_post(
-            port,
-            "/stream/start",
-            serde_json::json!({"language": lang, "context": context.unwrap_or("")}),
-        )?;
-        let session = v
-            .get("session")
-            .and_then(|s| s.as_str())
-            .ok_or_else(|| "qwen /stream/start has no session".to_string())?
-            .to_string();
-        Ok(Self {
-            port,
-            session,
-            preview: false,
-        })
-    }
-
-    fn send_chunk(
-        &mut self,
-        samples_16k: &[f32],
-        allowed: impl FnOnce() -> bool,
-    ) -> Result<(), String> {
-        if samples_16k.is_empty() {
-            return Ok(());
-        }
-        let pcm_b64 = qwen_pcm_b64(samples_16k);
-        if !allowed() {
-            return Err("cancelled".into());
-        }
-        owned_ready_listener("qwen", self.port)?;
-        let v = qwen_post(
-            self.port,
-            "/stream/chunk",
-            serde_json::json!({
-                "session": self.session, "pcm_b64": pcm_b64,
-            }),
-        )?;
-        let partial = v.get("text").and_then(|t| t.as_str()).unwrap_or("");
-        if self.preview && !partial.trim().is_empty() {
-            set_live_text(partial.trim().to_string());
-        }
-        Ok(())
-    }
-
-    pub fn finish(mut self) -> Result<String, String> {
-        owned_ready_listener("qwen", self.port)?;
-        let v = qwen_post(
-            self.port,
-            "/stream/finish",
-            serde_json::json!({"session": self.session}),
-        )?;
-        self.session.clear();
-        Ok(v.get("text")
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string())
-    }
-}
-
-/// Qwen streaming pump: realtime ~1 s posts while held (the sidecar
-/// decodes incrementally on the vLLM runtime), tail drain + finish on
-/// stop. Runs on its own thread, reports through `tx` exactly once.
-impl Drop for QwenStreamSession {
-    fn drop(&mut self) {
-        if self.session.is_empty() || owned_ready_listener("qwen", self.port).is_err() {
-            return;
-        }
-        if let Ok(client) = local_http_client() {
-            let _ = client
-                .post(format!("http://127.0.0.1:{}/stream/cancel", self.port))
-                .timeout(Duration::from_secs(2))
-                .header("Content-Type", "application/json")
-                .body(serde_json::json!({"session": self.session}).to_string())
-                .send();
-        }
-    }
-}
-
-fn pump_qwen(
-    mut session: QwenStreamSession,
-    rec: Arc<Mutex<Recorder>>,
-    stop: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
-    settled: Arc<AtomicBool>,
-    reset: Arc<CaptureResetCheck>,
-) -> Result<String, String> {
-    let allowed = || !cancel.load(Ordering::Relaxed) && reset.current();
-    let mut resampler: Option<(u32, Resampler)> = None;
-    let mut pending = Vec::new();
-    let mut consumed = 0;
-    let mut feed = |tail: bool| -> Result<(), String> {
-        let (chunk, rate) = pending_audio(&rec, consumed)?;
-        if !chunk.is_empty() && rate != 0 {
-            consumed += chunk.len();
-            if resampler.as_ref().map(|(r, _)| *r) != Some(rate) {
-                resampler = Some((rate, Resampler::new(rate)));
-            }
-            pending.extend(resampler.as_mut().unwrap().1.process(&chunk));
-        }
-        while pending.len() >= ENGINE_RATE as usize || (tail && !pending.is_empty()) {
-            let samples = pending.len().min(ENGINE_RATE as usize);
-            let chunk: Vec<_> = pending.drain(..samples).collect();
-            session.send_chunk(&chunk, allowed)?;
-        }
-        Ok(())
-    };
-    while !stop.load(Ordering::Relaxed) && allowed() {
-        std::thread::sleep(Duration::from_millis(200));
-        feed(false)?;
-    }
-    if !allowed() {
-        return Err("cancelled".into());
-    }
-    wait_settled(&settled);
-    feed(true)?;
-    if !allowed() {
-        return Err("cancelled".into());
-    }
-    session.finish()
-}
-
 /// Online (streaming) session: chunks go out during the hold, the
 /// final is read after `finish` sends `"Done"`. Segmented output is
 /// accumulated: the server resets its stream on endpoint (is_final),
@@ -3198,14 +785,6 @@ fn ws_read_timeout(ws: &Ws, timeout: Duration) {
 }
 
 impl OnlineSession {
-    pub fn open() -> Result<Self, String> {
-        Self::open_with(SHERPA_ONLINE_PORT, INFERENCE_TIMEOUT)
-    }
-
-    pub fn open_with_url(url: &str, read_timeout: Duration) -> Result<Self, String> {
-        Self::open_with_authorization(url, "", read_timeout)
-    }
-
     fn open_with_authorization(
         url: &str,
         key: &str,
@@ -3213,22 +792,6 @@ impl OnlineSession {
     ) -> Result<Self, String> {
         Ok(Self {
             ws: Some(ws_connect_url(url, key, read_timeout)?),
-            segments: Vec::new(),
-            current: String::new(),
-            read_timeout,
-            preview: false,
-        })
-    }
-
-    /// Audio-carrying session to our own sherpa-online server only.
-    fn open_owned(port: u16, read_timeout: Duration) -> Result<Self, String> {
-        owned_ready_listener("sherpa-online", port)?;
-        Self::open_with(port, read_timeout)
-    }
-
-    pub fn open_with(port: u16, read_timeout: Duration) -> Result<Self, String> {
-        Ok(Self {
-            ws: Some(ws_connect(port, read_timeout)?),
             segments: Vec::new(),
             current: String::new(),
             read_timeout,
@@ -3860,146 +1423,6 @@ fn pump_whistle(
     stream.finish()
 }
 
-/// Offline (whole-utterance) transcription over one WS connection.
-pub fn sherpa_offline_transcribe(samples_16k: &[f32], port: u16) -> Result<String, String> {
-    owned_ready_listener("sherpa-offline", port)?;
-    sherpa_offline_transcribe_inner(samples_16k, INFERENCE_TIMEOUT, port)
-}
-
-fn sherpa_offline_transcribe_inner(
-    samples_16k: &[f32],
-    read_timeout: Duration,
-    port: u16,
-) -> Result<String, String> {
-    let mut ws = ws_connect(port, read_timeout)?;
-    // [rate u32-LE][BYTE count u32-LE][float32…], ≤10 KiB per message.
-    // The count is BYTES (samples*4): the server heap-sizes its buffer
-    // from it and overflows on excess, so this must be exact.
-    let mut buf = Vec::with_capacity(8 + samples_16k.len() * 4);
-    buf.extend_from_slice(&ENGINE_RATE.to_le_bytes());
-    buf.extend_from_slice(&((samples_16k.len() * 4) as u32).to_le_bytes());
-    buf.extend_from_slice(&f32le(samples_16k));
-    for chunk in buf.chunks(10_240) {
-        ws_send_binary(&mut ws, chunk)?;
-    }
-    let reply = loop {
-        match ws.read().map_err(|e| format!("ws read: {e}"))? {
-            tungstenite::Message::Text(t) => break t.to_string(),
-            tungstenite::Message::Close(_) => {
-                return Err("sherpa offline closed without answer".to_string());
-            }
-            _ => {}
-        }
-    };
-    let _ = ws.send(tungstenite::Message::text("Done"));
-    let _ = ws.close(None);
-    sherpa_text(&reply).map(|t| t.trim().to_string())
-}
-
-// ---------------------------------------------------------- whisper http
-
-fn whisper_json_text(v: &serde_json::Value) -> String {
-    if let Some(t) = v.get("text").and_then(|t| t.as_str()) {
-        // whisper.cpp's server joins segments with "\n" at timing cuts, not
-        // speaker intent; fold them back into one line.
-        return t.split_whitespace().collect::<Vec<_>>().join(" ");
-    }
-    // Fallback: concatenate per-segment texts.
-    v.get("segments")
-        .and_then(|s| s.as_array())
-        .map(|segs| {
-            segs.iter()
-                .filter_map(|s| s.get("text").and_then(|t| t.as_str()))
-                .collect::<Vec<_>>()
-                .join("")
-                .trim()
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
-pub fn whisper_transcribe(wav: &[u8], prompt: Option<String>, port: u16) -> Result<String, String> {
-    whisper_inference(wav, prompt, port, "json").map(|v| whisper_json_text(&v))
-}
-
-/// Speculative decode: segments with the engine's end timestamps, so
-/// confirmed text maps to the audio it covers. A reply without
-/// timestamps becomes one segment that never confirms.
-fn whisper_segments(
-    wav: &[u8],
-    prompt: Option<String>,
-    port: u16,
-) -> Result<Vec<crate::speculative::Segment>, String> {
-    whisper_inference(wav, prompt, port, "verbose_json").map(|v| whisper_json_segments(&v))
-}
-
-fn whisper_json_segments(v: &serde_json::Value) -> Vec<crate::speculative::Segment> {
-    let segments: Option<Vec<_>> =
-        v.get("segments")
-            .and_then(|s| s.as_array())
-            .and_then(|segments| {
-                segments
-                    .iter()
-                    .map(|s| {
-                        Some(crate::speculative::Segment {
-                            text: s
-                                .get("text")?
-                                .as_str()?
-                                .split_whitespace()
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                            end: (s.get("end")?.as_f64()?.max(0.0) * 16_000.0) as usize,
-                        })
-                    })
-                    .collect()
-            });
-    segments.unwrap_or_else(|| {
-        vec![crate::speculative::Segment {
-            text: whisper_json_text(v),
-            end: usize::MAX,
-        }]
-    })
-}
-
-fn whisper_inference(
-    wav: &[u8],
-    prompt: Option<String>,
-    port: u16,
-    format: &str,
-) -> Result<serde_json::Value, String> {
-    let boundary = "mywhisperwav";
-    let mut fields = vec![("temperature", "0.0"), ("response_format", format)];
-    let prompt_owned;
-    if let Some(p) = prompt.as_ref()
-        && !p.is_empty()
-    {
-        prompt_owned = p.clone();
-        fields.push(("prompt", prompt_owned.as_str()));
-    }
-    let body = multipart_body(
-        boundary,
-        &fields,
-        Some(("file", "audio.wav", "audio/wav", wav)),
-    );
-    let client = local_http_client()?;
-    // Ownership checked last, right before the audio connection.
-    owned_ready_listener("whisper", port)?;
-    let res = client
-        .post(format!("http://127.0.0.1:{port}/inference"))
-        .header(
-            "Content-Type",
-            format!("multipart/form-data; boundary={boundary}"),
-        )
-        .body(body)
-        .send()
-        .map_err(|e| format!("whisper /inference: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("whisper /inference: http {}", res.status()));
-    }
-    let text = res.text().map_err(|e| format!("whisper body: {e}"))?;
-    serde_json::from_str(&text).map_err(|e| format!("whisper json: {e}"))
-}
-
 // ----------------------------------------------------------------- cloud
 
 /// API language selector: "auto" (and empty) means omit and let
@@ -4267,7 +1690,9 @@ const SPEC_UNSTABLE_AUDIO: usize = 32_000;
 struct SpecConfig {
     update_secs: f32,
     overlap: usize,
-    whisper_port: u16,
+    engine: engine::Spec,
+    engine_ticket: u64,
+    lang: String,
 }
 
 fn run_spec(
@@ -4281,9 +1706,11 @@ fn run_spec(
     let SpecConfig {
         update_secs,
         overlap,
-        whisper_port,
+        engine: spec,
+        engine_ticket,
+        lang,
     } = config;
-    let mut prompt = None;
+    let mut words = None;
     let mut resampler: Option<(u32, Resampler)> = None;
     let mut append_pending =
         |consumed: &mut usize, buffer: &mut Vec<f32>| -> Result<bool, String> {
@@ -4318,23 +1745,21 @@ fn run_spec(
         }
         let start = agreement.window_start(overlap);
         let window = &buffer[start..];
-        let wav = wav_bytes_16k(&audio::f32_to_i16(window));
-        let prompt = prompt.get_or_insert_with(|| {
-            let words = crate::store::Store::open(&data_dir.join("state.db"))
-                .ok()
-                .map(|store| store.load_words().unwrap_or_default())
-                .unwrap_or_default();
-            crate::textnorm::dictionary_prompt(&words, crate::textnorm::WHISPER_PROMPT_CHARS)
+        let words = words.get_or_insert_with(|| {
+            capped_words(
+                &load_hint_words(&data_dir),
+                crate::textnorm::WHISPER_PROMPT_CHARS,
+            )
         });
         match release.try_recv() {
             Ok(()) => break,
             Err(mpsc::TryRecvError::Disconnected) => return,
             Err(mpsc::TryRecvError::Empty) => {}
         }
-        match whisper_segments(&wav, prompt.clone(), whisper_port) {
+        match engine().transcribe(&spec, engine_ticket, window, &lang, words) {
             Ok(hyp) => {
                 let before = agreement.audio;
-                agreement.observe(start, window.len(), hyp, SPEC_UNSTABLE_AUDIO);
+                agreement.observe(start, window.len(), hyp.segments, SPEC_UNSTABLE_AUDIO);
                 if agreement.audio > before {
                     eprintln!("[stt] spec advanced its committed prefix");
                 }
@@ -4369,10 +1794,8 @@ impl CaptureResetCheck {
 struct LiveUtterance {
     press_seq: u64,
     reset: Arc<CaptureResetCheck>,
-    /// Admission id from `begin_utterance`: the press warmup proves this
-    /// id is still the latest admitted and unrevoked before destroying
-    /// anything inside startup admission.
-    owner: u64,
+    /// From the physical press: a Stop since then keeps the engine off.
+    engine_ticket: u64,
     recorder: Arc<Mutex<Recorder>>,
     stop: Arc<AtomicBool>,
     /// Cancel (Escape): pump aborts without finishing (no Done, no
@@ -4391,10 +1814,7 @@ struct LiveUtterance {
     plan: Plan,
     fallbacks: Vec<(String, Plan)>,
     started: Instant,
-    /// Worker-side engine warmup needs these after release.
     data_dir: PathBuf,
-    backend: GpuBackendSetting,
-    sherpa_backend: SherpaBackendSetting,
     /// VAD snapshot at press: trim + silence-skip for file-based
     /// engines. Streaming pumps send everything (server-side
     /// endpointing owns that path).
@@ -4413,10 +1833,6 @@ struct LiveUtterance {
     /// Extra listening past release (ms, 0 = disabled): shifts the
     /// release cut later. Flush/truncate key off the shifted cut.
     release_delay_ms: u64,
-    /// Server bind + ports snapshot at press (Network section).
-    net: ServerNet,
-    /// `STOP_EPOCH` at the GTK press (see `ActiveDefer::Utterance`).
-    stop_epoch: u64,
 }
 
 impl LiveUtterance {
@@ -4512,23 +1928,23 @@ pub fn begin_utterance(
 static PRESS_SEQ: AtomicU64 = AtomicU64::new(0);
 static PRESS_CLOSED: AtomicU64 = AtomicU64::new(0);
 
-/// GTK-ordered press: sequence number plus the `STOP_EPOCH` seen at
-/// the physical press, so a Stop landing before the pooled arm still
-/// forbids this utterance from starting a server.
+/// GTK-ordered press: sequence number plus the engine's ticket at the
+/// physical press, so a Stop landing before the pooled arm still keeps
+/// this utterance from starting the engine.
 #[derive(Clone, Copy, Debug)]
 pub struct PressTicket {
     seq: u64,
-    stop_epoch: u64,
+    engine: u64,
 }
 
 /// Register a press on the thread that orders press/release events.
 pub fn register_press() -> PressTicket {
-    // Epoch first: a Stop racing this call makes the ticket stricter,
+    // Engine first: a Stop racing this call makes the ticket stricter,
     // never looser.
-    let stop_epoch = STOP_EPOCH.load(Ordering::Acquire);
+    let engine = engine().ticket();
     PressTicket {
         seq: PRESS_SEQ.fetch_add(1, Ordering::AcqRel) + 1,
-        stop_epoch,
+        engine,
     }
 }
 
@@ -4574,37 +1990,27 @@ pub fn begin_utterance_for(
     data_dir: &Path,
     release_delay_ms: u64,
 ) -> Option<&'static str> {
-    // Coordinated admission (order START_LOCK -> LIVE): stale handling,
-    // current-Store re-read, ACTIVE increment, owner assignment and
-    // generation capture are atomic wrt reconciliation check+stop (same
-    // order, ms-short). The re-read guarantees a capture beginning here
-    // never pins params that predate a concurrent provider switch; the
-    // owner id lets this press's warmup prove the capture is still live
-    // when it reaches startup admission. The Store read happens under
-    // START_LOCK only, never under LIVE: the synchronous GTK release
-    // needs LIVE and must not wait on SQLite.
-    let (stt, generation, owner, stop_epoch): (crate::settings::SttSettings, u64, u64, u64);
-    let reset;
-    {
-        let _admission = SERVER_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let (current, stamp, store) = match crate::store::Store::open(&data_dir.join("state.db"))
-            .and_then(|store| {
-                let (settings, stamp) = store.capture_settings()?;
-                Ok((settings, stamp, store))
-            }) {
+    // Settings come from the store, not from the caller: they may have
+    // changed since the press. Read outside LIVE: the synchronous GTK
+    // release needs LIVE and must not wait on SQLite.
+    let (stt, stamp, store) =
+        match crate::store::Store::open(&data_dir.join("state.db")).and_then(|store| {
+            let (settings, stamp) = store.capture_settings()?;
+            Ok((settings, stamp, store))
+        }) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 eprintln!("[stt] press: capture settings unavailable: {e}");
                 return Some("dictation.err.lost");
             }
         };
-        #[cfg(test)]
-        if let Some((entered, proceed_)) =
-            PRESS_ADMISSION_PAUSE.lock().ok().and_then(|mut g| g.take())
-        {
-            let _ = entered.send(());
-            let _ = proceed_.recv_timeout(Duration::from_secs(10));
-        }
+    #[cfg(test)]
+    if let Some((entered, proceed_)) = PRESS_ADMISSION_PAUSE.lock().ok().and_then(|mut g| g.take())
+    {
+        let _ = entered.send(());
+        let _ = proceed_.recv_timeout(Duration::from_secs(10));
+    }
+    {
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         if !press_can_publish(ticket) {
             eprintln!("[stt] press: capture ticket expired before arming");
@@ -4613,30 +2019,20 @@ pub fn begin_utterance_for(
         if let Some(sess) = live_guard.take() {
             eprintln!("[stt] previous utterance never ended; closing it");
             sess.discard_capture();
-            revoke_owner(sess.owner);
-            active_dec();
         }
-        drop(live_guard);
-        stt = current;
-        reset = Arc::new(CaptureResetCheck {
-            store: Mutex::new(store),
-            stamp,
-        });
-        active_inc();
-        owner = admit_owner();
-        generation = server_generation();
-        stop_epoch = ticket.stop_epoch;
     }
+    let reset = Arc::new(CaptureResetCheck {
+        store: Mutex::new(store),
+        stamp,
+    });
     let mut plans = match plans_for(&stt, data_dir) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("[stt] press: cannot start: {e}");
-            revoke_owner(owner);
-            active_dec();
             return Some("dictation.err.model");
         }
     };
-    let (first_name, plan) = plans.remove(0);
+    let (_, plan) = plans.remove(0);
     let fallbacks = plans;
     if !fallbacks.is_empty() {
         eprintln!(
@@ -4648,36 +2044,15 @@ pub fn begin_utterance_for(
                 .join(", ")
         );
     }
-    let _ = first_name;
     let data_dir = data_dir.to_path_buf();
-    let backend = stt.gpu_backend;
-    let sherpa_backend = stt.sherpa_backend;
-    let warm_net = server_net(&stt);
-    // Background warmup; the release worker re-ensures anyway.
-    // Pool-submitted: a saturated system skips warmup instead of
-    // dying (the worker will still try when the utterance ends).
-    // Generation-guarded inside startup admission (not merely before
-    // submit): a switch/Stop between submit and launch aborts instead
-    // of resurrecting the old config.
+    // Load the model while the user speaks. A stream does it by itself, and
+    // a saturated pool only skips the head start: release loads it too.
+    if let Plan::Local { spec, .. } = &plan
+        && !plan.streaming()
     {
-        let plan = plan.clone();
-        let data_dir = data_dir.clone();
-        // Use admission-captured generation (matches the re-read Store
-        // settings above), not a fresh load that could pair stale plans
-        // with a bumped generation.
+        let spec = spec.clone();
         if let Err(e) = crate::runtime::submit("stt-warmup", move || {
-            // Ownership + staleness + idleness revalidate inside startup
-            // admission; the release worker still ensures
-            // authoritatively.
-            if let Err(e) = ensure_for_plan_at_gen(
-                &plan,
-                &data_dir,
-                backend,
-                sherpa_backend,
-                &warm_net,
-                generation,
-                Some((owner, stop_epoch)),
-            ) {
+            if let Err(e) = engine().start(&spec, ticket.engine) {
                 eprintln!("[stt] warmup: {e}");
             }
         }) {
@@ -4700,14 +2075,17 @@ pub fn begin_utterance_for(
     let cancel = Arc::new(AtomicBool::new(false));
     // Speculative passes: whisper plans only, opt-in. Everything else
     // either streams natively or decodes after release.
-    let spec: Option<SpecHandle> = if matches!(plan, Plan::WhisperHttp { .. }) && stt.spec_enabled {
+    let spec: Option<SpecHandle> = if let Plan::Local { model, spec, lang } = &plan
+        && model.kind == stt::ModelKind::Whisper
+        && stt.spec_enabled
+    {
         let (tx, rx) = mpsc::channel();
         let (release, release_rx) = mpsc::channel();
         let rec = recorder.clone();
         let data = data_dir.clone();
         let update = stt.spec_update_secs.clamp(0.5, 10.0);
         let overlap = (stt.spec_overlap_secs.clamp(0.0, 5.0) * 16_000.0) as usize;
-        let spec_port = engine_port(&server_net(&stt), WHISPER_PORT);
+        let (spec, lang) = (spec.clone(), lang.clone());
         let spec_settled = settled.clone();
         if let Err(e) = crate::runtime::submit("stt-spec", move || {
             run_spec(
@@ -4717,7 +2095,9 @@ pub fn begin_utterance_for(
                 SpecConfig {
                     update_secs: update,
                     overlap,
-                    whisper_port: spec_port,
+                    engine: spec,
+                    engine_ticket: ticket.engine,
+                    lang,
                 },
                 tx,
                 spec_settled,
@@ -4743,14 +2123,12 @@ pub fn begin_utterance_for(
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         if !press_can_publish(ticket) {
             // Released/cancelled while arming: never publish. Same
-            // teardown as cancel (spec aborts, warmup ownership revoked).
+            // teardown as cancel (spec aborts).
             drop(live_guard);
             eprintln!("[stt] press: capture ticket expired during arming");
             stop.store(true, Ordering::Relaxed);
             cancel.store(true, Ordering::Relaxed);
             settled.store(true, Ordering::Relaxed);
-            revoke_owner(owner);
-            active_dec();
             return None;
         }
         // Publish the tap with LIVE. An expired worker must never replace
@@ -4759,8 +2137,7 @@ pub fn begin_utterance_for(
         *live_guard = Some(LiveUtterance {
             press_seq: ticket.seq,
             reset: reset.clone(),
-            stop_epoch,
-            owner,
+            engine_ticket: ticket.engine,
             recorder: recorder.clone(),
             stop: stop.clone(),
             cancel: cancel.clone(),
@@ -4772,13 +2149,10 @@ pub fn begin_utterance_for(
             fallbacks,
             started: Instant::now(),
             data_dir: data_dir.clone(),
-            backend,
-            sherpa_backend,
             vad_enabled: stt.vad_enabled,
             vad_gate: stt.vad_threshold,
             keep_audio,
             spec_overlap: (stt.spec_overlap_secs.clamp(0.0, 5.0) * 16_000.0) as usize,
-            net: server_net(&stt),
             settled: settled.clone(),
             release_delay_ms,
         });
@@ -4792,7 +2166,7 @@ pub fn begin_utterance_for(
                   whistle: bool|
      -> bool {
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
-        let Some(sess) = live_guard.as_mut().filter(|s| s.owner == owner) else {
+        let Some(sess) = live_guard.as_mut().filter(|s| s.press_seq == ticket.seq) else {
             return false;
         };
         let (name, result) = if whistle {
@@ -4808,47 +2182,29 @@ pub fn begin_utterance_for(
         sess.online_abort = online_abort;
         true
     };
-    if let Plan::QwenStream { lang, .. } = &stream_plan {
-        let port = engine_port(&server_net(&stt), QWEN_PORT);
-        let lang = lang.clone();
-        let hints_dir = data_dir.clone();
+    let tap = Tap {
+        rec: recorder.clone(),
+        stop: stop.clone(),
+        cancel: cancel.clone(),
+        settled: settled.clone(),
+        reset,
+    };
+    if let Plan::Local { model, spec, lang } = &stream_plan
+        && model.streaming
+    {
+        let (spec, lang) = (spec.clone(), lang.clone());
         let preview = stt.live_preview;
         let (tx, rx) = mpsc::channel();
-        let rec = recorder.clone();
-        let stopped = stop.clone();
-        let cancelled = cancel.clone();
-        let ready = settled.clone();
         attach(
             rx,
             Box::new(move || {
-                let result = (|| {
-                    if cancelled.load(Ordering::Relaxed) || !reset.current() {
-                        return Err("cancelled".into());
-                    }
-                    if stopped.load(Ordering::Relaxed) {
-                        return Err("Qwen stream setup crossed release".into());
-                    }
-                    let context = crate::textnorm::dictionary_prompt(
-                        &load_hint_words(&hints_dir),
-                        crate::textnorm::QWEN_CONTEXT_CHARS,
-                    );
-                    let mut session = QwenStreamSession::open(port, &lang, context.as_deref())?;
-                    session.preview = preview;
-                    pump_qwen(session, rec, stopped, cancelled, ready, reset)
-                })();
-                let _ = tx.send(result);
+                let _ = tx.send(pump_engine(&spec, ticket.engine, &lang, preview, &tap));
             }),
             None,
             false,
         );
-    } else if stream_plan.streaming() {
-        let online_port = engine_port(&server_net(&stt), SHERPA_ONLINE_PORT);
-        let open = match &stream_plan {
-            Plan::SelfHostedWs { url, key } => {
-                OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT)
-            }
-            _ => OnlineSession::open_owned(online_port, INFERENCE_TIMEOUT),
-        };
+    } else if let Plan::SelfHostedWs { url, key } = &stream_plan {
+        let open = OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT);
         match open.and_then(|session| {
             let socket = session
                 .ws
@@ -4862,16 +2218,10 @@ pub fn begin_utterance_for(
             Ok((mut session, abort)) => {
                 session.preview = stt.live_preview;
                 let (tx, rx) = mpsc::channel();
-                let rec = recorder.clone();
-                let stop_pump = stop.clone();
-                let cancel_pump = cancel.clone();
-                let pump_settled = settled.clone();
                 if !attach(
                     rx,
                     Box::new(move || {
-                        let result =
-                            pump_online(session, rec, stop_pump, cancel_pump, pump_settled, reset);
-                        let _ = tx.send(result);
+                        let _ = tx.send(pump_online(session, &tap));
                     }),
                     Some(abort),
                     false,
@@ -4881,9 +2231,8 @@ pub fn begin_utterance_for(
             }
             Err(e) => {
                 // Server down at press: do NOT abort. Keep recording;
-                // the release worker boots the server (ensure) and
-                // the one-shot fallback transcribes. First cold
-                // press costs model-load latency, never the text.
+                // the release worker tries it again, then the rest of
+                // the chain.
                 eprintln!("[stt] press: online session failed, recording anyway: {e}");
             }
         }
@@ -4934,22 +2283,65 @@ pub fn begin_utterance_for(
     None
 }
 
-/// Streaming pump body: realtime ~200 ms cadence while held, tail
-/// drain + `Done`/final on stop. Drop the stream and capture policy
-/// reader before reporting the result.
-fn pump_online(
-    mut session: OnlineSession,
+/// What a streaming pump shares with the recording it sends.
+struct Tap {
     rec: Arc<Mutex<Recorder>>,
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     settled: Arc<AtomicBool>,
     reset: Arc<CaptureResetCheck>,
+}
+
+impl Tap {
+    /// False once the recording was cancelled or its data reset.
+    fn wanted(&self) -> bool {
+        !self.cancel.load(Ordering::Relaxed) && self.reset.current()
+    }
+}
+
+/// Live transcript from our engine. Loads the model first when needed;
+/// the recording goes on meanwhile and is caught up afterwards.
+fn pump_engine(
+    spec: &engine::Spec,
+    engine_ticket: u64,
+    lang: &str,
+    preview: bool,
+    tap: &Tap,
 ) -> Result<String, String> {
+    let mut stream = engine().stream(spec, engine_ticket, lang)?;
+    pump(tap, |chunk| {
+        if !tap.wanted() {
+            return Err("cancelled".into());
+        }
+        let text = stream.feed(chunk)?;
+        if preview && !text.is_empty() {
+            set_live_text(text);
+        }
+        Ok(())
+    })?;
+    stream.finish()
+}
+
+fn pump_online(mut session: OnlineSession, tap: &Tap) -> Result<String, String> {
+    pump(tap, |chunk| session.send_chunk_if(chunk, || tap.wanted()))?;
+    session.finish()
+}
+
+/// Send the recording as it grows: realtime ~200 ms cadence while held,
+/// then the settled tail.
+fn pump(tap: &Tap, mut send: impl FnMut(&[f32]) -> Result<(), String>) -> Result<(), String> {
+    let Tap {
+        rec,
+        stop,
+        cancel,
+        settled,
+        reset,
+    } = tap;
     let mut resampler: Option<(u32, Resampler)> = None;
     // Rate is learned from the tap; recreate the resampler if the
     // device changed mid-stream.
     let mut feed = |consumed: &mut usize| -> Result<(), String> {
-        let (chunk, rate) = pending_audio(&rec, *consumed)?;
+        let (chunk, rate) = pending_audio(rec, *consumed)?;
         if chunk.is_empty() || rate == 0 {
             return Ok(());
         }
@@ -4961,11 +2353,11 @@ fn pump_online(
         if f32c.is_empty() {
             return Ok(());
         }
-        session.send_chunk_if(&f32c, || !cancel.load(Ordering::Relaxed) && reset.current())
+        send(&f32c)
     };
     let mut consumed = 0usize;
     while !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
-        // Catch-up: while over ~1 s behind live (slow server start),
+        // Catch-up: while over ~1 s behind live (the model was loading),
         // burst without pacing so the stream converges to realtime;
         // backpressure paces us once caught up.
         let behind_secs = rec
@@ -4984,12 +2376,12 @@ fn pump_online(
         return Err("cancelled".into());
     }
     // The release tail is settled and truncated before the final send.
-    wait_settled(&settled);
+    wait_settled(settled);
     feed(&mut consumed)?;
     if !reset.current() {
         return Err("cancelled".into());
     }
-    session.finish()
+    Ok(())
 }
 
 /// Escape midway: discard the recording, close its stream, and skip
@@ -5002,11 +2394,7 @@ pub fn cancel_utterance(on_done: impl FnOnce() + Send + 'static) {
     };
     sess.discard_capture();
     let held_secs = sess.started.elapsed().as_secs_f64();
-    // Revoke before dropping: queued warmups bound to this utterance
-    // must stand down even though cancellation bumps no generation.
-    revoke_owner(sess.owner);
     drop(sess);
-    active_dec();
     let on_done = Arc::new(Mutex::new(Some(
         Box::new(on_done) as Box<dyn FnOnce() + Send>
     )));
@@ -5097,10 +2485,6 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
         }
         return;
     };
-    // The release worker owns warming from here (authoritative ensure),
-    // so revoke the press warmup's ownership on every take, including
-    // the release path itself.
-    revoke_owner(sess.owner);
     let vad_gate = sess.vad_enabled.then_some(sess.vad_gate);
     if BUSY.swap(true, Ordering::SeqCst) {
         eprintln!("[stt] worker busy; keeping the overlapping utterance for a retry");
@@ -5115,7 +2499,6 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
             if sess.reset.current() && keep_failed(&sess.recorder, vad_gate) {
                 report_failure("dictation.err.busy");
             }
-            active_dec();
             if let Some(done) = on_done {
                 done();
             }
@@ -5145,7 +2528,6 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
             let reset = sess.reset.clone();
             let out = finish_session(sess, &words);
             let _turn = delivery_turn(&BUSY, &DELIVERY);
-            active_dec();
             match out {
                 Ok(Some((text, secs, wav))) => {
                     engine_ok();
@@ -5177,7 +2559,6 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
             // Saturated: release the guard and hide the pill now; the
             // recording is kept and the app survives to dictate again.
             BUSY.store(false, Ordering::SeqCst);
-            active_dec();
             if keep_failed(&recorder, vad_gate) {
                 report_failure("dictation.err.busy");
             }
@@ -5274,14 +2655,15 @@ pub fn retry_failed() {
     };
     let settings = store.load_settings();
     let words = dictionary_hints(&store);
-    // Same "in use" signal as a dictation: no server is reaped meanwhile.
-    active_inc();
+    // Taken once: Stop also ends the retries that are left.
+    let engine_ticket = engine().ticket();
     for f in &failed {
         let result = crate::failed_audio::load(&f.path)
             .map_err(|e| e.to_string())
             .and_then(|audio| {
                 let secs = audio.len() as f64 / f64::from(audio::ENGINE_RATE);
-                transcribe_again(&settings.stt, &data_dir, &audio, &words).map(|text| (text, secs))
+                transcribe_again(&settings.stt, &data_dir, &audio, &words, engine_ticket)
+                    .map(|text| (text, secs))
             });
         match result {
             // Deleted or reset while it ran: the text must not come back.
@@ -5299,7 +2681,6 @@ pub fn retry_failed() {
             }
         }
     }
-    active_dec();
 }
 
 /// Store a retried transcript, or copy it when it was not stored (history
@@ -5325,24 +2706,11 @@ fn transcribe_again(
     data_dir: &Path,
     audio: &[f32],
     words: &[String],
+    engine_ticket: u64,
 ) -> Result<String, String> {
-    let net = server_net(stt);
-    // Per recording, so a dictation made meanwhile gets its turn.
-    let _lease = EngineLease::acquire(true)?;
     let mut last = String::new();
     for (name, plan) in plans_for(stt, data_dir)? {
-        let result = ensure_servers(
-            &plan,
-            data_dir,
-            stt.gpu_backend,
-            stt.sherpa_backend,
-            &net,
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .and_then(|()| transcribe_blocking(&plan, audio, words, &net));
-        match result {
+        match transcribe_blocking(&plan, audio, words, engine_ticket) {
             Ok(text) => return Ok(text),
             Err(e) => last = format!("{name}: {e}"),
         }
@@ -5374,49 +2742,7 @@ fn finish_session(
         let _ = spec.release.send(());
     }
     let secs = sess.started.elapsed().as_secs_f64();
-    // Accepted inference owns the engine for its duration (blocking
-    // lease): reconciliation / warmups / keep-warm defer instead of
-    // replacing mid-transcribe. Authority path (None generation).
-    let _lease = EngineLease::acquire(true)?;
-    // Engine warmup finishes here (cold first press waits, later
-    // ones sail through an already-running server). Cloud plans are
-    // no-ops here; failures are per-plan below, not fatal.
-    // Failure is per-plan: local audio I/O below is gated on a ready,
-    // socket-verified owned server, so a failed ensure (foreign port,
-    // Stop since press) never sends audio anywhere.
-    let mut any_ready = true;
-    if let Err(e) = ensure_servers(
-        &sess.plan,
-        &sess.data_dir,
-        sess.backend,
-        sess.sherpa_backend,
-        &sess.net,
-        None,
-        ActiveDefer::Utterance(sess.stop_epoch),
-        // Accepted session plan: executes even if watcher settings moved
-        // meanwhile (authority separation); generation/lease still apply.
-        None,
-    ) {
-        eprintln!("[stt] primary not ready: {e}");
-        any_ready = false;
-    }
-    for (name, plan) in &sess.fallbacks {
-        if let Err(e) = ensure_servers(
-            plan,
-            &sess.data_dir,
-            sess.backend,
-            sess.sherpa_backend,
-            &sess.net,
-            None,
-            ActiveDefer::Utterance(sess.stop_epoch),
-            None,
-        ) {
-            eprintln!("[stt] fallback {name} not ready: {e}");
-        } else {
-            any_ready = true;
-        }
-    }
-    eprintln!("[stt] release: engine ready, transcribing ({secs:.1}s window)");
+    eprintln!("[stt] release: transcribing ({secs:.1}s window)");
     if let Some(rx) = &sess.result_rx {
         // The pump owns the tail. The settled recorder still holds
         // the original capture if the user opted into audio retention.
@@ -5426,6 +2752,10 @@ fn finish_session(
         }
         match result.map_err(|_| "online pump died".to_string())? {
             Ok(text) => {
+                let text = with_dictionary(&sess, words).unwrap_or(text);
+                if !sess.reset.current() {
+                    return Ok(None);
+                }
                 return Ok(empty_to_none(text).map(|t| (t, secs, sess.retained_stream_wav())));
             }
             Err(e) if e == "cancelled" => return Ok(None),
@@ -5481,22 +2811,25 @@ fn finish_session(
                     eprintln!("[stt] spec produced no text; full recording");
                 } else {
                     let t0 = Instant::now();
-                    let tail_wav = wav_bytes_16k(&audio::f32_to_i16(tail));
-                    let prompt = crate::textnorm::dictionary_prompt(
-                        words,
-                        crate::textnorm::WHISPER_PROMPT_CHARS,
-                    );
                     if !sess.reset.current() {
                         return Ok(None);
                     }
-                    let result =
-                        whisper_segments(&tail_wav, prompt, engine_port(&sess.net, WHISPER_PORT));
+                    let result = match &sess.plan {
+                        Plan::Local { model, spec, lang } => engine().transcribe(
+                            spec,
+                            sess.engine_ticket,
+                            tail,
+                            lang,
+                            &model_words(model, words),
+                        ),
+                        _ => Err("not a local model".to_string()),
+                    };
                     if !sess.reset.current() {
                         return Ok(None);
                     }
                     match result {
                         Ok(tail) => {
-                            let merged = agreement.append(start, &tail);
+                            let merged = agreement.append(start, &tail.segments);
                             eprintln!(
                                 "[stt] release: tail decode took {:.1}s",
                                 t0.elapsed().as_secs_f64()
@@ -5556,11 +2889,18 @@ fn finish_session(
     let mut attempts: Vec<(String, &Plan)> = vec![("primary".to_string(), &sess.plan)];
     attempts.extend(sess.fallbacks.iter().map(|(n, p)| (n.clone(), p)));
     let mut last_err = String::new();
+    let mut any_ready = false;
     for (name, plan) in attempts {
         if !sess.reset.current() {
             return Ok(None);
         }
-        let result = transcribe_blocking(plan, &f32s, words, &sess.net);
+        let ready = match plan {
+            Plan::Local { spec, .. } => engine().start(spec, sess.engine_ticket),
+            _ => Ok(()),
+        };
+        any_ready |= ready.is_ok();
+        let result =
+            ready.and_then(|()| transcribe_blocking(plan, &f32s, words, sess.engine_ticket));
         if !sess.reset.current() {
             return Ok(None);
         }
@@ -5584,6 +2924,31 @@ fn finish_session(
     Err(format!("all STT options failed; last: {last_err}"))
 }
 
+/// Live transcripts ignore the dictionary, so a short recording gets a
+/// second pass that uses it. `None` keeps the live text.
+/// shortcut: 30 s at most, about 2 s on a processor; longer ones wait
+/// for an engine that takes words while streaming.
+fn with_dictionary(sess: &LiveUtterance, words: &[String]) -> Option<String> {
+    let Plan::Local { model, .. } = &sess.plan else {
+        return None;
+    };
+    if model_words(model, words).is_empty() {
+        return None;
+    }
+    let (pcm, rate) = {
+        let recorder = sess.recorder.lock().ok()?;
+        (recorder.snapshot(), recorder.rate())
+    };
+    if rate == 0 || pcm.len() > 30 * rate as usize {
+        return None;
+    }
+    let audio = Resampler::resample_all(rate, &pcm);
+    transcribe_blocking(&sess.plan, &audio, words, sess.engine_ticket)
+        .inspect_err(|e| eprintln!("[stt] dictionary pass failed ({e}); live text kept"))
+        .ok()
+        .filter(|text| !text.is_empty())
+}
+
 fn wav_of(buf_16k: &[f32], keep: bool) -> Option<Vec<u8>> {
     keep.then(|| wav_bytes_16k(&audio::f32_to_i16(buf_16k)))
 }
@@ -5602,42 +2967,17 @@ fn transcribe_blocking(
     plan: &Plan,
     f32s: &[f32],
     words: &[String],
-    net: &ServerNet,
+    engine_ticket: u64,
 ) -> Result<String, String> {
     match plan {
-        Plan::WhisperHttp { .. } => {
-            let wav = wav_bytes_16k(&audio::f32_to_i16(f32s));
-            whisper_transcribe(
-                &wav,
-                crate::textnorm::dictionary_prompt(words, crate::textnorm::WHISPER_PROMPT_CHARS),
-                engine_port(net, WHISPER_PORT),
-            )
-        }
-        Plan::SherpaOffline { model_dir, .. } => {
-            let samples = bark_input(f32s, model_dir);
-            let text = sherpa_offline_transcribe(&samples, engine_port(net, SHERPA_OFFLINE_PORT))?;
-            Ok(bark_output(text, model_dir))
+        Plan::Local { model, spec, lang } => {
+            local_transcribe(model, spec, lang, f32s, words, engine_ticket)
         }
         Plan::WhistleCli {
             engine,
             model,
             lang,
         } => whistle_transcribe(engine, model, f32s, words, lang),
-        Plan::SherpaOnline { .. } => {
-            // Release without a pump (shouldn't happen): one-shot.
-            let mut s =
-                OnlineSession::open_owned(engine_port(net, SHERPA_ONLINE_PORT), INFERENCE_TIMEOUT)?;
-            for chunk in f32s.chunks(8000) {
-                s.send_chunk(chunk)?;
-            }
-            s.finish()
-        }
-        Plan::QwenHttp { lang, .. } | Plan::QwenStream { lang, .. } => {
-            // Release without a pump (cold press, transformers
-            // runtime, or stream failure): one-shot over /inference,
-            // which both sidecar backends serve.
-            qwen_transcribe(f32s, words, lang, engine_port(net, QWEN_PORT))
-        }
         Plan::SelfHostedWs { url, key } => {
             let mut s = OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT)?;
             for chunk in f32s.chunks(8000) {
@@ -5668,667 +3008,6 @@ fn transcribe_blocking(
             gemini_transcribe(key, model, lang, words, &wav)
         }
     }
-}
-
-/// Public warmup entry (service startup): bring this plan's server
-/// up without an utterance attached.
-pub fn ensure_for_plan(
-    plan: &Plan,
-    data_dir: &Path,
-    gpu_backend: GpuBackendSetting,
-    sherpa_backend: SherpaBackendSetting,
-    net: &ServerNet,
-) -> Result<(), String> {
-    ensure_servers(
-        plan,
-        data_dir,
-        gpu_backend,
-        sherpa_backend,
-        net,
-        None,
-        ActiveDefer::Never,
-        // Authority paths execute accepted plans (release worker,
-        // cold start): no snapshot gate; generation/ownership still apply.
-        None,
-    )
-}
-
-/// Warmup entry carrying the submit-time control generation and, for
-/// press warmups, the admitted utterance that owns it (`None` for
-/// startup work, which has no owner and defers on any recording).
-/// Aborts when obsolete or revoked; defers when other captures or
-/// inference own the engine (see `ensure_server`). The release worker
-/// still ensures authoritatively.
-pub fn ensure_for_plan_at_gen(
-    plan: &Plan,
-    data_dir: &Path,
-    gpu_backend: GpuBackendSetting,
-    sherpa_backend: SherpaBackendSetting,
-    net: &ServerNet,
-    expected_gen: u64,
-    owner: Option<(u64, u64)>,
-) -> Result<(), String> {
-    ensure_servers(
-        plan,
-        data_dir,
-        gpu_backend,
-        sherpa_backend,
-        net,
-        Some(expected_gen),
-        owner
-            .map(|(id, epoch)| ActiveDefer::Owned(id, epoch))
-            .unwrap_or(ActiveDefer::IfAnyActive),
-        // Warmups are covered by owner/generation checks; startup work
-        // has no snapshot to attest. See `ensure_server`.
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ensure_servers(
-    plan: &Plan,
-    data_dir: &Path,
-    gpu_backend: GpuBackendSetting,
-    sherpa_backend: SherpaBackendSetting,
-    net: &ServerNet,
-    expected_gen: Option<u64>,
-    defer: ActiveDefer,
-    expected_fp: Option<String>,
-) -> Result<(), String> {
-    match plan {
-        Plan::WhisperHttp { model_bin, lang } => ensure_whisper(
-            data_dir,
-            gpu_backend,
-            model_bin,
-            lang,
-            net,
-            expected_gen,
-            defer,
-            expected_fp,
-        ),
-        Plan::SherpaOnline { model_dir } => ensure_sherpa_online(
-            data_dir,
-            sherpa_backend,
-            model_dir,
-            net,
-            expected_gen,
-            defer,
-            expected_fp,
-        ),
-        Plan::SherpaOffline { model_dir, lang } => ensure_sherpa_offline(
-            data_dir,
-            sherpa_backend,
-            model_dir,
-            lang,
-            net,
-            expected_gen,
-            defer,
-            expected_fp,
-        ),
-        Plan::QwenHttp { model_dir, .. } => ensure_qwen(
-            data_dir,
-            QwenBackendSetting::Transformers,
-            QwenVramSetting::Balanced,
-            model_dir,
-            net,
-            expected_gen,
-            defer,
-            expected_fp,
-        ),
-        Plan::QwenStream {
-            model_dir, vram, ..
-        } => ensure_qwen(
-            data_dir,
-            QwenBackendSetting::Vllm,
-            *vram,
-            model_dir,
-            net,
-            expected_gen,
-            defer,
-            expected_fp,
-        ),
-        // CLI per utterance: nothing to keep running.
-        // Self-hosted WS: foreign by definition, never spawned.
-        Plan::WhistleCli { .. } | Plan::SelfHostedWs { .. } => Ok(()),
-        Plan::CloudOpenAiCompat { .. } | Plan::CloudDeepgram { .. } | Plan::CloudGemini { .. } => {
-            Ok(())
-        }
-    }
-}
-
-/// Whether this plan needs a supervised localhost server.
-fn local_server(plan: &Plan) -> bool {
-    matches!(
-        plan,
-        Plan::WhisperHttp { .. }
-            | Plan::SherpaOnline { .. }
-            | Plan::SherpaOffline { .. }
-            | Plan::QwenHttp { .. }
-            | Plan::QwenStream { .. }
-    )
-}
-
-/// Fingerprint of the running-relevant local configuration: primary
-/// plan description + network + autostart + local-enabled. The
-/// service watcher reconciles only when this moves, so unrelated
-/// edits (keep-warm, dictionary, cloud keys) never bounce servers.
-pub fn stt_fingerprint(stt: &SttSettings, data_dir: &Path) -> String {
-    format!(
-        "{}|auto={}",
-        stt_primary_id(stt, data_dir),
-        stt.auto_start_server
-    )
-}
-
-/// Fingerprint of the settings currently stored for `data_dir`
-/// (best effort; empty when the Store is unreadable). Used to record
-/// Stop authority without holding any global lock.
-fn current_fingerprint(data_dir: &Path) -> String {
-    crate::store::Store::open(&data_dir.join("state.db"))
-        .map(|store| {
-            let stt = store.load_settings().stt;
-            stt_fingerprint(&stt, data_dir)
-        })
-        .unwrap_or_default()
-}
-
-/// Primary local identity without the autostart flag: lets the
-/// watcher distinguish "config moved" (replace/stop) from "only the
-/// autostart toggle moved" (warm on enable, keep on disable).
-/// Includes language (whisper `--language`, Cohere `--cohere-*`) and
-/// the effective Sherpa hotwords hash; unrelated edits (keep-warm,
-/// dictionary for whisper prompts, cloud keys) never bounce servers.
-pub fn stt_primary_id(stt: &SttSettings, data_dir: &Path) -> String {
-    let local_on = stt
-        .entries
-        .iter()
-        .any(|e| matches!(e.kind, crate::settings::SttEntryKind::Local) && e.enabled);
-    let primary = plans_for(stt, data_dir)
-        .ok()
-        .and_then(|v| v.into_iter().next())
-        .map(|(_, p)| p);
-    let (desc, extra) = match primary.as_ref() {
-        Some(Plan::QwenStream { vram, .. }) => (
-            primary.as_ref().unwrap().describe(),
-            format!("|vram={vram:?}"),
-        ),
-        Some(Plan::WhisperHttp { .. }) => (
-            primary.as_ref().map(|p| p.describe()).unwrap_or_default(),
-            format!("|lang={}", stt.language),
-        ),
-        Some(Plan::SherpaOffline { model_dir, lang }) => (
-            primary.as_ref().map(|p| p.describe()).unwrap_or_default(),
-            format!("|lang={lang}|hw={}", hotwords_hash(data_dir, model_dir)),
-        ),
-        Some(Plan::SherpaOnline { model_dir }) => (
-            primary.as_ref().map(|p| p.describe()).unwrap_or_default(),
-            format!("|hw={}", hotwords_hash(data_dir, model_dir)),
-        ),
-        Some(_) => (
-            primary.as_ref().map(|p| p.describe()).unwrap_or_default(),
-            String::new(),
-        ),
-        None => ("none".to_string(), String::new()),
-    };
-    let net = server_net(stt);
-    format!(
-        "local_on={local_on}|primary={desc}{extra}|host={}|port={:?}|gpu={:?}|sherpa={:?}|prov={:?}|w={}|p={}",
-        net.host,
-        net.port_override,
-        stt.gpu_backend,
-        stt.sherpa_backend,
-        stt.local_provider,
-        stt.whisper_model,
-        stt.parakeet_model,
-    )
-}
-
-/// Any owned server (in-process child or validated listening record).
-pub fn owned_servers_running(data_dir: &Path) -> bool {
-    if servers().lock().map(|m| !m.is_empty()).unwrap_or(false) {
-        return true;
-    }
-    owned_listening(data_dir)
-}
-
-/// Service-owned reconciliation: make the running servers match the
-/// stored settings. Called from the service watcher (2 s poll), never
-/// from the GUI.
-///
-/// - Local-to-local: autostart warms the new server now (ensure
-///   replaces the old via the single-server rule); lazy stops the old
-///   and leaves the new cold until the next utterance.
-/// - Leaving local (cloud / self-hosted / Whistle / disabled / no
-///   resolvable plan): stop owned locals so the previous engine does
-///   not stay warm.
-/// - Atomic decide+destroy: the idle revalidation (lease + `LIVE` +
-///   `BUSY` + `ACTIVE_UTTERANCES`) and the destructive stop run under
-///   one `SERVER_START_LOCK` holding, so a capture admitted between
-///   checking and shutting down is impossible — it either wins (we
-///   defer, `Ok(true)`) or loses (it re-read the already-new settings
-///   and warms the new config). The start path additionally revalidates
-///   inside startup admission (`ActiveDefer::IfAnyActive`). The watcher
-///   retries deferred/failed ticks; only explicit Stop is immediate.
-/// - Obsolete queued warmups cannot resurrect: every stop/replace
-///   bumps `server_generation`; press/startup warmups carry it into
-///   startup admission and abort on mismatch.
-/// - Only owned children are stopped; foreign listeners are reported
-///   by `server_status` but never touched.
-///
-/// Returns `Ok(true)` when deferred, `Ok(false)` when applied.
-///
-/// `authority` carries the watcher's validated control-generation
-/// witness (`Some`) into every destructive or constructive decision,
-/// verified under admission before mutating anything. `None` samples
-/// fresh inside (synchronous direct callers with no window). A stale
-/// witness (generation moved, or snapshot no longer current) defers
-/// instead of acting, so queued work can never start, stop, or clear
-/// on behalf of superseded settings.
-pub fn reconcile_servers(
-    stt: &SttSettings,
-    data_dir: &Path,
-    authority: Option<ReconcileAuthority>,
-) -> Result<bool, String> {
-    // Derive first (file/DB reads, no locks): pure function of the
-    // passed settings, so staleness here only delays a tick.
-    let local_on = stt
-        .entries
-        .iter()
-        .any(|e| matches!(e.kind, crate::settings::SttEntryKind::Local) && e.enabled);
-    let primary = plans_for(stt, data_dir)
-        .ok()
-        .and_then(|v| v.into_iter().next())
-        .map(|(_, p)| p);
-    let want_local = local_on && primary.as_ref().is_some_and(local_server);
-    // Autostart for a local plan whose runtime pack is missing: nothing
-    // can start, but a stale server for older settings must still stop
-    // (same admission as leaving local). Retried until the pack exists.
-    let runtime_missing = want_local
-        && stt.auto_start_server
-        && primary.as_ref().is_some_and(|p| {
-            launch_key(
-                p,
-                data_dir,
-                stt.gpu_backend,
-                stt.sherpa_backend,
-                &server_net(stt),
-            )
-            .is_none()
-        });
-    if !want_local || runtime_missing {
-        // Leaving local operation (or nothing resolvable): stop owned.
-        // Atomic check+destroy under one admission holding: the
-        // non-blocking lease is retained across the kill/clear (never
-        // dropped-then-reused), so inference cannot begin mid-destroy
-        // and an admitted capture cannot slip between check and stop.
-        // Applying this configuration expires any older Stop
-        // suppression (freshness-gated, still holding admission so no
-        // Stop can slip between the decision and the expiry).
-        // Attested identity when carried, locally derived otherwise.
-        // This frozen claim is validated below against current truth
-        // re-read under admission.
-        let fp = match &authority {
-            Some(auth) => auth.snapshot_fp.clone(),
-            None => stt_fingerprint(stt, data_dir),
-        };
-        // Test seam (cfg(test) only): park before touching any lock, so
-        // a test can land a transition strictly between this queued
-        // call's arrival and its authoritative checks. Production builds
-        // contain no hook: the parked worker holds nothing, so the main
-        // test thread acts freely.
-        #[cfg(test)]
-        if let Some((entered, proceed_)) = RECONCILE_LEAVING_PAUSE
-            .lock()
-            .ok()
-            .and_then(|mut g| g.take())
-        {
-            let _ = entered.send(());
-            let _ = proceed_.recv_timeout(Duration::from_secs(10));
-        }
-        let _lease = match EngineLease::acquire(false) {
-            Ok(l) => l,
-            Err(_) => return Ok(true),
-        };
-        let _admission = SERVER_START_LOCK.lock().map_err(|e| e.to_string())?;
-        let live_guard = live().lock().map_err(|e| e.to_string())?;
-        if live_guard.is_some()
-            || BUSY.load(Ordering::SeqCst)
-            || ACTIVE_UTTERANCES.load(Ordering::Acquire) > 0
-        {
-            return Ok(true);
-        }
-        // START_LOCK keeps new presses out; release only empties LIVE.
-        // Drop LIVE before any Store read so GTK release never waits.
-        drop(live_guard);
-        // Carried authority revalidated under admission: a queued call
-        // whose witness predates a control transition defers instead of
-        // destroying on stale intent. `None` (synchronous direct
-        // callers) skips the witness check exactly as before.
-        if let Some(ref auth) = authority
-            && server_generation() != auth.witness
-        {
-            return Ok(true);
-        }
-        // Current truth recomputed INSIDE admission (the linearization
-        // point): checking a cached pre-lock fingerprint while holding
-        // the lock is insufficient — a transition landing between that
-        // read and this holding would be missed. Acting on a superseded
-        // snapshot is never correct here, regardless of how the call was
-        // issued: destroying owned servers for settings that are no
-        // longer current can only kill the right engine. Direct callers
-        // deliberate on current settings (save-then-load in tests, fresh
-        // loads in prod).
-        let cur_fp = current_fingerprint(data_dir);
-        if cur_fp != fp {
-            return Ok(true);
-        }
-        if owned_servers_running(data_dir) {
-            drop_servers_locked(data_dir);
-        } else {
-            // Still clear stale metadata without signalling.
-            for name in ["whisper", "sherpa-offline", "sherpa-online", "qwen"] {
-                pidfile_remove(data_dir, name);
-            }
-        }
-        if runtime_missing {
-            // Not applied: no Stop suppression expires, the watcher retries.
-            return Err("local runtime not installed; stale server stopped".to_string());
-        }
-        if !fp.is_empty() && cur_fp == fp {
-            *STOPPED_FP.lock().unwrap_or_else(|p| p.into_inner()) = String::new();
-        }
-        return Ok(false);
-    }
-    let plan = primary.expect("want_local implies a primary plan");
-    if !stt.auto_start_server {
-        // Lazy: the watcher routes fingerprint moves to
-        // `reconcile_lazy_switch` (stop-old, stay cold); steady-state
-        // ticks are no-ops and the next utterance warms.
-        return Ok(false);
-    }
-    // Autostart: warm the new engine now. The outer fast-path check
-    // below avoids pointless churn; the authoritative idle revalidation
-    // happens inside startup admission (`IfAnyActive`), so a capture
-    // admitted after this check defers the start instead of being
-    // killed by it. Control authority crosses the check/start boundary
-    // two ways so a newer explicit Stop always revokes this queued
-    // start, on this tick and (via the settled fingerprint) later ones:
-    // - `STOPPED_FP`: a Stop that landed before this tick suppresses
-    //   starting the stopped fingerprint again.
-    // - `gen_at_check` carried as `expected_gen`: a Stop that lands
-    //   between the check and startup admission aborts there; the abort
-    //   settles (rather than retries into resurrection) exactly when a
-    //   Stop bumped the generation after the check.
-    // Later deliberate settings changes (new fingerprint) and user
-    // presses (authoritative release worker) still start normally.
-    // Attested identity when carried, locally derived otherwise; every
-    // decision below keys off this one value. `fp` is frozen at call
-    // time (the claim being validated); current truth is always
-    // re-read fresh, under admission where a mutation follows.
-    let fp = match &authority {
-        Some(auth) => auth.snapshot_fp.clone(),
-        None => stt_fingerprint(stt, data_dir),
-    };
-    // Authority handoff: the watcher passes its validated witness so a
-    // queued call can never re-sample a fresh post-Stop generation and
-    // authorize stale work again. Direct callers pass `None` and sample
-    // fresh here (synchronous, no window), exactly as before.
-    let gen_at_check = {
-        // Test seam (cfg(test) only): park before touching any lock, so
-        // a test can land a transition strictly between this queued
-        // call's arrival and its authoritative checks, proving cached
-        // pre-lock reads can never authorize suppression mutation.
-        // Production builds contain no hook: the parked worker holds
-        // nothing, so the main test thread acts freely.
-        #[cfg(test)]
-        if let Some((entered, proceed_)) =
-            RECONCILE_OUTER_PAUSE.lock().ok().and_then(|mut g| g.take())
-        {
-            let _ = entered.send(());
-            let _ = proceed_.recv_timeout(Duration::from_secs(10));
-        }
-        let _lease = match EngineLease::acquire(false) {
-            Ok(l) => l,
-            Err(_) => return Ok(true),
-        };
-        let _admission = SERVER_START_LOCK.lock().map_err(|e| e.to_string())?;
-        let live_guard = live().lock().map_err(|e| e.to_string())?;
-        if live_guard.is_some()
-            || BUSY.load(Ordering::SeqCst)
-            || ACTIVE_UTTERANCES.load(Ordering::Acquire) > 0
-        {
-            return Ok(true);
-        }
-        // START_LOCK keeps new presses out; release only empties LIVE.
-        // Drop LIVE before any Store read so GTK release never waits.
-        drop(live_guard);
-        // A Stop-suppressed outcome also records an application decision
-        // (the watcher settles instead of retrying), so it needs the same
-        // admission validation: a stale call must never settle the
-        // bookkeeping on behalf of a superseded snapshot, even when a
-        // stale Stop record still names its fingerprint. Freshness is
-        // checked for every caller; carried witnesses must also match.
-        if !fp.is_empty() && STOPPED_FP.lock().map(|g| g.as_str() == fp).unwrap_or(false) {
-            if let Some(ref auth) = authority
-                && server_generation() != auth.witness
-            {
-                return Ok(true);
-            }
-            if current_fingerprint(data_dir) != fp {
-                return Ok(true);
-            }
-            // Stopped config stays cold, but a server launched for other
-            // settings (press between saves) must not stay warm under it.
-            if launch_drift(stt, data_dir) {
-                drop_servers_locked(data_dir);
-            }
-            return Ok(false);
-        }
-        // Current truth recomputed INSIDE admission (the linearization
-        // point): a fingerprint cached before acquiring the lock must
-        // never authorize suppression mutation — a transition landing
-        // between that read and this holding would otherwise be missed.
-        // Store read of milliseconds, same scale as the sections below.
-        let cur_now = current_fingerprint(data_dir);
-        // This tick deliberately applies `fp`: an older Stop no longer
-        // suppresses anything once a newer configuration takes effect.
-        // Gated on the carried witness AND freshness, on EVERY clear —
-        // not only when the stopped fingerprint already matches: a
-        // revoked observation must never clear another configuration's
-        // Stop, even when current settings have since been restored to
-        // its own snapshot (that restore is later deliberate intent for
-        // a fresh observation to apply, never authority for this one).
-        // Revoked work defers here, before any startup preparation.
-        // Still holding admission so no Stop can slip between this
-        // expiry and the ensure below without tripping the checks
-        // there. Direct callers (`None`) carry no witness and
-        // deliberate synchronously on current settings.
-        if !fp.is_empty() && cur_now == fp {
-            if let Some(ref auth) = authority
-                && server_generation() != auth.witness
-            {
-                return Ok(true);
-            }
-            *STOPPED_FP.lock().unwrap_or_else(|p| p.into_inner()) = String::new();
-        }
-        match authority {
-            Some(auth) => auth.witness,
-            None => server_generation(),
-        }
-    };
-    let net = server_net(stt);
-    // Snapshot-freshness recheck: a call whose settings no longer match
-    // current truth defers instead of starting a superseded
-    // configuration. This holds for carried authority and for direct
-    // callers alike — acting on a superseded snapshot is never correct
-    // here. Engine preparation below still performs runtime, hint and
-    // filesystem work, and admission itself can wait on the lock, so
-    // this early check is deliberately NOT the last word: the same
-    // identity travels into startup admission (`expected_fp`), which
-    // revalidates under its own holding before any destructive step.
-    if current_fingerprint(data_dir) != fp {
-        return Ok(true);
-    }
-    // Test seam (cfg(test) only): park here — after the final freshness
-    // comparison above, immediately before startup admission acquires
-    // its lock — so a test can land a pure settings save strictly inside
-    // that window and prove the mutation admission itself rejects the
-    // superseded snapshot. Production builds contain no hook: the parked
-    // worker holds no locks, so the main test thread acts freely.
-    #[cfg(test)]
-    if let Some((entered, proceed_)) = RECONCILE_ENSURE_PAUSE
-        .lock()
-        .ok()
-        .and_then(|mut g| g.take())
-    {
-        let _ = entered.send(());
-        let _ = proceed_.recv_timeout(Duration::from_secs(10));
-    }
-    match ensure_servers(
-        &plan,
-        data_dir,
-        stt.gpu_backend,
-        stt.sherpa_backend,
-        &net,
-        Some(gen_at_check),
-        ActiveDefer::IfAnyActive,
-        Some(fp.clone()),
-    ) {
-        Ok(()) => Ok(false),
-        Err(e) if e.starts_with("deferred:") => Ok(true),
-        Err(e) if e.starts_with("superseded configuration") => Ok(true),
-        Err(e) if e.starts_with("obsolete generation") => {
-            // A revoked startup is not an application of `fp`: settle
-            // cold only on one coherent snapshot in which a newer Stop
-            // actually suppresses THIS snapshot — target-scoped
-            // (`STOPPED_FP` still names `fp`), strictly newer than our
-            // witness, with current truth still `fp`. "Some newer Stop
-            // occurred" is not enough: a Stop targeting C must not
-            // settle a restored B, or the watcher would record B as
-            // applied without launching it and starve every later
-            // unchanged poll. Otherwise defer so a fresh observation
-            // applies the later intent. Either way nothing launches and
-            // nothing is resurrected here.
-            //
-            // Coherent settlement admission: the three reads below run
-            // under a fresh `SERVER_START_LOCK` holding, so they form
-            // one atomic snapshot serialized against every Stop/control
-            // transition (which bumps the generation and records its
-            // target under that same lock). Linearization point: lock
-            // acquisition — transitions before it are all visible,
-            // transitions after it are later events the watcher observes
-            // on subsequent ticks. Reading the target and the live
-            // settings from different control states (e.g. Stop-B
-            // evidence combined with post-Stop-C restored settings) is
-            // exactly the mixing this holding rules out. No other lock
-            // is held here (outer lease/admission/live were all
-            // released), lock order stays `START_LOCK` -> `STOPPED_FP`,
-            // and the Store read is milliseconds — the same scale as
-            // the identity reads in every other admission.
-            // Test seam (cfg(test) only): park before acquiring the
-            // holding — never while holding it, so the test's real Stop
-            // cannot deadlock — letting a test land a newer Stop (or a
-            // restore) strictly between rejection and classification.
-            // Production builds contain no hook.
-            #[cfg(test)]
-            if let Some((entered, proceed_)) = RECONCILE_SETTLE_PAUSE
-                .lock()
-                .ok()
-                .and_then(|mut g| g.take())
-            {
-                let _ = entered.send(());
-                let _ = proceed_.recv_timeout(Duration::from_secs(10));
-            }
-            let settle = match SERVER_START_LOCK.lock() {
-                Ok(_admission) => {
-                    LAST_STOP_GEN.load(Ordering::Acquire) > gen_at_check
-                        && !fp.is_empty()
-                        && STOPPED_FP.lock().map(|g| g.as_str() == fp).unwrap_or(false)
-                        && current_fingerprint(data_dir) == fp
-                }
-                Err(_) => false,
-            };
-            if settle { Ok(false) } else { Ok(true) }
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// Any owned record still listening (used to decide stop-on-leave
-/// without relying on the in-process map alone).
-fn owned_listening(data_dir: &Path) -> bool {
-    for rec in pidfile_records(data_dir).values() {
-        if proc_listening_on(rec.pid, rec.start_ticks, rec.port) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Watcher-side helper for lazy switches: stop owned servers when the
-/// fingerprint moved but autostart is off. Steady-state lazy ticks
-/// (same fingerprint) are no-ops. The idle check and the destroy run
-/// under one admission holding (lease retained across both), so a
-/// capture admitted between checking and shutting down is impossible:
-/// it either wins first (we defer) or loses (it re-read the already-new
-/// settings). Explicit Stop aside, nothing kills an admitted capture.
-pub fn reconcile_lazy_switch(
-    stt: &SttSettings,
-    data_dir: &Path,
-    authority: Option<ReconcileAuthority>,
-) -> Result<bool, String> {
-    // Attested identity when carried, locally derived from the passed
-    // snapshot otherwise; every decision below keys off this one value.
-    // (`fp` is frozen at call time — the claim being validated; current
-    // truth is always re-read fresh, under admission where a mutation
-    // follows.)
-    let fp = match &authority {
-        Some(auth) => auth.snapshot_fp.clone(),
-        None => stt_fingerprint(stt, data_dir),
-    };
-    let _lease = match EngineLease::acquire(false) {
-        Ok(l) => l,
-        Err(_) => return Ok(true),
-    };
-    let _admission = SERVER_START_LOCK.lock().map_err(|e| e.to_string())?;
-    let live_guard = live().lock().map_err(|e| e.to_string())?;
-    if live_guard.is_some()
-        || BUSY.load(Ordering::SeqCst)
-        || ACTIVE_UTTERANCES.load(Ordering::Acquire) > 0
-    {
-        return Ok(true);
-    }
-    // See `reconcile_servers`: never hold LIVE across Store reads.
-    drop(live_guard);
-    // Carried authority revalidated under admission: a queued call whose
-    // witness predates a control transition defers instead of destroying
-    // on stale intent. `None` (synchronous direct callers) skips the
-    // witness check exactly as before.
-    if let Some(ref auth) = authority
-        && server_generation() != auth.witness
-    {
-        return Ok(true);
-    }
-    // Current truth recomputed INSIDE admission (the linearization
-    // point): acting on a superseded snapshot is never correct here,
-    // regardless of how the call was issued — a bare generation check
-    // is insufficient since pure settings saves move no generation.
-    // Direct callers deliberate on current settings (save-then-load in
-    // tests, fresh loads in prod). Store read of milliseconds, same
-    // scale as the kill/wait sections this guards (and as the Store
-    // reads `begin_utterance` already performs under admission).
-    if current_fingerprint(data_dir) != fp {
-        return Ok(true);
-    }
-    drop_servers_locked(data_dir);
-    // The watcher invokes this only for an observed fingerprint move, so
-    // applying it expires any older Stop suppression; returning to a
-    // previously stopped config later is a new deliberate transition.
-    // Still holding admission, so no Stop can slip between the destroy
-    // and this expiry and get wiped (a concurrent Stop serializes after
-    // us and records afresh).
-    *STOPPED_FP.lock().unwrap_or_else(|p| p.into_inner()) = String::new();
-    Ok(false)
 }
 
 /// Default cleanup prompt (custom revision: bilingual examples,
@@ -6928,76 +3607,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bark_frontend_pad_and_unk() {
-        let bark = Path::new("/data/models/bark/bark-3.0");
-        let plus = Path::new("/data/models/bark/bark-3.0-plus");
-        let clean = Path::new("/data/models/bark/bark-3.0-clean");
-        let para = Path::new("/data/models/parakeet/parakeet-tdt-0.6b-v3");
-        // Not a Bark dir even though the id is: the family dir decides.
-        let foreign = Path::new("/data/models/parakeet/bark-3.0");
-        let audio = [0.5f32; 10];
-        assert_eq!(bark_input(&audio, bark).len(), 4_000 + 10);
-        assert_eq!(bark_input(&audio, plus).len(), 4_000 + 10);
-        for dir in [clean, para, foreign] {
-            assert!(matches!(bark_input(&audio, dir), std::borrow::Cow::Borrowed(s) if s == audio));
-        }
-        assert_eq!(bark_output("hello <unk>".into(), bark), "hello");
-        assert_eq!(bark_output("a <unk>  b".into(), clean), "a b");
-        assert_eq!(bark_output("hello <unk>".into(), para), "hello <unk>");
-    }
-
-    /// Sparse files at the pinned sizes stand in for an installed pack.
-    fn fake_bark_install(data: &Path, id: &str) -> PathBuf {
-        stt::fake_install(data, id)
-    }
-
-    #[test]
-    fn bark_plan_is_english_without_touching_settings() {
-        let data = tempfile::tempdir().unwrap();
-        let dir = fake_bark_install(data.path(), "bark-3.0-clean");
-        let s = SttSettings {
-            local_provider: LocalSttProvider::Bark,
-            language: "es".to_string(),
-            ..Default::default()
-        };
-        match local_plan(&s, data.path()).unwrap() {
-            Plan::SherpaOffline { model_dir, lang } => {
-                assert_eq!(model_dir, dir);
-                assert_eq!(lang, "en");
-            }
-            other => panic!("unexpected plan {other:?}"),
-        }
-        // The shared language stays the user's choice for other entries.
-        assert_eq!(s.language, "es");
-    }
-
-    #[test]
-    fn bark_plan_rejects_foreign_ids_and_incomplete_packs() {
-        let data = tempfile::tempdir().unwrap();
-        let mut s = SttSettings {
-            local_provider: LocalSttProvider::Bark,
-            ..Default::default()
-        };
-        // A non-Bark registry id with its files present must not route.
-        let para = stt::find_model("parakeet-tdt-0.6b-v3").unwrap();
-        let para_dir = stt::model_dir(data.path(), para);
-        std::fs::create_dir_all(&para_dir).unwrap();
-        for f in para.files {
-            std::fs::write(para_dir.join(f.name), b"x").unwrap();
-        }
-        for id in ["parakeet-tdt-0.6b-v3", "tiny", "../parakeet/x", "nope"] {
-            s.bark_model = id.to_string();
-            let err = local_plan(&s, data.path()).unwrap_err();
-            assert!(err.contains("unknown bark model"), "{id}: {err}");
-        }
-        // Bark id, but an empty tokens.txt is not an install.
-        s.bark_model = "bark-3.0".to_string();
-        let dir = fake_bark_install(data.path(), "bark-3.0");
-        std::fs::write(dir.join("tokens.txt"), b"").unwrap();
-        assert!(local_plan(&s, data.path()).is_err());
-    }
-
-    #[test]
     fn delivery_turns_keep_utterance_order() {
         let busy = AtomicBool::new(true);
         let turn = Mutex::new(());
@@ -7018,25 +3627,6 @@ mod tests {
             drop(first);
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
         });
-    }
-
-    #[test]
-    fn server_net_defaults_and_overrides() {
-        let s = SttSettings::default();
-        let net = server_net(&s);
-        assert_eq!(net.host, "127.0.0.1");
-        assert_eq!(net.port_override, None);
-        assert_eq!(engine_port(&net, 8080), 8080);
-        let mut s = s;
-        s.server_port = "9090".to_string();
-        s.lan_expose = true;
-        let net = server_net(&s);
-        assert_eq!(net.host, "0.0.0.0");
-        assert_eq!(engine_port(&net, 6006), 9090);
-        s.server_port = "abc".to_string(); // invalid -> no override
-        assert_eq!(server_net(&s).port_override, None);
-        s.server_port = "0".to_string(); // 0 -> no override
-        assert_eq!(server_net(&s).port_override, None);
     }
 
     #[test]
@@ -7075,29 +3665,16 @@ mod tests {
     }
 
     #[test]
-    fn sherpa_text_field() {
-        let error = sherpa_text(r#"{"error":"private synthetic transcript"}"#).unwrap_err();
-        assert_eq!(error, "sherpa reply has no text");
+    fn streaming_reply_needs_text() {
+        let error = sherpa_message(r#"{"error":"private synthetic transcript"}"#).unwrap_err();
+        assert!(!error.contains("private synthetic transcript"));
         assert_eq!(
-            sherpa_text(r#"{"text":"hola","segment":2}"#).unwrap(),
-            "hola"
+            sherpa_message(r#"{"text":"hola","segment":2}"#).unwrap(),
+            ("hola".to_string(), false)
         );
-        assert!(sherpa_text(r#"{"nope":1}"#).is_err());
+        assert!(sherpa_message(r#"{"nope":1}"#).is_err());
     }
 
-    #[test]
-    fn whisper_text_or_segments() {
-        let v: serde_json::Value = serde_json::from_str(r#"{"text":" hi "}"#).unwrap();
-        assert_eq!(whisper_json_text(&v), "hi");
-        let v: serde_json::Value =
-            serde_json::from_str(r#"{"text":" open for this\n project.\n You can\n"}"#).unwrap();
-        assert_eq!(whisper_json_text(&v), "open for this project. You can");
-        let v: serde_json::Value =
-            serde_json::from_str(r#"{"segments":[{"text":"foo "},{"text":"bar"}]}"#).unwrap();
-        assert_eq!(whisper_json_text(&v), "foo bar");
-    }
-
-    /// Capture a real HTTP request, including its complete multipart body.
     fn capture_transcription(
         plan: impl FnOnce(String) -> Plan,
         reply: &'static str,
@@ -7141,12 +3718,7 @@ mod tests {
             .unwrap();
             String::from_utf8_lossy(&request).into_owned()
         });
-        let result = transcribe_blocking(
-            &plan(base),
-            &[0.0; 16],
-            words,
-            &server_net(&SttSettings::default()),
-        );
+        let result = transcribe_blocking(&plan(base), &[0.0; 16], words, 0);
         let request = server.join().unwrap();
         assert_eq!(result.unwrap(), "hello");
         request
@@ -7332,82 +3904,6 @@ mod tests {
         assert!(err.contains("whistle"), "{err}");
     }
 
-    /// Live spec-thread check (needs whisper-server on :8080):
-    /// synthetic audio through the real thread + channel + merge.
-    /// Ignored by default; run explicitly with a server up.
-    #[test]
-    #[ignore]
-    fn spec_thread_roundtrip() {
-        use std::time::Duration;
-        let rec = Arc::new(Mutex::new(Recorder::default()));
-        rec.lock().unwrap().start(44_100);
-        // 4 s of loud-ish tone: decodes (to something), exercises
-        // passes, agreement, and the done channel.
-        let tone: Vec<i16> = (0..44_100 * 4)
-            .map(|i| {
-                (15_000.0 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 44_100.0).sin()) as i16
-            })
-            .collect();
-        rec.lock().unwrap().push(&tone);
-        let (release, release_rx) = mpsc::channel();
-        let (tx, rx) = mpsc::channel();
-        let r = rec.clone();
-        let data = crate::paths::AppPaths::create().unwrap().data_dir;
-        std::thread::spawn(move || {
-            run_spec(
-                r,
-                release_rx,
-                data,
-                SpecConfig {
-                    update_secs: 1.0,
-                    overlap: 16_000,
-                    whisper_port: 8080,
-                },
-                tx,
-                Arc::new(AtomicBool::new(true)),
-            )
-        });
-        std::thread::sleep(Duration::from_secs(5));
-        release.send(()).unwrap();
-        let (agreement, buf) = rx.recv_timeout(Duration::from_secs(120)).unwrap();
-        eprintln!("spec agreement={agreement:?} buf={}", buf.len());
-        assert!(buf.len() >= 60_000, "buffer doesn't cover 4 s");
-    }
-
-    #[test]
-    fn whisper_segments_carry_end_timestamps() {
-        use crate::speculative::Segment;
-        let reply = serde_json::json!({
-            "text": " Hello, world. Again",
-            "segments": [
-                {"text": " Hello,\nworld.", "start": 0.0, "end": 1.5},
-                {"text": " Again", "start": 1.5, "end": 2.25},
-            ],
-        });
-        assert_eq!(
-            whisper_json_segments(&reply),
-            vec![
-                Segment {
-                    text: "Hello, world.".into(),
-                    end: 24_000
-                },
-                Segment {
-                    text: "Again".into(),
-                    end: 36_000
-                },
-            ]
-        );
-        // No timestamps: one segment that can never be confirmed early.
-        let plain = serde_json::json!({"text": "Hello world"});
-        assert_eq!(
-            whisper_json_segments(&plain),
-            vec![Segment {
-                text: "Hello world".into(),
-                end: usize::MAX
-            }]
-        );
-    }
-
     #[test]
     fn whistle_stdout_shapes() {
         assert_eq!(
@@ -7473,14 +3969,14 @@ mod tests {
             ..Default::default()
         };
         let err = plan_for(&s, data.path()).unwrap_err();
-        assert!(err.contains("Cohere Transcribe model"), "{err}");
-        let model = stt::fake_install(data.path(), "cohere-transcribe-03-2026");
+        assert!(err.contains("cohere-transcribe-03-2026"), "{err}");
+        let dir = stt::fake_install(data.path(), "cohere-transcribe-03-2026");
         for language in ["en", "ja"] {
             s.language = language.into();
-            let Plan::SherpaOffline { model_dir, lang } = plan_for(&s, data.path()).unwrap() else {
-                panic!("Cohere should use offline Sherpa");
+            let Plan::Local { spec, lang, .. } = plan_for(&s, data.path()).unwrap() else {
+                panic!("Cohere should run on our engine");
             };
-            assert_eq!(model_dir, model);
+            assert_eq!(spec.model.parent().unwrap(), dir);
             assert_eq!(lang, language);
         }
         for language in ["auto", "ru"] {
@@ -7502,7 +3998,7 @@ mod tests {
             ..Default::default()
         };
         let err = plan_for(&s, Path::new("/nonexistent")).unwrap_err();
-        assert!(err.contains("whisper model tiny"), "{err}");
+        assert!(err.contains("model tiny"), "{err}");
         // NVIDIA without model files → same treatment.
         s.local_provider = LocalSttProvider::Nvidia;
         s.parakeet_model = "parakeet-tdt-0.6b-v3".to_string();
@@ -7512,214 +4008,6 @@ mod tests {
         s.whisper_model = "nope".to_string();
         s.local_provider = LocalSttProvider::OpenAi;
         assert!(plan_for(&s, Path::new("/nonexistent")).is_err());
-    }
-
-    #[test]
-    fn plan_qwen_needs_snapshot_and_backend() {
-        use crate::settings::QwenBackendSetting;
-        // Missing snapshot under /nonexistent → actionable error naming
-        // the selected registry model (both backends).
-        let mut s = SttSettings {
-            local_provider: LocalSttProvider::Qwen,
-            qwen_backend: QwenBackendSetting::Transformers,
-            ..Default::default()
-        };
-        let err = plan_for(&s, Path::new("/nonexistent")).unwrap_err();
-        assert!(err.contains("qwen3-asr-1.7b"), "{err}");
-        s.qwen_backend = QwenBackendSetting::Vllm;
-        let err = plan_for(&s, Path::new("/nonexistent")).unwrap_err();
-        assert!(err.contains("qwen3-asr-1.7b"), "{err}");
-        // Backend selects the plan shape (offline vs streaming).
-        // Build a disposable snapshot so plan resolution succeeds.
-        let data = std::env::temp_dir().join(format!("qwen-plan-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        stt::fake_install(&data, "qwen3-asr-0.6b");
-        s.qwen_model = "qwen3-asr-0.6b".to_string();
-        s.qwen_backend = QwenBackendSetting::Transformers;
-        assert!(matches!(
-            plan_for(&s, &data).unwrap(),
-            Plan::QwenHttp { .. }
-        ));
-        s.qwen_backend = QwenBackendSetting::Vllm;
-        let plan = plan_for(&s, &data).unwrap();
-        assert!(matches!(plan, Plan::QwenStream { .. }));
-        assert!(plan.streaming());
-        // Unknown model id → unknown error, not a panic.
-        s.qwen_model = "nope".to_string();
-        assert!(plan_for(&s, &data).is_err());
-        let _ = std::fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn qwen_launch_reuses_owned_server_and_detects_footprint_changes() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let _guard = serial();
-        if !python_available() {
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path();
-        drop_servers(data);
-        let pack = stt::QWEN_PACKS
-            .iter()
-            .find(|p| p.id == "qwen-vllm")
-            .unwrap();
-        let python = stt::qwen_venv_python(data, pack);
-        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
-        std::fs::write(
-            &python,
-            br#"#!/usr/bin/python3
-import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.reply({"ready": True})
-    def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
-        self.reply({"session": "fixture", "text": "fixture transcript"})
-    def reply(self, value):
-        body = json.dumps(value).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(
-            stt::qwen_runtime_dir(data, pack).join(".installed"),
-            crate::qwen_runtime::marker_text(pack.subdir, pack.pip_specs()),
-        )
-        .unwrap();
-        stt::fake_install(data, "qwen3-asr-0.6b");
-        let port = free_port();
-        let mut settings = SttSettings {
-            local_provider: LocalSttProvider::Qwen,
-            qwen_model: "qwen3-asr-0.6b".into(),
-            qwen_backend: QwenBackendSetting::Vllm,
-            server_port: port.to_string(),
-            ..Default::default()
-        };
-        let plan = plan_for(&settings, data).unwrap();
-        let net = server_net(&settings);
-        ensure_for_plan(
-            &plan,
-            data,
-            settings.gpu_backend,
-            settings.sherpa_backend,
-            &net,
-        )
-        .unwrap();
-        assert_eq!(server_status(data, &net), vec![("qwen".into(), true)]);
-        assert!(!launch_drift(&settings, data));
-        let mut stream = QwenStreamSession::open(port, "en", Some("fixture")).unwrap();
-        stream.send_chunk(&[0.1; 320], || true).unwrap();
-        assert_eq!(stream.finish().unwrap(), "fixture transcript");
-        settings.qwen_vram = QwenVramSetting::Compact;
-        assert!(launch_drift(&settings, data));
-        drop_servers(data);
-        assert!(QwenStreamSession::open(port, "en", None).is_err());
-    }
-
-    #[test]
-    fn qwen_streaming_flag_and_describe() {
-        let offline = Plan::QwenHttp {
-            model_dir: PathBuf::from("/x"),
-            lang: "auto".to_string(),
-        };
-        let live = Plan::QwenStream {
-            vram: QwenVramSetting::Balanced,
-            model_dir: PathBuf::from("/x"),
-            lang: "auto".to_string(),
-        };
-        assert!(!offline.streaming());
-        assert!(live.streaming());
-        assert!(offline.describe().contains("qwen-offline"));
-        assert!(live.describe().contains("qwen-stream"));
-    }
-
-    #[test]
-    fn qwen_context_uses_dictionary_budget() {
-        let words = vec!["alpha".to_string(), "beta".to_string()];
-        let ctx = crate::textnorm::dictionary_prompt(&words, crate::textnorm::QWEN_CONTEXT_CHARS);
-        assert_eq!(ctx.as_deref(), Some("alpha, beta"));
-        assert!(
-            crate::textnorm::dictionary_prompt(&[], crate::textnorm::QWEN_CONTEXT_CHARS).is_none()
-        );
-    }
-
-    #[test]
-    fn qwen_server_key_pins_bind_host_and_source() {
-        use crate::settings::{QwenBackendSetting, QwenVramSetting};
-        let key = |backend, vram: QwenVramSetting, host| {
-            let (mem, len) = qwen_vram_profile(vram);
-            qwen_server_key(
-                Path::new("/bin/qwen-transformers/venv/bin/python"),
-                Path::new("/models/qwen/qwen3-asr-1.7b"),
-                backend,
-                &mem,
-                &len,
-                host,
-            )
-        };
-        let a = key(
-            QwenBackendSetting::Transformers,
-            QwenVramSetting::Balanced,
-            "127.0.0.1",
-        );
-        let b = key(
-            QwenBackendSetting::Transformers,
-            QwenVramSetting::Balanced,
-            "0.0.0.0",
-        );
-        assert_ne!(a, b, "bind host must respawn, not reuse");
-        assert!(a.contains("host=127.0.0.1"));
-        let c = key(
-            QwenBackendSetting::Vllm,
-            QwenVramSetting::Balanced,
-            "127.0.0.1",
-        );
-        assert_ne!(a, c, "backend switch must respawn");
-        let d = key(
-            QwenBackendSetting::Vllm,
-            QwenVramSetting::Compact,
-            "127.0.0.1",
-        );
-        assert_ne!(c, d, "footprint switch must respawn");
-        assert!(d.contains("mem=0.25") && d.contains("len=4096"));
-    }
-
-    #[test]
-    fn qwen_vram_profiles_are_ordered() {
-        use crate::settings::QwenVramSetting;
-        let (cm, cl) = qwen_vram_profile(QwenVramSetting::Compact);
-        let (bm, bl) = qwen_vram_profile(QwenVramSetting::Balanced);
-        let (lm, ll) = qwen_vram_profile(QwenVramSetting::Large);
-        assert!(cm.parse::<f64>().unwrap() < bm.parse::<f64>().unwrap());
-        assert!(bm.parse::<f64>().unwrap() < lm.parse::<f64>().unwrap());
-        assert!(cl.parse::<u32>().unwrap() < bl.parse::<u32>().unwrap());
-        assert!(bl.parse::<u32>().unwrap() < ll.parse::<u32>().unwrap());
-    }
-
-    #[test]
-    fn qwen_gets_patient_start_budget() {
-        // vLLM binds after weights + KV cache + warmup (~40 s for
-        // 1.7B); the shared 20 s budget failed every cold start.
-        assert!(QWEN_START_TIMEOUT >= Duration::from_secs(120));
-        assert_eq!(SERVER_START_TIMEOUT, Duration::from_secs(20));
-    }
-
-    #[test]
-    fn qwen_python_refuses_without_runtime() {
-        use crate::settings::QwenBackendSetting;
-        // No venv on disk → actionable missing-runtime error (the UI
-        // offers Download), never a bare spawn failure.
-        let err =
-            qwen_python(Path::new("/nonexistent"), QwenBackendSetting::Transformers).unwrap_err();
-        assert!(err.contains("qwen-transformers"), "{err}");
     }
 
     #[test]
@@ -7928,7 +4216,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             );
             assert!(closed, "cancel did not close the socket before the send");
         }
-        assert_eq!(active_count(), 0);
     }
 
     #[test]
@@ -7952,7 +4239,12 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             let _ = ws.send(tungstenite::Message::text("Done!"));
             50
         });
-        let session = OnlineSession::open_with(port, Duration::from_millis(200)).unwrap();
+        let session = OnlineSession::open_with_authorization(
+            &format!("ws://127.0.0.1:{port}"),
+            "",
+            Duration::from_millis(200),
+        )
+        .unwrap();
         let result = session.finish();
         assert!(server.join().unwrap() > 0);
         assert_eq!(result.unwrap_err(), "ws final response timed out");
@@ -8837,40 +5129,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         );
     }
 
-    /// Live engine check (needs sherpa-cpu pack + orukeet on disk):
-    /// spawn + probe + 1 s silence must return within timeout.
-    /// Ignored by default; run explicitly when the machine has models.
-    #[test]
-    #[ignore]
-    fn live_oruk_offline_roundtrip() {
-        let home = std::env::var("HOME").unwrap();
-        let data_dir = PathBuf::from(format!("{home}/.local/share/mywhisper"));
-        let entry = stt::find_model("orukeet-v0.1.0").unwrap();
-        let dir = stt::model_dir(&data_dir, entry);
-        if !dir.join("encoder.int8.onnx").exists() {
-            eprintln!("SKIP: orukeet not on disk");
-            return;
-        }
-        let net = ServerNet {
-            host: "127.0.0.1",
-            port_override: None,
-        };
-        ensure_sherpa_offline(
-            &data_dir,
-            crate::settings::SherpaBackendSetting::Cpu,
-            &dir,
-            "en",
-            &net,
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .expect("spawn+probe");
-        let text =
-            sherpa_offline_transcribe(&vec![0.0f32; 16_000], SHERPA_OFFLINE_PORT).expect("decode");
-        assert!(text.trim().is_empty(), "silence gave {text:?}");
-    }
-
     // ---- Focused regressions: status + switching (synthetic only) ----
     //
     // Isolated storage (tempdir), synthetic runtimes (python socket
@@ -8891,985 +5149,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             .local_addr()
             .unwrap()
             .port()
-    }
-
-    fn python_available() -> bool {
-        std::process::Command::new("python3")
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-
-    /// Disposable listener owned by `ensure_server`: binds `port`,
-    /// then sleeps. Real process + real socket, no model bytes.
-    /// Authority path (`None` generation, like reconciliation/inference).
-    fn spawn_owned(data_dir: &Path, name: &str, key: &str, port: u16) -> Result<u32, String> {
-        ensure_server(
-            data_dir,
-            name,
-            key.to_string(),
-            port,
-            || {
-                let mut cmd = Command::new("python3");
-                cmd.arg("-c")
-                    .arg(
-                        "import socket,sys,time\n\
-                         s=socket.socket()\n\
-                         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                         s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                         s.listen(8)\n\
-                         time.sleep(30)",
-                    )
-                    .arg(port.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                kill_on_parent_death(&mut cmd);
-                cmd.spawn().map_err(|e| format!("spawn synthetic: {e}"))
-            },
-            || Ok(()),
-            None,
-            ActiveDefer::Never,
-            None,
-        )?;
-        Ok(servers()
-            .lock()
-            .map_err(|e| e.to_string())?
-            .get(name)
-            .map(|s| s.child.id())
-            .unwrap())
-    }
-
-    fn proc_gone(pid: u32) -> bool {
-        !Path::new(&format!("/proc/{pid}")).exists()
-    }
-
-    fn wait_gone(pid: u32) {
-        let start = Instant::now();
-        while !proc_gone(pid) && start.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn wait_port_closed(port: u16) {
-        let start = Instant::now();
-        while port_open(port) && start.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    #[test]
-    fn shared_custom_port_reports_single_owned_entry() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port = free_port();
-        // Custom port 6006 scenario: all engines share one override.
-        let net = ServerNet {
-            host: "127.0.0.1",
-            port_override: Some(port),
-        };
-        let pid = spawn_owned(root.path(), "sherpa-online", "k1", port).unwrap();
-        let status = server_status(root.path(), &net);
-        // One listener -> one entry (the old bug reported three).
-        assert_eq!(status.len(), 1, "status={status:?}");
-        assert_eq!(status[0], ("sherpa-online".to_string(), true));
-        drop_servers(root.path());
-        wait_gone(pid);
-        wait_port_closed(port);
-        assert!(proc_gone(pid));
-        assert!(!port_open(port));
-        assert!(server_status(root.path(), &net).is_empty());
-    }
-
-    #[test]
-    fn unrelated_listener_reports_unknown_and_stays_untouched() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Foreign listener with a hostile cmdline (old substring
-        // predicate would have adopted/killed it).
-        let ready = root.path().join("foreign.port");
-        let mut child = Command::new("python3")
-            .args([
-                "-c",
-                "import socket,sys,time\n\
-                 s=socket.socket()\n\
-                 s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                 s.bind(('127.0.0.1',0))\n\
-                 s.listen(16)\n\
-                 open(sys.argv[1],'w').write(str(s.getsockname()[1]))\n\
-                 time.sleep(20)",
-            ])
-            .arg(&ready)
-            .args(["whisper-server", "sherpa-onnx", "--model=synthetic-marker"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let port = loop {
-            if let Ok(t) = std::fs::read_to_string(&ready)
-                && let Ok(p) = t.trim().parse::<u16>()
-            {
-                break p;
-            }
-            assert!(Instant::now() < deadline, "foreign fixture failed");
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        let foreign_pid = child.id();
-        let net = ServerNet {
-            host: "127.0.0.1",
-            port_override: Some(port),
-        };
-        // Legacy PID-only metadata must not grant ownership either.
-        std::fs::write(
-            root.path().join("servers.json"),
-            format!(r#"{{"whisper":{foreign_pid}}}"#),
-        )
-        .unwrap();
-        let status = server_status(root.path(), &net);
-        assert_eq!(status.len(), 1, "status={status:?}");
-        assert!(
-            status[0].0.starts_with("unknown"),
-            "invented identity: {status:?}"
-        );
-        assert!(!status[0].1);
-        // Never adopt/kill on port/cmdline substrings.
-        let err = ensure_server(
-            root.path(),
-            "whisper",
-            "synthetic".into(),
-            port,
-            || panic!("foreign port must not spawn"),
-            || panic!("foreign port must not probe"),
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap_err();
-        assert!(err.contains("owned by another process"), "{err}");
-        drop_servers(root.path());
-        reap_stale_servers(root.path());
-        assert!(port_open(port), "foreign listener was touched");
-        let alive = child.try_wait().unwrap().is_none();
-        assert!(alive, "unrelated process was signalled");
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-
-    #[test]
-    fn stale_metadata_and_pid_reuse_never_validate() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Unrelated sleeper: its PID is used for stale entries.
-        let mut sleeper = Command::new("sleep")
-            .arg("20")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let pid = sleeper.id();
-        let port = free_port();
-        let net = ServerNet {
-            host: "127.0.0.1",
-            port_override: Some(port),
-        };
-        // Wrong port + wrong start time + stopped server cases.
-        let started = proc_start_ticks(pid).unwrap();
-        let records = HashMap::from([
-            (
-                "whisper".to_string(),
-                ServerRecord {
-                    pid,
-                    start_ticks: started + 1,
-                    port,
-                },
-            ),
-            (
-                "sherpa-online".to_string(),
-                ServerRecord {
-                    pid,
-                    start_ticks: started,
-                    port: 1,
-                },
-            ),
-        ]);
-        std::fs::write(
-            root.path().join("servers.json"),
-            serde_json::to_vec(&records).unwrap(),
-        )
-        .unwrap();
-        // Port closed -> no entries even with metadata present.
-        assert!(server_status(root.path(), &net).is_empty());
-        // Foreign listener on the port + stale records -> unknown, not
-        // a stale engine name.
-        let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
-        let status = server_status(root.path(), &net);
-        assert_eq!(status.len(), 1, "{status:?}");
-        assert!(status[0].0.starts_with("unknown"));
-        assert!(!status[0].1);
-        drop(listener);
-        drop_servers(root.path());
-        reap_stale_servers(root.path());
-        assert!(sleeper.try_wait().unwrap().is_none(), "sleeper killed");
-        let _ = sleeper.kill();
-        let _ = sleeper.wait();
-    }
-
-    #[test]
-    fn replacement_removes_previous_owned_process_and_socket() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port_a = free_port();
-        let mut port_b = free_port();
-        while port_b == port_a {
-            port_b = free_port();
-        }
-        let pid_a = spawn_owned(root.path(), "whisper", "key-a", port_a).unwrap();
-        assert!(port_open(port_a));
-        // Local-to-local switch: different engine + port.
-        let pid_b = spawn_owned(root.path(), "sherpa-online", "key-b", port_b).unwrap();
-        assert_ne!(pid_a, pid_b);
-        wait_gone(pid_a);
-        wait_port_closed(port_a);
-        assert!(proc_gone(pid_a), "previous owned process survived");
-        assert!(!port_open(port_a), "previous socket survived");
-        assert!(port_open(port_b));
-        // Same-name key change also replaces.
-        let pid_c = {
-            ensure_server(
-                root.path(),
-                "sherpa-online",
-                "key-c".into(),
-                port_b,
-                || {
-                    let mut cmd = Command::new("python3");
-                    cmd.arg("-c")
-                        .arg(
-                            "import socket,sys,time\n\
-                             s=socket.socket()\n\
-                             s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                             s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                             s.listen(8)\n\
-                             time.sleep(30)",
-                        )
-                        .arg(port_b.to_string())
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
-                    kill_on_parent_death(&mut cmd);
-                    cmd.spawn().map_err(|e| e.to_string())
-                },
-                || Ok(()),
-                None,
-                ActiveDefer::Never,
-                None,
-            )
-            .unwrap();
-            servers().lock().unwrap()["sherpa-online"].child.id()
-        };
-        assert_ne!(pid_b, pid_c);
-        wait_gone(pid_b);
-        assert!(proc_gone(pid_b));
-        drop_servers(root.path());
-        wait_gone(pid_c);
-        assert!(proc_gone(pid_c));
-        assert!(!port_open(port_b));
-    }
-
-    #[test]
-    fn leaving_local_operation_stops_owned() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port = free_port();
-        let pid = spawn_owned(root.path(), "whisper", "k", port).unwrap();
-        assert!(port_open(port));
-        // Cloud primary (leaving local): reconcile must stop owned.
-        // Saved through the Store first: reconcile only deliberates on
-        // current settings, so the snapshot must be stored to be current.
-        use crate::settings::{SttChainEntry, SttEntryKind};
-        let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.entries = vec![SttChainEntry {
-            id: "c".into(),
-            name: "cloud".into(),
-            kind: SttEntryKind::Cloud,
-            enabled: true,
-            provider: "OpenAI".into(),
-            url: String::new(),
-            model: "whisper-1".into(),
-            api_key: "k".into(),
-            streaming: true,
-        }];
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        wait_gone(pid);
-        wait_port_closed(port);
-        assert!(proc_gone(pid));
-        assert!(!port_open(port));
-        assert!(
-            server_status(
-                root.path(),
-                &ServerNet {
-                    host: "127.0.0.1",
-                    port_override: Some(port)
-                }
-            )
-            .is_empty()
-        );
-        // Disabled local entry also leaves local operation.
-        let pid2 = spawn_owned(root.path(), "whisper", "k2", port).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt = SttSettings::default();
-        settings.stt.entries[0].enabled = false;
-        writer.save_settings(&settings).unwrap();
-        let stt2 = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt2, root.path(), None).unwrap());
-        wait_gone(pid2);
-        assert!(proc_gone(pid2));
-    }
-
-    #[test]
-    fn rapid_switches_obsolete_warmup_aborts() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port = free_port();
-        let gen_before = server_generation();
-        let pid = spawn_owned(root.path(), "whisper", "v1", port).unwrap();
-        // Queued warmup captured the old generation; a Stop/switch
-        // bumps it, so the queued job must abort, not resurrect.
-        let captured = gen_before;
-        drop_servers(root.path());
-        let gen_after = server_generation();
-        assert_ne!(captured, gen_after, "generation did not bump on stop");
-        wait_gone(pid);
-        // Simulated queued warmup body:
-        let resurrected = if captured != server_generation() {
-            Err("obsolete generation, skipping".to_string())
-        } else {
-            spawn_owned(root.path(), "whisper", "v1-old", port).map(|_| ())
-        };
-        assert!(resurrected.is_err());
-        assert!(!port_open(port), "obsolete warmup resurrected config");
-        // Same-name replacement also bumps generation.
-        let pid2 = spawn_owned(root.path(), "whisper", "v2", port).unwrap();
-        let gen2 = server_generation();
-        ensure_server(
-            root.path(),
-            "whisper",
-            "v3".into(),
-            port,
-            || {
-                let mut cmd = Command::new("python3");
-                cmd.arg("-c")
-                    .arg(
-                        "import socket,sys,time\n\
-                         s=socket.socket()\n\
-                         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                         s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                         s.listen(8)\n\
-                         time.sleep(30)",
-                    )
-                    .arg(port.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                kill_on_parent_death(&mut cmd);
-                cmd.spawn().map_err(|e| e.to_string())
-            },
-            || Ok(()),
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap();
-        assert_ne!(gen2, server_generation());
-        drop_servers(root.path());
-        wait_gone(pid2);
-    }
-
-    #[test]
-    fn switching_during_inference_defers() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port = free_port();
-        let pid = spawn_owned(root.path(), "whisper", "k", port).unwrap();
-        // Active inference: reconcile defers, owned survives.
-        test_set_busy(true);
-        assert!(inference_active());
-        use crate::settings::{SttChainEntry, SttEntryKind};
-        let stt = SttSettings {
-            entries: vec![SttChainEntry {
-                id: "c".into(),
-                name: "cloud".into(),
-                kind: SttEntryKind::Cloud,
-                enabled: true,
-                provider: "OpenAI".into(),
-                url: String::new(),
-                model: "whisper-1".into(),
-                api_key: "k".into(),
-                streaming: true,
-            }],
-            auto_start_server: true,
-            ..Default::default()
-        };
-        assert!(reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(port_open(port));
-        assert!(!proc_gone(pid));
-        // Defers while busy regardless of snapshot (idle check first).
-        assert!(reconcile_lazy_switch(&stt, root.path(), None).unwrap());
-        assert!(port_open(port));
-        // Idle: the pending switch applies. Stored first: reconcile only
-        // deliberates on current settings.
-        test_set_busy(false);
-        assert!(!inference_active());
-        let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt = stt.clone();
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        wait_gone(pid);
-        assert!(proc_gone(pid));
-        assert!(!port_open(port));
-    }
-
-    #[test]
-    fn autostart_and_lazy_behavior() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Fingerprint ignores unrelated edits (keep-warm).
-        let a = SttSettings::default();
-        let mut b = a.clone();
-        b.keep_warm = "5m".into();
-        assert_eq!(
-            stt_primary_id(&a, root.path()),
-            stt_primary_id(&b, root.path())
-        );
-        // ... but moves on provider/model/port switches.
-        b.local_provider = LocalSttProvider::Nvidia;
-        assert_ne!(
-            stt_primary_id(&a, root.path()),
-            stt_primary_id(&b, root.path())
-        );
-        b = a.clone();
-        b.server_port = "6111".into();
-        assert_ne!(
-            stt_primary_id(&a, root.path()),
-            stt_primary_id(&b, root.path())
-        );
-        // Lazy switch stops old without starting new. Stored first:
-        // reconcile only deliberates on current settings.
-        let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        let stt_switch = writer.load_settings().stt;
-        let port = free_port();
-        let pid = spawn_owned(root.path(), "whisper", "old", port).unwrap();
-        assert!(port_open(port));
-        assert!(!reconcile_lazy_switch(&stt_switch, root.path(), None).unwrap());
-        wait_gone(pid);
-        assert!(proc_gone(pid));
-        assert!(!port_open(port));
-        // Lazy steady state is a no-op (next utterance warms).
-        // Use an isolated closed port: default ports may be held by
-        // the installed service on this host (never touch it).
-        // Stored first: reconcile only deliberates on current settings.
-        let mut settings = writer.load_settings();
-        settings.stt = SttSettings {
-            auto_start_server: false,
-            ..Default::default()
-        };
-        writer.save_settings(&settings).unwrap();
-        let stt_lazy = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_lazy, root.path(), None).unwrap());
-        let closed = free_port();
-        let isolated = ServerNet {
-            host: "127.0.0.1",
-            port_override: Some(closed),
-        };
-        assert!(!port_open(closed));
-        assert!(server_status(root.path(), &isolated).is_empty());
-    }
-
-    #[test]
-    fn cross_engine_replacement_invalidates_old_warmups_via_admission() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port_a = free_port();
-        let mut port_b = free_port();
-        while port_b == port_a {
-            port_b = free_port();
-        }
-        // Start Whisper (authority), capture its generation.
-        let pid_a = spawn_owned(root.path(), "whisper", "old-whisper", port_a).unwrap();
-        let gen_old = server_generation();
-        // Replace with Sherpa (different engine): must bump generation.
-        let pid_b = spawn_owned(root.path(), "sherpa-online", "new-sherpa", port_b).unwrap();
-        assert_ne!(pid_a, pid_b);
-        assert_ne!(
-            gen_old,
-            server_generation(),
-            "cross-engine removal did not bump generation"
-        );
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        assert!(!port_open(port_a));
-        assert!(port_open(port_b));
-        // Old queued Whisper warmup through the real submission path:
-        // submitted before the switch (carries gen_old), executed after
-        // via a barrier. Admission must abort, never resurrecting
-        // Whisper over Sherpa.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<(), String>>();
-        let data = root.path().to_path_buf();
-        crate::runtime::submit("stt-warmup", move || {
-            let _ = entered_tx.send(());
-            // Wait until the test confirms the switch completed.
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(5));
-            // Real admission path (not a copied conditional).
-            let out = ensure_server(
-                &data,
-                "whisper",
-                "old-whisper".into(),
-                port_a,
-                || panic!("obsolete warmup must not spawn"),
-                || panic!("obsolete warmup must not probe"),
-                Some(gen_old),
-                ActiveDefer::Never,
-                None,
-            );
-            let _ = done_tx.send(out);
-        })
-        .unwrap();
-        // Ensure the warmup is queued/blocked, then release.
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        proceed_tx.send(()).unwrap();
-        let out = done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(out.is_err(), "obsolete warmup resurrected: {out:?}");
-        // Sherpa survives; Whisper stays down.
-        assert!(port_open(port_b));
-        assert!(!port_open(port_a));
-        assert!(!proc_gone(pid_b));
-        drop_servers(root.path());
-        wait_gone(pid_b);
-    }
-
-    #[test]
-    fn whisper_lan_exposure_rebinds_both_ways() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Fake whisper-server pack binary: respects --host/--port,
-        // answers `/load` (like the real server) so `/load` model-swap
-        // never blocks the test on HTTP. Explicit `\n` (no `\`-newline
-        // continuations) so Python indentation survives Rust stripping.
-        install_fake_whisper_http(root.path());
-        // Fake model file for plan resolution.
-        let dir = stt::fake_install(root.path(), "tiny");
-        let port = free_port();
-        let model = dir.join("ggml-tiny.bin");
-        // Start wildcard.
-        let net_wild = ServerNet {
-            host: "0.0.0.0",
-            port_override: Some(port),
-        };
-        ensure_whisper(
-            root.path(),
-            crate::settings::GpuBackendSetting::Cpu,
-            &model,
-            "en",
-            &net_wild,
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap();
-        let pid_wild = servers().lock().unwrap()["whisper"].child.id();
-        assert!(port_open(port));
-        assert!(
-            proc_listen_addrs(pid_wild, port).contains(&"0.0.0.0".to_string()),
-            "addrs={:?}",
-            proc_listen_addrs(pid_wild, port)
-        );
-        // Disable LAN exposure: must rebind (PID changes, wildcard gone).
-        let net_loop = ServerNet {
-            host: "127.0.0.1",
-            port_override: Some(port),
-        };
-        ensure_whisper(
-            root.path(),
-            crate::settings::GpuBackendSetting::Cpu,
-            &model,
-            "en",
-            &net_loop,
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap();
-        let pid_loop = servers().lock().unwrap()["whisper"].child.id();
-        assert_ne!(pid_wild, pid_loop, "host switch did not replace");
-        wait_gone(pid_wild);
-        assert!(proc_gone(pid_wild));
-        let addrs = proc_listen_addrs(pid_loop, port);
-        assert!(addrs.contains(&"127.0.0.1".to_string()), "addrs={addrs:?}");
-        assert!(
-            !addrs.contains(&"0.0.0.0".to_string()),
-            "wildcard survived: {addrs:?}"
-        );
-        // Re-enable: flips back.
-        ensure_whisper(
-            root.path(),
-            crate::settings::GpuBackendSetting::Cpu,
-            &model,
-            "en",
-            &net_wild,
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap();
-        let pid_wild2 = servers().lock().unwrap()["whisper"].child.id();
-        assert_ne!(pid_loop, pid_wild2);
-        wait_gone(pid_loop);
-        assert!(
-            proc_listen_addrs(pid_wild2, port).contains(&"0.0.0.0".to_string()),
-            "addrs={:?}",
-            proc_listen_addrs(pid_wild2, port)
-        );
-        drop_servers(root.path());
-        wait_gone(pid_wild2);
-        // Sherpa limitation preserved: host is inert, so the same
-        // effective launch (same port/key, different host) must reuse,
-        // not replace. Exercised via the real admission path with a
-        // synthetic listener (no WS probe, like `spawn_owned`).
-        drop_servers(root.path());
-        let sport = free_port();
-        let sherpa_key = "synthetic-sherpa-same-launch";
-        let pid_a = {
-            ensure_server(
-                root.path(),
-                "sherpa-online",
-                sherpa_key.into(),
-                sport,
-                || {
-                    let mut cmd = Command::new("python3");
-                    cmd.arg("-c")
-                        .arg(
-                            "import socket,sys,time\n\
-                             s=socket.socket()\n\
-                             s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                             s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                             s.listen(8)\n\
-                             time.sleep(30)",
-                        )
-                        .arg(sport.to_string())
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
-                    kill_on_parent_death(&mut cmd);
-                    cmd.spawn().map_err(|e| e.to_string())
-                },
-                || Ok(()),
-                None,
-                ActiveDefer::Never,
-                None,
-            )
-            .unwrap();
-            servers().lock().unwrap()["sherpa-online"].child.id()
-        };
-        // Same key/port (host toggle carries no launch change for
-        // sherpa): reuse, no replace.
-        ensure_server(
-            root.path(),
-            "sherpa-online",
-            sherpa_key.into(),
-            sport,
-            || panic!("sherpa host toggle must not respawn"),
-            || panic!("sherpa host toggle must not probe"),
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap();
-        let pid_b = servers().lock().unwrap()["sherpa-online"].child.id();
-        assert_eq!(pid_a, pid_b, "sherpa host toggle must not replace");
-        drop_servers(root.path());
-        wait_gone(pid_b);
-    }
-
-    #[test]
-    fn language_and_hotwords_drive_fingerprint() {
-        let _guard = serial();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Valid whisper config (synthetic model file).
-        stt::fake_install(root.path(), "tiny");
-        let mut stt = SttSettings {
-            local_provider: LocalSttProvider::OpenAi,
-            whisper_model: "tiny".into(),
-            language: "en".into(),
-            ..Default::default()
-        };
-        let en = stt_primary_id(&stt, root.path());
-        stt.language = "es".into();
-        let es = stt_primary_id(&stt, root.path());
-        assert_ne!(en, es, "language edit did not move fingerprint");
-        // Unrelated edits stay quiet.
-        let mut other = stt.clone();
-        other.keep_warm = "5m".into();
-        assert_eq!(
-            stt_primary_id(&stt, root.path()),
-            stt_primary_id(&other, root.path()),
-            "keep-warm bounced servers"
-        );
-        // Whisper dictionary edits (prompt-only) stay quiet.
-        let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
-        writer.upsert_word("Acme", "test-node").unwrap();
-        let with_words = stt_primary_id(&stt, root.path());
-        // Whisper primary ignores hotwords by construction.
-        assert_eq!(es, with_words);
-        // Sherpa offline: hotwords drive identity.
-        let sdir = root.path().join("synthetic-sherpa-hw");
-        std::fs::create_dir_all(&sdir).unwrap();
-        for f in [
-            "encoder.int8.onnx",
-            "decoder.int8.onnx",
-            "joiner.int8.onnx",
-            "tokens.txt",
-            "bpe.vocab",
-        ] {
-            std::fs::write(sdir.join(f), b"synthetic").unwrap();
-        }
-        let sstt = SttSettings {
-            local_provider: LocalSttProvider::Nvidia,
-            parakeet_model: "parakeet-tdt-0.6b-v3".into(),
-            language: "en".into(),
-            ..Default::default()
-        };
-        // Seed a resolvable sherpa model dir via the registry layout.
-        let model_dir = stt::fake_install(root.path(), "parakeet-tdt-0.6b-v3");
-        std::fs::write(model_dir.join("bpe.vocab"), b"synthetic").unwrap();
-        let base = stt_primary_id(&sstt, root.path());
-        // Dictionary edit changes effective hotwords → must move.
-        // Typed table is authoritative (settings JSON words are not).
-        writer.upsert_word("zymurgy", "test-node").unwrap();
-        let changed = stt_primary_id(&sstt, root.path());
-        assert_ne!(
-            base, changed,
-            "sherpa hotwords edit did not move fingerprint"
-        );
-        drop_servers(root.path());
-    }
-
-    #[test]
-    fn stop_between_submit_and_launch_aborts_via_admission() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port = free_port();
-        let gen_old = server_generation();
-        // Warmup submitted with gen_old, blocked before admission.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<(), String>>();
-        let data = root.path().to_path_buf();
-        crate::runtime::submit("stt-warmup", move || {
-            let _ = entered_tx.send(());
-            // Barrier: let the test Stop while we are queued.
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(5));
-            let out = ensure_server(
-                &data,
-                "whisper",
-                "queued".into(),
-                port,
-                || {
-                    let mut cmd = Command::new("python3");
-                    cmd.arg("-c")
-                        .arg(
-                            "import socket,sys,time\n\
-                             s=socket.socket()\n\
-                             s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                             s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                             s.listen(8)\n\
-                             time.sleep(30)",
-                        )
-                        .arg(port.to_string())
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
-                    kill_on_parent_death(&mut cmd);
-                    cmd.spawn().map_err(|e| e.to_string())
-                },
-                || Ok(()),
-                Some(gen_old),
-                ActiveDefer::Never,
-                None,
-            );
-            let _ = done_tx.send(out);
-        })
-        .unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        // Explicit Stop bumps generation while warmup is queued.
-        drop_servers(root.path());
-        let gen_new = server_generation();
-        assert_ne!(gen_old, gen_new);
-        proceed_tx.send(()).unwrap();
-        let out = done_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        assert!(out.is_err(), "queued startup survived Stop: {out:?}");
-        assert!(!port_open(port), "queued startup resurrected after Stop");
-        assert!(servers().lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn capture_beginning_during_reconciliation_survives() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Seed Store with a valid whisper config (synthetic model).
-        stt::fake_install(root.path(), "tiny");
-        let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.local_provider = LocalSttProvider::OpenAi;
-        settings.stt.whisper_model = "tiny".into();
-        settings.stt.language = "en".into();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        // Start old server (authority) on a private port.
-        let old_port = free_port();
-        let old_pid = spawn_owned(root.path(), "whisper", "old", old_port).unwrap();
-        assert!(port_open(old_port));
-        // Switch Store to a new port (fingerprint moves) but do not
-        // reconcile yet. Reconciliation's long probe will block on a
-        // barrier so the test can begin capture mid-reconcile.
-        let new_port = free_port();
-        {
-            let mut settings = writer.load_settings();
-            settings.stt.server_port = new_port.to_string();
-            writer.save_settings(&settings).unwrap();
-        }
-        // Fake whisper pack for the new port (respects --host/--port,
-        // answers `/load` so reconcile never blocks on HTTP).
-        install_fake_whisper_http(root.path());
-        let (probe_tx, probe_rx) = mpsc::channel::<()>();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let data = root.path().to_path_buf();
-        std::thread::spawn(move || {
-            // Real reconciliation path (authority, coordinated admission).
-            let reader = crate::store::Store::open(&data.join("state.db")).unwrap();
-            let stt = reader.load_settings().stt;
-            let _ = probe_tx.send(());
-            let out = reconcile_servers(&stt, &data, None);
-            let _ = done_tx.send(out);
-            let _ = release_rx.recv_timeout(Duration::from_secs(5));
-        });
-        probe_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        // Begin capture during reconciliation via the real press path
-        // (re-reads Store inside admission, increments ACTIVE, captures
-        // the new generation). Uses the already-new Store settings.
-        let stt_param = writer.load_settings().stt;
-        begin_utterance(stt_param, false, root.path(), 0);
-        assert!(has_live(), "capture did not arm during reconcile");
-        assert!(active_count() >= 1);
-        // Let reconciliation finish, then verify the accepted capture
-        // survived (LIVE still armed, no mid-utterance kill).
-        release_tx.send(()).unwrap();
-        let out = done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        // Reconciliation may have deferred (saw our capture) or applied
-        // (saw idle before we armed). Either way the accepted capture
-        // must survive: LIVE armed, old server gone-or-replaced safely,
-        // no unrelated kills.
-        assert!(has_live(), "accepted capture did not survive reconcile");
-        match out {
-            Ok(deferred) => {
-                if !deferred {
-                    // Applied: old must be gone (single-server rule).
-                    wait_gone(old_pid);
-                    assert!(proc_gone(old_pid));
-                }
-            }
-            Err(e) => panic!("reconcile failed: {e}"),
-        }
-        // Cleanup via the real cancel path (decrements ACTIVE).
-        let (cancel_tx, cancel_rx) = mpsc::channel::<()>();
-        cancel_utterance(move || {
-            let _ = cancel_tx.send(());
-        });
-        cancel_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(!has_live());
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
     }
 
     /// Seed an isolated Store with a resolvable whisper-tiny config
@@ -9893,2591 +5172,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
     }
 
-    /// Startable synthetic whisper HTTP server (answers `/load` like the
-    /// real binary), so a test can observe an actual launch when
-    /// protection is (temporarily) removed. Respects `--host`/`--port`.
-    fn install_fake_whisper_http(root: &Path) {
-        stt::fake_install_with_script(
-            root,
-            "whisper-cpu",
-            Some((
-                "whisper-server",
-                "#!/usr/bin/python3\nimport sys\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nhost=sys.argv[sys.argv.index('--host')+1]\nport=int(sys.argv[sys.argv.index('--port')+1])\nclass H(BaseHTTPRequestHandler):\n    def log_message(self,*a):\n        pass\n    def do_POST(self):\n        n=int(self.headers.get('Content-Length','0'))\n        self.rfile.read(n)\n        body=b'{\"status\":\"ok\"}'\n        self.send_response(200)\n        self.send_header('Content-Length',str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\nThreadingHTTPServer((host,port),H).serve_forever()\n",
-            )),
-        );
-    }
-
-    /// Synthetic listener like `spawn_owned`, but reaching startup
-    /// admission with an explicit caller-chosen policy instead of
-    /// authority. Panicking spawn/probe prove nothing launches.
-    #[allow(clippy::too_many_arguments)]
-    fn park_warmup(
-        data_dir: PathBuf,
-        name: String,
-        key: String,
-        port: u16,
-        gen_at_submit: u64,
-        defer: ActiveDefer,
-        entered_tx: mpsc::Sender<()>,
-        proceed_rx: mpsc::Receiver<()>,
-        done_tx: mpsc::Sender<Result<(), String>>,
-    ) {
-        crate::runtime::submit("stt-warmup", move || {
-            let _ = entered_tx.send(());
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(10));
-            let out = ensure_server(
-                &data_dir,
-                &name,
-                key,
-                port,
-                || panic!("stale warmup must not spawn"),
-                || panic!("stale warmup must not probe"),
-                Some(gen_at_submit),
-                defer,
-                // Parked-work helper: generation/ownership admission is
-                // what these tests exercise, not snapshot identity.
-                None,
-            );
-            let _ = done_tx.send(out);
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn stale_startup_warmup_defers_during_recording() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Spanish successor records while an old English startup warmup
-        // is still queued: the ownerless warmup must defer (the same
-        // `IfAnyActive` policy `ensure_for_plan_at_gen(None)` maps to)
-        // rather than killing the recording's server.
-        let mut settings = writer.load_settings();
-        settings.stt.language = "es".into();
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        begin_utterance(stt, false, root.path(), 0);
-        assert!(has_live());
-        assert_eq!(active_count(), 1);
-        let port_s = free_port();
-        let pid_s = spawn_owned(root.path(), "whisper", "es-server", port_s).unwrap();
-        assert!(port_open(port_s));
-        // No bump happened anywhere (fresh spawns, no stops), so the
-        // generation check cannot save us: only the idle policy can.
-        let gen_now = server_generation();
-        let port_q = free_port();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<(), String>>();
-        park_warmup(
-            root.path().to_path_buf(),
-            "sherpa-stale".to_string(),
-            "old-en".to_string(),
-            port_q,
-            gen_now,
-            ActiveDefer::IfAnyActive,
-            entered_tx,
-            proceed_rx,
-            done_tx,
-        );
-        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        proceed_tx.send(()).unwrap();
-        let out = done_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        let err = out.unwrap_err();
-        assert!(
-            err.starts_with("deferred:"),
-            "startup warmup did not defer: {err:?}"
-        );
-        assert!(has_live(), "recording did not survive queued startup");
-        assert_eq!(active_count(), 1);
-        assert!(port_open(port_s), "recording lost its server");
-        assert!(!proc_gone(pid_s));
-        assert!(!port_open(port_q), "stale startup installed itself");
-        cancel_and_drain();
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-        wait_gone(pid_s);
-    }
-
-    #[test]
-    fn cancelled_press_warmup_cannot_kill_newer_server() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // English recording owns its warmup; park that warmup before
-        // admission, then cancel the recording (revoking ownership
-        // without moving generation).
-        let stt_en = writer.load_settings().stt;
-        begin_utterance(stt_en, false, root.path(), 0);
-        let owner_en = last_admitted_id();
-        assert_ne!(owner_en, 0);
-        assert_eq!(active_count(), 1);
-        let gen_en = server_generation();
-        let port_q = free_port();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<(), String>>();
-        park_warmup(
-            root.path().to_path_buf(),
-            "sherpa-stale".to_string(),
-            "old-en".to_string(),
-            port_q,
-            gen_en,
-            ActiveDefer::Owned(owner_en, STOP_EPOCH.load(Ordering::Acquire)),
-            entered_tx,
-            proceed_rx,
-            done_tx,
-        );
-        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        cancel_and_drain();
-        assert!(!has_live());
-        assert_eq!(active_count(), 0);
-        // Spanish successor records and readies its own server while the
-        // cancelled warmup is still queued.
-        let mut settings = writer.load_settings();
-        settings.stt.language = "es".into();
-        writer.save_settings(&settings).unwrap();
-        let stt_es = writer.load_settings().stt;
-        begin_utterance(stt_es, false, root.path(), 0);
-        let owner_es = last_admitted_id();
-        assert_ne!(owner_es, owner_en);
-        assert!(has_live());
-        assert_eq!(active_count(), 1);
-        let port_s = free_port();
-        let pid_s = spawn_owned(root.path(), "whisper", "es-server", port_s).unwrap();
-        assert!(port_open(port_s));
-        // Resume the cancelled warmup: generation never moved, so only
-        // ownership revocation can stop it from killing the Spanish
-        // server and installing the stale English one.
-        proceed_tx.send(()).unwrap();
-        let out = done_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        assert!(out.is_err(), "cancelled warmup was not rejected");
-        assert!(has_live(), "successor capture did not survive");
-        assert!(port_open(port_s), "successor lost its server");
-        assert!(!proc_gone(pid_s));
-        assert!(!port_open(port_q), "cancelled warmup installed itself");
-        cancel_and_drain();
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-        wait_gone(pid_s);
-    }
-
-    #[test]
-    fn reconcile_settles_after_stop_without_resurrection() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Startable synthetic whisper HTTP server (answers `/load`).
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        // First observation warms the new config normally.
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Park the next reconciliation between its outer idle check and
-        // startup admission, then Stop while it is parked there.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let data = root.path().to_path_buf();
-        let stt_next = stt.clone();
-        std::thread::spawn(move || {
-            let out = reconcile_servers(&stt_next, &data, None);
-            let _ = done_tx.send(out);
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        assert!(!port_open(port_a));
-        proceed_tx.send(()).unwrap();
-        // The queued start observes the newer Stop and settles instead
-        // of resurrecting: applied, but nothing launched.
-        let settled = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(!settled);
-        assert!(
-            !port_open(port_a),
-            "queued reconcile resurrected after Stop"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        // Later ticks for the same fingerprint settle too (no resurrection
-        // postponed to the next poll).
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(!port_open(port_a));
-        assert!(servers().lock().unwrap().is_empty());
-        // A deliberate later change still starts normally.
-        let port_b = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_new = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_new, root.path(), None).unwrap());
-        assert!(port_open(port_b));
-        let pid_b = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_b));
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        wait_gone(pid_b);
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn empty_stop_cancels_pending_startup_and_stays_cold() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Startable synthetic whisper HTTP server (answers `/load`).
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        // Nothing is running yet: park a first observation between its
-        // outer idle check and startup admission, then Stop while the
-        // map is still empty.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let data = root.path().to_path_buf();
-        let stt_next = stt.clone();
-        std::thread::spawn(move || {
-            let out = reconcile_servers(&stt_next, &data, None);
-            let _ = done_tx.send(out);
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        drop_servers(root.path());
-        proceed_tx.send(()).unwrap();
-        // The queued start observes the newer Stop (which moved the
-        // generation despite the empty map) and settles cold.
-        let settled = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(!settled);
-        assert!(!port_open(port_a), "empty-map Stop did not cancel startup");
-        assert!(servers().lock().unwrap().is_empty());
-        // Unchanged watcher ticks stay cold too.
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(!port_open(port_a));
-        assert!(servers().lock().unwrap().is_empty());
-        // A user press still starts normally through the real paths
-        // even while autostart stays suppressed: the press's own
-        // owner-bound warmup starts the current config's server (no
-        // synthetic stand-in, so no key conflict with the warmup).
-        let stt_press = writer.load_settings().stt;
-        begin_utterance(stt_press, false, root.path(), 0);
-        assert!(has_live());
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !port_open(port_a) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(port_open(port_a), "user press did not start its server");
-        let pid = servers().lock().unwrap()["whisper"].child.id();
-        cancel_and_drain();
-        drop_servers(root.path());
-        wait_gone(pid);
-        // A deliberate later change restarts autostart normally.
-        let port_b = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_new = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_new, root.path(), None).unwrap());
-        assert!(port_open(port_b));
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn stopped_config_restarts_after_newer_applied() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Configuration A starts through reconciliation.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_a, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Stop A: unchanged ticks stay cold.
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(!port_open(port_a));
-        assert!(!reconcile_servers(&stt_a, root.path(), None).unwrap());
-        assert!(!port_open(port_a));
-        // Configuration B is a deliberate new transition: it starts,
-        // and applying it expires A's Stop suppression.
-        let port_b = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_b = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_b, root.path(), None).unwrap());
-        assert!(port_open(port_b));
-        assert!(!port_open(port_a));
-        // Returning to A is deliberate again: it restarts even though A
-        // was stopped before B was ever applied.
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a2 = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_a2, root.path(), None).unwrap());
-        assert!(port_open(port_a), "return to A did not restart it");
-        let pid_a2 = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_a2));
-        assert!(!port_open(port_b), "B survived the return to A");
-        // Autostart off keeps the running server (no bounce); a fresh
-        // fingerprint move with autostart off stops it cold via the lazy
-        // path, and re-enabling autostart warms the current config.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        let stt_lazy = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_lazy, root.path(), None).unwrap());
-        assert!(
-            port_open(port_a),
-            "autostart-off tick bounced a running server"
-        );
-        let port_c = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_c.to_string();
-        writer.save_settings(&settings).unwrap();
-        // Loaded fresh like a synchronous direct caller: the snapshot
-        // trivially matches current truth.
-        let stt_cur = writer.load_settings().stt;
-        assert!(!reconcile_lazy_switch(&stt_cur, root.path(), None).unwrap());
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_c), "lazy switch warmed while autostart off");
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        let stt_re = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_re, root.path(), None).unwrap());
-        assert!(port_open(port_c), "re-enabled autostart did not warm C");
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn watcher_toggle_on_restarts_after_stop() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        // Watcher-style state, initialized from current settings exactly
-        // like the service spawn path.
-        let stt0 = writer.load_settings().stt;
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        let mut last_primary = stt_primary_id(&stt0, &data_dir);
-        let mut last_auto = stt0.auto_start_server;
-        // Start A, then Stop it: unchanged ticks stay cold.
-        let stt = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(!port_open(port_a));
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!port_open(port_a));
-        // Disable: the tick must observe the disabled state (not skip
-        // it) before we enable again.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto, "watcher did not observe the disable");
-        assert!(!port_open(port_a));
-        // Re-enable: the toggle itself is deliberate, so the current
-        // local configuration starts despite the earlier Stop.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(last_auto);
-        assert!(port_open(port_a), "toggle-on did not restart A");
-        let pid_on = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_on));
-        // Steady tick after that: reuse, no bounce.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        assert_eq!(
-            servers().lock().unwrap()["whisper"].child.id(),
-            pid_on,
-            "steady tick bounced the server"
-        );
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        wait_gone(pid_on);
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn remote_interlude_expires_stop_suppression() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Local A starts through reconciliation.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_a, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Stop A: unchanged ticks stay cold.
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(!port_open(port_a));
-        assert!(!reconcile_servers(&stt_a, root.path(), None).unwrap());
-        assert!(!port_open(port_a));
-        // Remote/self-hosted B needs no local process; applying it is
-        // still a deliberate transition that expires A's suppression.
-        let mut settings = writer.load_settings();
-        settings.stt.entries = vec![crate::settings::SttChainEntry {
-            id: "b".to_string(),
-            name: "remote-b".to_string(),
-            kind: crate::settings::SttEntryKind::Cloud,
-            enabled: true,
-            provider: "OpenAI".to_string(),
-            url: String::new(),
-            model: "whisper-1".to_string(),
-            api_key: "k".to_string(),
-            streaming: true,
-        }];
-        writer.save_settings(&settings).unwrap();
-        let stt_b = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_b, root.path(), None).unwrap());
-        assert!(!port_open(port_a));
-        assert!(servers().lock().unwrap().is_empty());
-        // Restoring local A is deliberate again: it starts even though A
-        // was stopped before B was ever applied.
-        let mut settings = writer.load_settings();
-        settings.stt.entries = stt_a.entries.clone();
-        writer.save_settings(&settings).unwrap();
-        let stt_a2 = writer.load_settings().stt;
-        assert!(!reconcile_servers(&stt_a2, root.path(), None).unwrap());
-        assert!(port_open(port_a), "return to A did not restart it");
-        let pid_a2 = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_a2));
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        wait_gone(pid_a2);
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn older_toggle_cannot_clear_newer_stop() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        clear_expiry_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Local A starts through reconciliation.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        // Watcher-style state, driven through the real tick: observe the
-        // boot state, then a genuine disable (recorded by the watcher
-        // for Stop ordering), so the parked toggle tick below is a
-        // re-enable of the same primary.
-        let stt_now = writer.load_settings().stt;
-        let mut last_primary = stt_primary_id(&stt_now, &data_dir);
-        let mut last_auto = true;
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto, "disable was not observed");
-        assert!(port_open(port_a), "disable bounced a running server");
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        // Park the older toggle tick at expiry entry, then Stop while it
-        // is parked there: the Stop reaps the original PID, closes the
-        // socket and records its authority.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        set_expiry_pause(entered_tx, proceed_rx);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                crate::service::stt_watcher_tick(
-                    &db_path,
-                    &data_dir,
-                    &mut last_primary,
-                    &mut last_auto,
-                );
-                let _ = done_tx.send(());
-            });
-            entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-            drop_servers(root.path());
-            wait_gone(pid_a);
-            assert!(proc_gone(pid_a));
-            assert!(!port_open(port_a));
-            proceed_tx.send(()).unwrap();
-            done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        });
-        // The older tick deferred without launching a replacement and
-        // without advancing bookkeeping: the toggle was never validly
-        // applied, so the last valid state (disabled) is preserved for
-        // fresh observations to retry against.
-        assert!(!last_auto, "revoked toggle must not advance bookkeeping");
-        assert!(!port_open(port_a), "older tick resurrected after Stop");
-        assert!(servers().lock().unwrap().is_empty());
-        // Subsequent unchanged ticks remain cold, re-refusing on the
-        // same grounds without ever marking the stale toggle applied.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto, "cold retry advanced bookkeeping");
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto, "cold retry advanced bookkeeping");
-        assert!(!port_open(port_a));
-        assert!(servers().lock().unwrap().is_empty());
-        // A genuinely later deliberate transition still starts: observe
-        // a disable (refreshing the ordering marker past the Stop),
-        // then enable, so the expiry observes no newer Stop.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!port_open(port_a));
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto);
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(last_auto);
-        assert!(port_open(port_a), "genuine later enable did not start A");
-        let pid_on = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_on));
-        clear_expiry_pause();
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        wait_gone(pid_on);
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn delayed_disable_tick_cannot_authorize_restart() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        clear_expiry_pause();
-        clear_note_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Local A starts through reconciliation.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt = writer.load_settings().stt;
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        let stt_now = writer.load_settings().stt;
-        let mut last_primary = stt_primary_id(&stt_now, &data_dir);
-        let mut last_auto = true;
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Disable, then park the older disabled tick at its marker update
-        // (it has already read auto=false): save enable and Stop while it
-        // is parked, then resume it.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        set_note_pause(entered_tx, proceed_rx);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                crate::service::stt_watcher_tick(
-                    &db_path,
-                    &data_dir,
-                    &mut last_primary,
-                    &mut last_auto,
-                );
-                let _ = done_tx.send(());
-            });
-            entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-            let mut settings = writer.load_settings();
-            settings.stt.auto_start_server = true;
-            writer.save_settings(&settings).unwrap();
-            drop_servers(root.path());
-            wait_gone(pid_a);
-            assert!(proc_gone(pid_a));
-            assert!(!port_open(port_a));
-            proceed_tx.send(()).unwrap();
-            done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        });
-        // The stale marker update kept the observation's authority, so
-        // the toggle observation settled without authorizing restart.
-        assert!(!last_auto, "stale disable tick mis-recorded state");
-        assert!(!port_open(port_a), "stale disable authorized restart");
-        assert!(servers().lock().unwrap().is_empty());
-        // Unchanged ticks stay cold.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!port_open(port_a));
-        // A genuinely later deliberate transition still starts: observe
-        // a fresh disable (marker past the Stop), then enable.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto);
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(last_auto);
-        assert!(port_open(port_a), "genuine later enable did not start A");
-        let pid_on = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_on));
-        clear_note_pause();
-        clear_expiry_pause();
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        wait_gone(pid_on);
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn torn_snapshot_tick_discards_without_authority() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_tick_snapshot_pause();
-        clear_note_pause();
-        clear_expiry_pause();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Local A starts through reconciliation.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        let stt = writer.load_settings().stt;
-        let mut last_primary = stt_primary_id(&stt, &data_dir);
-        let mut last_auto = true;
-        assert!(!reconcile_servers(&stt, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Disable through a real tick so the marker is genuinely fresh
-        // (no Stop can be newer than this observation yet).
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto);
-        assert!(port_open(port_a), "disable bounced a running server");
-        // Park the next (re-enable) tick between its witness capture and
-        // its settings reads, then Stop strictly inside that window: the
-        // tick must discard the torn snapshot instead of pairing the
-        // pre-window witness with post-window authority.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        set_tick_snapshot_pause(entered_tx, proceed_rx);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                crate::service::stt_watcher_tick(
-                    &db_path,
-                    &data_dir,
-                    &mut last_primary,
-                    &mut last_auto,
-                );
-                let _ = done_tx.send(());
-            });
-            entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-            drop_servers(root.path());
-            wait_gone(pid_a);
-            assert!(proc_gone(pid_a));
-            assert!(!port_open(port_a));
-            proceed_tx.send(()).unwrap();
-            done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        });
-        // Discarded: the toggle was neither applied nor settled, the
-        // recording-less server stays down, and no marker was touched —
-        // the next tick still sees a pending re-enable.
-        assert!(!last_auto, "torn tick applied or settled anything");
-        assert!(!port_open(port_a), "torn tick resurrected after Stop");
-        assert!(servers().lock().unwrap().is_empty());
-        // Retry with a clean window: the pending re-enable is observed
-        // against post-Stop authority and refuses again — deferred work
-        // preserves bookkeeping instead of marking stale toggles applied.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto, "refused toggle must not advance bookkeeping");
-        assert!(!port_open(port_a));
-        assert!(servers().lock().unwrap().is_empty());
-        // Unchanged ticks stay cold.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!port_open(port_a));
-        // A genuinely later deliberate transition still starts: fresh
-        // disable observation past the Stop, then enable.
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(!last_auto);
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(last_auto);
-        assert!(port_open(port_a), "genuine later enable did not start A");
-        let pid_on = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_on));
-        clear_tick_snapshot_pause();
-        clear_note_pause();
-        clear_expiry_pause();
-        clear_reconcile_ensure_pause();
-        drop_servers(root.path());
-        wait_gone(pid_on);
-        assert_eq!(active_count(), 0);
-    }
-
-    #[test]
-    fn stale_watcher_tick_cannot_launch() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Startable synthetic whisper HTTP server (answers `/load`).
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Configuration A starts through reconciliation on private port A.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a = writer.load_settings().stt;
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        assert!(!reconcile_servers(&stt_a, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Save configuration B (different port) and validate the
-        // observation exactly like the watcher tick does: witness,
-        // snapshot, revalidate. No transition may interleave here, so
-        // the witness is clean by construction.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let gen_valid = server_generation();
-        let stt_b = writer.load_settings().stt;
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "test setup raced control state"
-        );
-        // Attested exactly like the watcher tick: validated witness plus
-        // the observed snapshot's fingerprint, bound before parking.
-        let auth_b = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: stt_fingerprint(&stt_b, &data_dir),
-        };
-        // Park the validated B tick before its primary reconciliation
-        // call — the barrier the production seam cannot provide, forcing
-        // the vulnerable scheduling window deterministically.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        // The worker thread stays alive through assertions and cleanup,
-        // matching the production loop: a child must never observe its
-        // creating thread exit mid-test. Moved (not borrowed) channels:
-        // `Receiver` is `Send` but not `Sync`, so scoped borrows do not
-        // compile here.
-        let worker_data = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let _ = entered_tx.send(());
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(15));
-            let out = reconcile_servers(&stt_b, &worker_data, Some(auth_b));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        {
-            entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-            // Restore A and Stop while B is queued: the Stop reaps A,
-            // closes its socket and records newer authority.
-            let mut settings = writer.load_settings();
-            settings.stt.server_port = port_a.to_string();
-            writer.save_settings(&settings).unwrap();
-            drop_servers(root.path());
-            wait_gone(pid_a);
-            assert!(proc_gone(pid_a));
-            assert!(!port_open(port_a));
-            proceed_tx.send(()).unwrap();
-            // The queued B call observes the newer Stop (generation
-            // moved) and its superseded snapshot, and defers instead of
-            // launching B: applied is false in the deferred sense.
-            let deferred = done_rx
-                .recv_timeout(Duration::from_secs(25))
-                .unwrap()
-                .unwrap();
-            assert!(deferred, "stale queued tick was not deferred");
-            assert!(
-                servers().lock().unwrap().is_empty(),
-                "stale tick left a server behind"
-            );
-            assert!(!port_open(port_a), "port A changed under test");
-            assert!(!port_open(port_b), "stale tick launched B");
-            // Three unchanged watcher polls stay cold: the fingerprint is
-            // already settled on A, so they skip without touching anything.
-            let stt_cur = writer.load_settings().stt;
-            let mut last_primary = stt_primary_id(&stt_cur, &data_dir);
-            let mut last_auto = stt_cur.auto_start_server;
-            for _ in 0..3 {
-                crate::service::stt_watcher_tick(
-                    &db_path,
-                    &data_dir,
-                    &mut last_primary,
-                    &mut last_auto,
-                );
-                assert!(!port_open(port_a));
-                assert!(!port_open(port_b));
-                assert!(servers().lock().unwrap().is_empty());
-            }
-            // A genuinely later deliberate transition still starts
-            // normally through the real watcher path.
-            let port_c = free_port();
-            let mut settings = writer.load_settings();
-            settings.stt.server_port = port_c.to_string();
-            writer.save_settings(&settings).unwrap();
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(port_open(port_c), "deliberate transition did not start");
-            let pid_c = servers().lock().unwrap()["whisper"].child.id();
-            assert!(!proc_gone(pid_c));
-            drop_servers(root.path());
-            wait_gone(pid_c);
-            assert_eq!(active_count(), 0);
-            let _ = finished_tx.send(());
-        }
-        worker.join().expect("leftover worker thread panicked");
-        clear_reconcile_ensure_pause();
-    }
-
-    /// Queued work whose snapshot no longer matches current settings must
-    /// defer even when no control transition moved the generation: pure
-    /// settings saves bump nothing, so only the snapshot-freshness gate
-    /// can stop it from killing the right engine and launching stale one.
-    #[test]
-    fn superseded_snapshot_defers_without_bump() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Startable synthetic whisper HTTP server (answers `/load`).
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Configuration A starts through reconciliation on private port A.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a = writer.load_settings().stt;
-        let data_dir = root.path().to_path_buf();
-        assert!(!reconcile_servers(&stt_a, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Save configuration B (different port) with no Stop and no
-        // other bump anywhere: the generation check alone cannot save us.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let gen_valid = server_generation();
-        let stt_b = writer.load_settings().stt;
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "test setup raced control state"
-        );
-        let auth_b = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: stt_fingerprint(&stt_b, &data_dir),
-        };
-        // Park the superseded B call before its reconciliation, then
-        // restore A (save only — still no bump) and resume it.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        let worker = std::thread::spawn(move || {
-            let _ = entered_tx.send(());
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(15));
-            let out = reconcile_servers(&stt_b, &data_dir, Some(auth_b));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        proceed_tx.send(()).unwrap();
-        let deferred = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(deferred, "superseded snapshot was not deferred");
-        assert!(port_open(port_a), "stale call killed the right engine");
-        assert!(!proc_gone(pid_a));
-        assert!(
-            servers().lock().unwrap().len() == 1,
-            "stale call changed the server map"
-        );
-        assert!(!port_open(port_b), "stale call launched B");
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("leftover worker thread panicked");
-        clear_reconcile_ensure_pause();
-    }
-
-    /// A revoked outer observation must not clear another configuration's
-    /// Stop: the old B tick parks at outer suppression admission, C is
-    /// stopped (suppression C, generation N>S), B is restored by a pure
-    /// save (generation stays N — later deliberate intent for a fresh
-    /// observation, never authority for old B). Old B must defer with
-    /// suppression C and watcher bookkeeping A intact, and fresh
-    /// unchanged-B polls must then start B with no further change.
-    #[test]
-    fn revoked_outer_defers_for_later_deliberate_restore() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        // Owned A applied through the real watcher: last-applied is A.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let mut last_primary = String::new();
-        let mut last_auto = false;
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        assert!(last_auto);
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        let last_a = last_primary.clone();
-        // Save B; the worker tick validates it (witness S) and parks at
-        // outer suppression admission before touching any lock.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<(String, bool)>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_outer_pause(entered_tx, proceed_rx);
-        let worker_db = db_path.clone();
-        let worker_dir = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let mut wlast_p = last_a;
-            let mut wlast_a = true;
-            crate::service::stt_watcher_tick(&worker_db, &worker_dir, &mut wlast_p, &mut wlast_a);
-            let _ = done_tx.send((wlast_p, wlast_a));
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        // Stop C, then restore B with a pure save (no generation move).
-        let port_c = free_port();
-        assert_ne!(port_a, port_c);
-        assert_ne!(port_b, port_c);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_c.to_string();
-        writer.save_settings(&settings).unwrap();
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        let stt_c = writer.load_settings().stt;
-        let stop_c = stt_fingerprint(&stt_c, &data_dir);
-        assert!(!stop_c.is_empty());
-        let gen_stop = server_generation();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_stop,
-            "restore must not move generation (that is the point)"
-        );
-        proceed_tx.send(()).unwrap();
-        // Old B defers: no launch, suppression still C, bookkeeping A.
-        let (wlast_p, wlast_a) = done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        assert_eq!(
-            wlast_p, last_primary,
-            "revoked outer advanced watcher state"
-        );
-        assert!(wlast_a);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_c.as_str(),
-            "revoked outer cleared Stop C"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        assert_eq!(active_count(), 0);
-        // Fresh unchanged-B polls start B with no further change: the
-        // valid application expires the different-configuration Stop.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_b), "fresh B poll did not start B");
-        let pid_b = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_b));
-        assert!(STOPPED_FP.lock().unwrap().is_empty());
-        assert!(!port_open(port_c), "C resurrected");
-        for _ in 0..2 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(port_open(port_b));
-            assert!(!port_open(port_c));
-        }
-        drop_servers(root.path());
-        wait_gone(pid_b);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-    }
-
-    /// A revoked startup is not an application of B: the old B tick parks
-    /// after outer admission (which ran before Stop C), C is stopped,
-    /// B is restored by a pure save, and the old call must defer at
-    /// startup admission instead of settling — settling would record B
-    /// as applied without launching it and starve later polls. Fresh
-    /// unchanged-B polls then start B with no further change.
-    #[test]
-    fn revoked_startup_defers_for_later_deliberate_restore() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        // Owned A applied through the real watcher: last-applied is A.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let mut last_primary = String::new();
-        let mut last_auto = false;
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        assert!(last_auto);
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        let last_a = last_primary.clone();
-        // Save B; the worker tick validates it, passes outer admission,
-        // then parks immediately before startup admission acquires it.
-        // The main thread cannot act until the park signal, so outer
-        // admission strictly predates Stop C by construction.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<(String, bool)>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let worker_db = db_path.clone();
-        let worker_dir = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let mut wlast_p = last_a;
-            let mut wlast_a = true;
-            crate::service::stt_watcher_tick(&worker_db, &worker_dir, &mut wlast_p, &mut wlast_a);
-            let _ = done_tx.send((wlast_p, wlast_a));
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        // Stop C, then restore B with a pure save (no generation move).
-        let port_c = free_port();
-        assert_ne!(port_a, port_c);
-        assert_ne!(port_b, port_c);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_c.to_string();
-        writer.save_settings(&settings).unwrap();
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        let stt_c = writer.load_settings().stt;
-        let stop_c = stt_fingerprint(&stt_c, &data_dir);
-        assert!(!stop_c.is_empty());
-        let gen_stop = server_generation();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_stop,
-            "restore must not move generation (that is the point)"
-        );
-        proceed_tx.send(()).unwrap();
-        // Old B is rejected at startup admission and defers: Stop C
-        // survives (a different-target Stop never settles B), nothing
-        // launches, bookkeeping stays A.
-        let (wlast_p, wlast_a) = done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        assert_eq!(
-            wlast_p, last_primary,
-            "revoked startup settled watcher state"
-        );
-        assert!(wlast_a);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_c.as_str(),
-            "revoked startup disturbed Stop C"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        assert_eq!(active_count(), 0);
-        // Fresh unchanged-B polls start B with no further change.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_b), "fresh B poll did not start B");
-        let pid_b = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_b));
-        assert!(STOPPED_FP.lock().unwrap().is_empty());
-        assert!(!port_open(port_c), "C resurrected");
-        for _ in 0..2 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(port_open(port_b));
-            assert!(!port_open(port_c));
-        }
-        drop_servers(root.path());
-        wait_gone(pid_b);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-    }
-
-    /// Contrasting positive: when the Stop actually targets the snapshot,
-    /// a revoked startup settles cold — a fresh tick would settle
-    /// identically, so deferring would only cost a poll. Stop B after the
-    /// old B observation parks; the old call settles (bookkeeping
-    /// advances to B) and subsequent unchanged-B polls stay cold.
-    #[test]
-    fn revoked_startup_settles_when_stop_targets_snapshot() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        // Owned A, then deliberate B, both through the real watcher.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let mut last_primary = String::new();
-        let mut last_auto = false;
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        let last_a = last_primary.clone();
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_b), "deliberate B did not start");
-        let pid_b = servers().lock().unwrap()["whisper"].child.id();
-        let fp_b = last_primary.clone();
-        // Park a lagging A-bookkeeping tick observing current B at
-        // startup admission, then Stop B itself (suppression targets B).
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<(String, bool)>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let worker_db = db_path.clone();
-        let worker_dir = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let mut wlast_p = last_a;
-            let mut wlast_a = true;
-            crate::service::stt_watcher_tick(&worker_db, &worker_dir, &mut wlast_p, &mut wlast_a);
-            let _ = done_tx.send((wlast_p, wlast_a));
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        drop_servers(root.path());
-        wait_gone(pid_b);
-        assert!(proc_gone(pid_b));
-        assert!(!port_open(port_b));
-        proceed_tx.send(()).unwrap();
-        // The revoked call settles cold: Stop B suppresses B, so watcher
-        // state advances to B without launching anything. (Suppression
-        // records the full fingerprint with autostart flag; watcher
-        // bookkeeping tracks the primary id without it.)
-        let (wlast_p, wlast_a) = done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        assert_eq!(wlast_p, fp_b, "target-scoped Stop did not settle");
-        assert!(wlast_a);
-        let stop_b = stt_fingerprint(&writer.load_settings().stt, &data_dir);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_b.as_str(),
-            "Stop B record disturbed"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        assert!(!port_open(port_b));
-        assert_eq!(active_count(), 0);
-        // Unchanged-B polls stay cold: B is suppressed, never started.
-        for _ in 0..3 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(!port_open(port_a));
-            assert!(!port_open(port_b));
-            assert!(servers().lock().unwrap().is_empty());
-        }
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-    }
-
-    /// Settlement is one coherent admission: the old B startup parks
-    /// before classification, a newer Stop C lands first, B is restored
-    /// by a pure save, and the decision must combine only evidence from
-    /// a single control state. Stop-B evidence must never be combined
-    /// with post-Stop-C restored settings: old B defers with
-    /// bookkeeping A and suppression C intact, and fresh unchanged-B
-    /// polls then start B with no further change.
-    #[test]
-    fn settlement_admission_defers_when_newer_stop_wins() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        clear_reconcile_settle_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        // Owned A applied through the real watcher: last-applied is A.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let mut last_primary = String::new();
-        let mut last_auto = false;
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        assert!(last_auto);
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        let last_a = last_primary.clone();
-        // Save B; the worker tick validates it and parks immediately
-        // before startup admission (outer admission strictly predates
-        // everything below by construction).
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<(String, bool)>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let worker_db = db_path.clone();
-        let worker_dir = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let mut wlast_p = last_a;
-            let mut wlast_a = true;
-            crate::service::stt_watcher_tick(&worker_db, &worker_dir, &mut wlast_p, &mut wlast_a);
-            let _ = done_tx.send((wlast_p, wlast_a));
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        // Stop while settings are B (STOPPED_FP records B, reaping A),
-        // then pure-save C (no generation move) before resuming.
-        let (sentered_tx, sentered_rx) = mpsc::channel::<()>();
-        let (sproceed_tx, sproceed_rx) = mpsc::channel::<()>();
-        set_reconcile_settle_pause(sentered_tx, sproceed_rx);
-        let port_c = free_port();
-        assert_ne!(port_a, port_c);
-        assert_ne!(port_b, port_c);
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        let stop_b = stt_fingerprint(&writer.load_settings().stt, &data_dir);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_b.as_str(),
-            "first Stop did not record B"
-        );
-        let gen_stop_b = server_generation();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_c.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_stop_b,
-            "C save must not move generation"
-        );
-        proceed_tx.send(()).unwrap();
-        // Rejected startup parks at classification entry with live
-        // settings already C; the newer Stop C (with its empty-map
-        // control transition) lands strictly before the snapshot read.
-        sentered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        drop_servers(root.path());
-        assert!(server_generation() > gen_stop_b);
-        let stt_c = writer.load_settings().stt;
-        let stop_c = stt_fingerprint(&stt_c, &data_dir);
-        assert!(!stop_c.is_empty());
-        let gen_stop_c = server_generation();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_stop_c,
-            "restore must not move generation (that is the point)"
-        );
-        sproceed_tx.send(()).unwrap();
-        // Old B defers on the coherent snapshot: Stop C is the latest
-        // decision, so bookkeeping stays A and suppression stays C.
-        let (wlast_p, wlast_a) = done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        assert_eq!(
-            wlast_p, last_primary,
-            "mixed settlement advanced watcher state"
-        );
-        assert!(wlast_a);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_c.as_str(),
-            "mixed settlement disturbed Stop C"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        assert_eq!(active_count(), 0);
-        // Fresh unchanged-B polls start B with no further change; C
-        // never resurrects.
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_b), "fresh B poll did not start B");
-        let pid_b = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_b));
-        assert!(STOPPED_FP.lock().unwrap().is_empty());
-        assert!(!port_open(port_c), "C resurrected");
-        for _ in 0..2 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(port_open(port_b));
-            assert!(!port_open(port_c));
-        }
-        drop_servers(root.path());
-        wait_gone(pid_b);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        clear_reconcile_settle_pause();
-    }
-
-    /// Settlement wins first when it is genuinely coherent: same windows
-    /// as above, but the restore lands before classification with no
-    /// newer Stop after it, so Stop B still targets current B and the
-    /// old call settles cold. Later unchanged-B polls stay cold.
-    #[test]
-    fn settlement_admission_settles_coherent_restore() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        clear_reconcile_settle_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        // Owned A applied through the real watcher: last-applied is A.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let mut last_primary = String::new();
-        let mut last_auto = false;
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        assert!(last_auto);
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        let last_a = last_primary.clone();
-        // Save B; the worker tick validates it and parks immediately
-        // before startup admission.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<(String, bool)>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let worker_db = db_path.clone();
-        let worker_dir = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let mut wlast_p = last_a;
-            let mut wlast_a = true;
-            crate::service::stt_watcher_tick(&worker_db, &worker_dir, &mut wlast_p, &mut wlast_a);
-            let _ = done_tx.send((wlast_p, wlast_a));
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        // Stop while settings are B (STOPPED_FP records B, reaping A),
-        // then pure-save C (no generation move), exactly as above.
-        let (sentered_tx, sentered_rx) = mpsc::channel::<()>();
-        let (sproceed_tx, sproceed_rx) = mpsc::channel::<()>();
-        set_reconcile_settle_pause(sentered_tx, sproceed_rx);
-        let port_c = free_port();
-        assert_ne!(port_a, port_c);
-        assert_ne!(port_b, port_c);
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        let stop_b = stt_fingerprint(&writer.load_settings().stt, &data_dir);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_b.as_str(),
-            "first Stop did not record B"
-        );
-        let gen_stop_b = server_generation();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_c.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_stop_b,
-            "C save must not move generation"
-        );
-        proceed_tx.send(()).unwrap();
-        // Rejected startup parks at classification entry; the restore
-        // lands first with no newer Stop after it, so the snapshot is
-        // coherent (Stop B still targets current B) and settles cold.
-        sentered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_stop_b,
-            "restore must not move generation (that is the point)"
-        );
-        sproceed_tx.send(()).unwrap();
-        let (wlast_p, wlast_a) = done_rx.recv_timeout(Duration::from_secs(25)).unwrap();
-        let fp_b = stt_primary_id(&writer.load_settings().stt, &data_dir);
-        assert_eq!(wlast_p, fp_b, "coherent restore did not settle");
-        assert!(wlast_a);
-        let stop_b = stt_fingerprint(&writer.load_settings().stt, &data_dir);
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_b.as_str(),
-            "Stop B record disturbed"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        assert_eq!(active_count(), 0);
-        // The worker's tick advanced the shared watcher state to B, so
-        // subsequent unchanged-B polls skip cold: B stays suppressed,
-        // never started, C never resurrects.
-        last_primary = wlast_p;
-        last_auto = wlast_a;
-        for _ in 0..3 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(!port_open(port_a));
-            assert!(!port_open(port_b));
-            assert!(!port_open(port_c));
-            assert!(servers().lock().unwrap().is_empty());
-        }
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        clear_reconcile_settle_pause();
-    }
-
-    /// A queued lazy switch must yield to a cold start that committed
-    /// first: fresh spawns bump the generation precisely so parked
-    /// control decisions cannot miss them.
-    #[test]
-    fn queued_lazy_yields_to_fresh_cold_start() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let data_dir = root.path().to_path_buf();
-        // Nothing is running: capture authority, then park the lazy call
-        // before its admission. The observed identity is whatever is
-        // currently stored (nothing deliberate pending here); only the
-        // witness matters for the cold-start race below.
-        let gen_valid = server_generation();
-        let auth_lazy = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: current_fingerprint(&data_dir),
-        };
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        let worker = std::thread::spawn(move || {
-            let _ = entered_tx.send(());
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(15));
-            // Snapshot unused here: `Some` authority carries the attested
-            // identity; the parameter only serves legacy `None` calls.
-            let out = reconcile_lazy_switch(&SttSettings::default(), &data_dir, Some(auth_lazy));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        // Cold-start a fresh server while the lazy call is queued: the
-        // insert bumps the generation even though the map was empty.
-        let port_c = free_port();
-        let pid_c = spawn_owned(root.path(), "whisper", "cold", port_c).unwrap();
-        assert!(port_open(port_c));
-        proceed_tx.send(()).unwrap();
-        // The queued switch observes the newer spawn and defers instead
-        // of destroying the just-started server.
-        let deferred = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(deferred, "queued lazy switch did not defer");
-        assert!(port_open(port_c), "queued switch killed a fresh server");
-        assert!(!proc_gone(pid_c));
-        drop_servers(root.path());
-        wait_gone(pid_c);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("leftover worker thread panicked");
-    }
-
-    /// A queued lazy switch must not destroy the correct running server
-    /// when its observation was superseded by a pure settings save: an
-    /// unchanged control generation does not prove settings are current,
-    /// so the observed configuration identity travels with the witness
-    /// and is rechecked under admission before destroying anything.
-    #[test]
-    fn superseded_lazy_defers_without_bump() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Owned Whisper configuration A on a private port, autostart off
-        // (the lazy regime): start it directly so the map holds the
-        // exact entry a stale switch would reap.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let pid_a = spawn_owned(root.path(), "whisper", "a-server", port_a).unwrap();
-        assert!(port_open(port_a));
-        // Save configuration B (different port), still autostart off, and
-        // validate the observation exactly like the watcher tick does.
-        // No Stop, replace or start happens anywhere here: the
-        // generation check alone cannot save A.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let gen_valid = server_generation();
-        let stt_b = writer.load_settings().stt;
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "test setup raced control state"
-        );
-        let data_dir = root.path().to_path_buf();
-        let auth_b = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: stt_fingerprint(&stt_b, &data_dir),
-        };
-        // Park the superseded B observation before its admission, then
-        // restore A (save only — still no bump) and resume it.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        let worker_dir = data_dir.clone();
-        let worker = std::thread::spawn(move || {
-            let _ = entered_tx.send(());
-            let _ = proceed_rx.recv_timeout(Duration::from_secs(15));
-            let out = reconcile_lazy_switch(&stt_b, &worker_dir, Some(auth_b));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "restore must not move generation (that is the point)"
-        );
-        proceed_tx.send(()).unwrap();
-        let deferred = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(deferred, "superseded lazy switch was not deferred");
-        // Original A survives untouched: PID, listener, supervisor entry.
-        assert!(port_open(port_a), "stale switch killed the right engine");
-        assert!(!proc_gone(pid_a));
-        assert!(
-            servers()
-                .lock()
-                .unwrap()
-                .get("whisper")
-                .is_some_and(|s| s.ready),
-            "stale switch disturbed the supervisor map"
-        );
-        assert!(!port_open(port_b), "stale switch started B");
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        let _ = finished_tx.send(());
-        worker.join().expect("leftover worker thread panicked");
-        clear_reconcile_ensure_pause();
-    }
-
-    /// Queued autostart work parked strictly between the final freshness
-    /// comparison and startup admission's lock must still reject a
-    /// superseded snapshot at the mutation admission itself: the parked
-    /// call carries a stale B identity while only A is current, with no
-    /// generation move to trip the counter check.
-    #[test]
-    fn stale_ensure_aborts_at_mutation_admission() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Owned configuration A on a private port, autostart on.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let data_dir = root.path().to_path_buf();
-        let pid_a = spawn_owned(root.path(), "whisper", "a-server", port_a).unwrap();
-        assert!(port_open(port_a));
-        // Save configuration B (different port, autostart on) and mirror
-        // the watcher observation: validated witness plus attested
-        // snapshot identity, bound before parking.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let gen_valid = server_generation();
-        let stt_b = writer.load_settings().stt;
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "test setup raced control state"
-        );
-        let auth_b = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: stt_fingerprint(&stt_b, &data_dir),
-        };
-        // Park after the final freshness comparison (hook sits
-        // post-recheck), then restore A with a pure save. Channels are
-        // created inline below; the hook is armed first so the worker
-        // deterministically parks there.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_ensure_pause(entered_tx, proceed_rx);
-        let worker = std::thread::spawn(move || {
-            let out = reconcile_servers(&stt_b, &data_dir, Some(auth_b));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "restore must not move generation (that is the point)"
-        );
-        proceed_tx.send(()).unwrap();
-        // The mutation admission itself rejects the superseded snapshot:
-        // nothing is destroyed, spawned or replaced.
-        let deferred = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(deferred, "superseded startup was not rejected");
-        assert!(port_open(port_a), "original A did not survive");
-        assert!(!proc_gone(pid_a));
-        assert_eq!(
-            servers().lock().unwrap()["whisper"].child.id(),
-            pid_a,
-            "supervisor entry is not the original"
-        );
-        assert!(!port_open(port_b), "stale startup launched B");
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_ensure_pause();
-    }
-
-    /// A transition landing strictly between a queued call's arrival and
-    /// its outer admission must not authorize suppression mutation: the
-    /// parked call revalidates witness and freshness under admission.
-    #[test]
-    fn outer_admission_revalidates_before_clearing() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Owned configuration A on a private port, autostart on.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        assert!(!reconcile_servers(&writer.load_settings().stt, root.path(), None).unwrap());
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        // Save configuration B and validate the observation exactly like
-        // the watcher tick does, then park the call at outer admission.
-        let port_b = free_port();
-        assert_ne!(port_a, port_b);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let gen_valid = server_generation();
-        let stt_b = writer.load_settings().stt;
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "test setup raced control state"
-        );
-        let auth_b = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: stt_fingerprint(&stt_b, &data_dir),
-        };
-        // Channels are created inline below; the hook is armed first so
-        // the worker deterministically parks there.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_outer_pause(entered_tx, proceed_rx);
-        let worker_data = data_dir.clone();
-        let worker_stt = stt_b.clone();
-        let worker = std::thread::spawn(move || {
-            let out = reconcile_servers(&worker_stt, &worker_data, Some(auth_b));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        // Save C and Stop while queued: A is reaped, all ports close,
-        // and C's Stop record is the current suppression truth.
-        let port_c = free_port();
-        assert_ne!(port_b, port_c);
-        assert_ne!(port_a, port_c);
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_c.to_string();
-        writer.save_settings(&settings).unwrap();
-        drop_servers(root.path());
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a));
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        let stt_c = writer.load_settings().stt;
-        let stop_fp = stt_fingerprint(&stt_c, &data_dir);
-        assert!(!stop_fp.is_empty());
-        proceed_tx.send(()).unwrap();
-        // The queued B call revalidates under admission: witness mismatch
-        // (Stop bumped) and snapshot mismatch (Store holds C) both abort
-        // before any suppression mutation — C's Stop record survives.
-        let deferred = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(deferred, "stale outer call was not deferred");
-        assert_eq!(
-            STOPPED_FP.lock().unwrap().as_str(),
-            stop_fp.as_str(),
-            "stale outer call cleared a newer Stop"
-        );
-        assert!(servers().lock().unwrap().is_empty());
-        assert!(!port_open(port_a));
-        assert!(!port_open(port_b));
-        assert!(!port_open(port_c));
-        // Three unchanged watcher polls stay cold: C was never applied,
-        // so the fingerprint is settled on C and suppression holds.
-        let mut last_primary = stt_primary_id(&stt_c, &data_dir);
-        let mut last_auto = stt_c.auto_start_server;
-        for _ in 0..3 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(!port_open(port_a));
-            assert!(!port_open(port_b));
-            assert!(!port_open(port_c));
-            assert!(servers().lock().unwrap().is_empty());
-        }
-        // A genuinely later deliberate transition still starts normally.
-        let port_d = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_d.to_string();
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_d), "deliberate transition did not start");
-        let pid_d = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_d));
-        drop_servers(root.path());
-        wait_gone(pid_d);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_outer_pause();
-        clear_reconcile_ensure_pause();
-    }
-
-    /// A transition landing strictly between a queued leaving call's
-    /// arrival and its destruction admission must not authorize the
-    /// destroy: current truth is recomputed under the holding, so a
-    /// superseded cloud snapshot defers with the original local server
-    /// untouched even though no generation moved.
-    #[test]
-    fn superseded_leaving_defers_preserving_current() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        clear_reconcile_leaving_pause();
-        clear_reconcile_ensure_pause();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        install_fake_whisper_http(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        // Owned local configuration A on a private port.
-        let port_a = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let data_dir = root.path().to_path_buf();
-        let db_path = root.path().join("state.db");
-        let pid_a = spawn_owned(root.path(), "whisper", "a-server", port_a).unwrap();
-        assert!(port_open(port_a));
-        // Cloud-primary B validated like a watcher observation (witness,
-        // snapshot, stability — no transition may interleave here).
-        use crate::settings::{SttChainEntry, SttEntryKind};
-        let mut settings = writer.load_settings();
-        settings.stt.entries = vec![SttChainEntry {
-            id: "b".into(),
-            name: "remote-b".into(),
-            kind: SttEntryKind::Cloud,
-            enabled: true,
-            provider: "OpenAI".into(),
-            url: String::new(),
-            model: "whisper-1".into(),
-            api_key: "k".into(),
-            streaming: true,
-        }];
-        writer.save_settings(&settings).unwrap();
-        let gen_valid = server_generation();
-        let stt_b = writer.load_settings().stt;
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "test setup raced control state"
-        );
-        let auth_b = ReconcileAuthority {
-            witness: gen_valid,
-            snapshot_fp: stt_fingerprint(&stt_b, &data_dir),
-        };
-        // Park the superseded B call at destruction admission entry,
-        // then restore A with a pure save (no bump) and resume it.
-        // Channels are created inline below; the hook is armed first so
-        // the worker deterministically parks there.
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-        let (finished_tx, finished_rx) = mpsc::channel::<()>();
-        set_reconcile_leaving_pause(entered_tx, proceed_rx);
-        let worker_data = data_dir.clone();
-        let worker_stt = stt_b.clone();
-        let worker = std::thread::spawn(move || {
-            let out = reconcile_servers(&worker_stt, &worker_data, Some(auth_b));
-            let _ = done_tx.send(out);
-            let _ = finished_rx.recv_timeout(Duration::from_secs(15));
-        });
-        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.server_port = port_a.to_string();
-        settings.stt.entries = crate::settings::SttSettings::default().entries;
-        writer.save_settings(&settings).unwrap();
-        assert_eq!(
-            server_generation(),
-            gen_valid,
-            "restore must not move generation (that is the point)"
-        );
-        proceed_tx.send(()).unwrap();
-        let deferred = done_rx
-            .recv_timeout(Duration::from_secs(25))
-            .unwrap()
-            .unwrap();
-        assert!(deferred, "superseded leaving call was not deferred");
-        // Original A survives untouched: PID, listener, supervisor entry.
-        assert!(port_open(port_a), "stale leaving killed the right engine");
-        assert!(!proc_gone(pid_a));
-        assert_eq!(
-            servers().lock().unwrap()["whisper"].child.id(),
-            pid_a,
-            "supervisor entry is not the original"
-        );
-        assert_eq!(active_count(), 0);
-        // Unchanged watcher polls keep A running: last already matches.
-        let stt_cur = writer.load_settings().stt;
-        let mut last_primary = stt_primary_id(&stt_cur, &data_dir);
-        let mut last_auto = stt_cur.auto_start_server;
-        for _ in 0..3 {
-            crate::service::stt_watcher_tick(
-                &db_path,
-                &data_dir,
-                &mut last_primary,
-                &mut last_auto,
-            );
-            assert!(port_open(port_a), "steady poll disturbed A");
-        }
-        // A genuinely later deliberate transition still starts normally.
-        let port_d = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port_d.to_string();
-        writer.save_settings(&settings).unwrap();
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_d), "deliberate transition did not start");
-        let pid_d = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!proc_gone(pid_d));
-        assert!(!port_open(port_a), "replaced A was not reaped");
-        drop_servers(root.path());
-        wait_gone(pid_d);
-        assert_eq!(active_count(), 0);
-        let _ = finished_tx.send(());
-        worker.join().expect("worker thread panicked");
-        clear_reconcile_leaving_pause();
-        clear_reconcile_ensure_pause();
-    }
-
-    #[test]
-    fn lazy_switch_cannot_kill_admitted_capture() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        // Admitted first: a live capture defers the switch and its
-        // server survives, through the real press path.
-        {
-            let root = tempfile::tempdir().unwrap();
-            drop_servers(root.path());
-            let writer = seed_whisper_tiny(root.path());
-            let port = free_port();
-            let pid = spawn_owned(root.path(), "whisper", "old", port).unwrap();
-            let stt_param = writer.load_settings().stt;
-            begin_utterance(stt_param, false, root.path(), 0);
-            assert!(has_live());
-            assert_eq!(active_count(), 1);
-            // Defers on the admitted capture before reaching identity;
-            // any snapshot deliberates identically here.
-            let stt_idle = writer.load_settings().stt;
-            let deferred = reconcile_lazy_switch(&stt_idle, root.path(), None).unwrap();
-            assert!(deferred, "switch destroyed an admitted capture");
-            assert!(has_live());
-            assert!(port_open(port), "admitted capture lost its server");
-            assert!(!proc_gone(pid));
-            cancel_and_drain();
-            assert!(!has_live());
-            assert_eq!(active_count(), 0);
-            drop_servers(root.path());
-            wait_gone(pid);
-        }
-        // Destruction requires admission: with START_LOCK held by the
-        // test, a concurrent switch cannot complete its check+destroy.
-        {
-            let root = tempfile::tempdir().unwrap();
-            drop_servers(root.path());
-            let port = free_port();
-            let pid = spawn_owned(root.path(), "whisper", "old", port).unwrap();
-            let (done_tx, done_rx) = mpsc::channel::<Result<bool, String>>();
-            let data = root.path().to_path_buf();
-            // Loaded from the Store so the call deliberates on current
-            // settings once admitted.
-            let stt_lock = crate::store::Store::open(&root.path().join("state.db"))
-                .map(|s| s.load_settings().stt)
-                .unwrap_or_default();
-            let held = SERVER_START_LOCK.lock().unwrap();
-            std::thread::scope(|s| {
-                s.spawn(|| {
-                    let out = reconcile_lazy_switch(&stt_lock, &data, None);
-                    let _ = done_tx.send(out);
-                });
-                // The switch is parked on admission: nothing destroyed.
-                assert!(
-                    done_rx.recv_timeout(Duration::from_millis(300)).is_err(),
-                    "switch slipped destruction past held admission"
-                );
-                assert!(port_open(port));
-                assert!(!proc_gone(pid));
-                drop(held);
-            });
-            let out = done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            assert!(!out.unwrap(), "idle switch should apply once admitted");
-            wait_gone(pid);
-            assert!(proc_gone(pid));
-        }
-        // True concurrency at the boundary, repeated: every interleaving
-        // satisfies the contract — either the capture wins (deferred,
-        // old server alive, LIVE armed) or the switch wins (applied, and
-        // the capture armed fresh afterwards with a balanced ACTIVE).
-        for _ in 0..6 {
-            let root = tempfile::tempdir().unwrap();
-            drop_servers(root.path());
-            let writer = seed_whisper_tiny(root.path());
-            let port = free_port();
-            let pid = spawn_owned(root.path(), "whisper", "old", port).unwrap();
-            let foreign = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let foreign_port = foreign.local_addr().unwrap().port();
-            let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-            let data = root.path().to_path_buf();
-            let (lazy_tx, lazy_rx) = mpsc::channel::<Result<bool, String>>();
-            let (press_tx, press_rx) = mpsc::channel::<()>();
-            // Store read here is only a fallback: admission re-reads.
-            // The lazy side deliberately uses the same snapshot so both
-            // racers deliberate on current settings when admitted.
-            let stt_param = writer.load_settings().stt;
-            let stt_lazy = stt_param.clone();
-            let b1 = barrier.clone();
-            std::thread::spawn(move || {
-                b1.wait();
-                let out = reconcile_lazy_switch(&stt_lazy, &data, None);
-                let _ = lazy_tx.send(out);
-            });
-            let b2 = barrier.clone();
-            let data2 = root.path().to_path_buf();
-            std::thread::spawn(move || {
-                b2.wait();
-                begin_utterance(stt_param, false, &data2, 0);
-                let _ = press_tx.send(());
-            });
-            barrier.wait();
-            let switched = lazy_rx
-                .recv_timeout(Duration::from_secs(15))
-                .unwrap()
-                .unwrap();
-            press_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-            assert!(has_live(), "capture missing after boundary race");
-            assert_eq!(active_count(), 1);
-            if switched {
-                // Capture won: its server is untouched.
-                assert!(port_open(port), "winner capture lost its server");
-                assert!(!proc_gone(pid));
-            }
-            // Unrelated listeners are never adopted or killed.
-            assert!(port_open(foreign_port));
-            cancel_and_drain();
-            assert_eq!(active_count(), 0);
-            drop(foreign);
-            drop_servers(root.path());
-        }
-        assert_eq!(active_count(), 0);
-        assert!(!has_live());
-    }
-
-    #[test]
-    fn current_generation_replacement_completes() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        // Cross-engine: a valid same-generation Sherpa request replaces
-        // Whisper instead of invalidating itself.
-        let port_a = free_port();
-        let mut port_b = free_port();
-        while port_b == port_a {
-            port_b = free_port();
-        }
-        let pid_a = spawn_owned(root.path(), "whisper", "old-whisper", port_a).unwrap();
-        let gen_now = server_generation();
-        ensure_server(
-            root.path(),
-            "sherpa-online",
-            "new-sherpa".into(),
-            port_b,
-            || {
-                let mut cmd = Command::new("python3");
-                cmd.arg("-c")
-                    .arg(
-                        "import socket,sys,time\n\
-                         s=socket.socket()\n\
-                         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                         s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                         s.listen(8)\n\
-                         time.sleep(30)",
-                    )
-                    .arg(port_b.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                kill_on_parent_death(&mut cmd);
-                cmd.spawn().map_err(|e| e.to_string())
-            },
-            || Ok(()),
-            Some(gen_now),
-            ActiveDefer::Never,
-            None,
-        )
-        .expect("valid current-generation replacement must complete");
-        let pid_b = servers().lock().unwrap()["sherpa-online"].child.id();
-        wait_gone(pid_a);
-        assert!(proc_gone(pid_a), "previous engine survived replacement");
-        assert!(!port_open(port_a), "previous socket survived replacement");
-        assert!(port_open(port_b));
-        assert!(server_generation() > gen_now);
-        // Older queued work for the displaced engine stays rejected and
-        // never resurrects it over the replacement.
-        let stale = ensure_server(
-            root.path(),
-            "whisper",
-            "old-whisper".into(),
-            port_a,
-            || panic!("stale warmup must not spawn"),
-            || panic!("stale warmup must not probe"),
-            Some(gen_now),
-            ActiveDefer::Never,
-            None,
-        );
-        assert!(stale.is_err(), "stale request was not rejected");
-        assert!(!port_open(port_a));
-        assert!(port_open(port_b));
-        assert!(!proc_gone(pid_b));
-        // Same-engine key change (new port): same contract.
-        let mut port_c = free_port();
-        while port_c == port_a || port_c == port_b {
-            port_c = free_port();
-        }
-        let gen_now2 = server_generation();
-        ensure_server(
-            root.path(),
-            "sherpa-online",
-            "new-sherpa-moved".into(),
-            port_c,
-            || {
-                let mut cmd = Command::new("python3");
-                cmd.arg("-c")
-                    .arg(
-                        "import socket,sys,time\n\
-                         s=socket.socket()\n\
-                         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                         s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                         s.listen(8)\n\
-                         time.sleep(30)",
-                    )
-                    .arg(port_c.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                kill_on_parent_death(&mut cmd);
-                cmd.spawn().map_err(|e| e.to_string())
-            },
-            || Ok(()),
-            Some(gen_now2),
-            ActiveDefer::Never,
-            None,
-        )
-        .expect("valid same-engine replacement must complete");
-        let pid_c = servers().lock().unwrap()["sherpa-online"].child.id();
-        assert_ne!(pid_b, pid_c);
-        wait_gone(pid_b);
-        assert!(proc_gone(pid_b));
-        assert!(!port_open(port_b));
-        assert!(port_open(port_c));
-        let stale2 = ensure_server(
-            root.path(),
-            "sherpa-online",
-            "new-sherpa".into(),
-            port_b,
-            || panic!("stale warmup must not spawn"),
-            || panic!("stale warmup must not probe"),
-            Some(gen_now2),
-            ActiveDefer::Never,
-            None,
-        );
-        assert!(
-            stale2.is_err(),
-            "stale same-engine request was not rejected"
-        );
-        drop_servers(root.path());
-        wait_gone(pid_c);
-    }
-
-    #[test]
-    fn keep_warm_expiry_bumps_and_idle_tick_does_not() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let store = crate::store::Store::open(&root.path().join("state.db")).unwrap();
-        let mut settings = store.load_settings();
-        settings.stt.keep_warm = "1m".into();
-        store.save_settings(&settings).unwrap();
-        // Expired idle server: the tick stops it and advances the
-        // generation so queued warmups for it abort.
-        let port = free_port();
-        let pid = spawn_owned(root.path(), "whisper", "idle", port).unwrap();
-        {
-            let mut map = servers().lock().unwrap();
-            let s = map.get_mut("whisper").unwrap();
-            assert!(s.ready);
-            s.last_used = Instant::now() - Duration::from_secs(7200);
-        }
-        let gen_before = server_generation();
-        assert!(reap_expired_servers(root.path()));
-        assert!(
-            server_generation() > gen_before,
-            "expiry stopped a server without invalidating queued work"
-        );
-        wait_gone(pid);
-        assert!(proc_gone(pid));
-        assert!(!port_open(port));
-        // Non-expired server: no-op tick, generation preserved.
-        let port2 = free_port();
-        let pid2 = spawn_owned(root.path(), "whisper", "warm", port2).unwrap();
-        let gen_idle = server_generation();
-        assert!(!reap_expired_servers(root.path()));
-        assert_eq!(server_generation(), gen_idle, "idle tick moved generation");
-        assert!(port_open(port2));
-        assert!(!proc_gone(pid2));
-        // Keep-warm unset: early-out tick, generation preserved.
-        let mut settings = store.load_settings();
-        settings.stt.keep_warm = String::new();
-        store.save_settings(&settings).unwrap();
-        {
-            let mut map = servers().lock().unwrap();
-            map.get_mut("whisper").unwrap().last_used = Instant::now() - Duration::from_secs(7200);
-        }
-        assert!(!reap_expired_servers(root.path()));
-        assert_eq!(server_generation(), gen_idle, "unset tick moved generation");
-        assert!(port_open(port2));
-        drop_servers(root.path());
-        wait_gone(pid2);
-    }
-
     // ---- PR #11 round: audio ownership, Stop epoch, drift, press admission ----
-
-    /// Foreign listener that records whether any byte was ever sent to
-    /// it (bare TCP connects, like `port_open`, carry no audio).
-    fn foreign_recorder(root: &Path) -> (Child, u16, PathBuf) {
-        let ready = root.join("foreign.port");
-        let marker = root.join("foreign.got-bytes");
-        let child = Command::new("python3")
-            .args([
-                "-c",
-                "import socket,sys\n\
-                 s=socket.socket()\n\
-                 s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                 s.bind(('127.0.0.1',0))\n\
-                 s.listen(16)\n\
-                 open(sys.argv[1],'w').write(str(s.getsockname()[1]))\n\
-                 while True:\n\
-                 \x20c,_=s.accept()\n\
-                 \x20c.settimeout(1)\n\
-                 \x20try:\n\
-                 \x20\x20d=c.recv(1)\n\
-                 \x20except Exception:\n\
-                 \x20\x20d=b''\n\
-                 \x20if d:\n\
-                 \x20\x20open(sys.argv[2],'w').write('x')\n\
-                 \x20c.close()\n",
-            ])
-            .arg(&ready)
-            .arg(&marker)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let port = loop {
-            if let Ok(t) = std::fs::read_to_string(&ready)
-                && let Ok(p) = t.trim().parse::<u16>()
-            {
-                break p;
-            }
-            assert!(Instant::now() < deadline, "foreign fixture failed");
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        (child, port, marker)
-    }
 
     fn release_and_wait() {
         let (tx, rx) = mpsc::channel::<()>();
@@ -12487,296 +5182,125 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         rx.recv_timeout(Duration::from_secs(30)).unwrap();
     }
 
-    #[test]
-    fn foreign_listener_never_receives_local_audio() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let (mut foreign, port, marker) = foreign_recorder(root.path());
-        let net = ServerNet {
-            host: "127.0.0.1",
-            port_override: Some(port),
-        };
-        // Every local audio path (file engines, one-shot online, spec
-        // passes via `whisper_transcribe`) refuses a non-owned listener.
-        let audio = vec![0.1f32; 16_000];
-        for plan in [
-            Plan::WhisperHttp {
-                model_bin: root.path().join("m.bin"),
-                lang: "en".into(),
-            },
-            Plan::SherpaOffline {
-                model_dir: root.path().to_path_buf(),
-                lang: "en".into(),
-            },
-            Plan::SherpaOnline {
-                model_dir: root.path().to_path_buf(),
-            },
-            Plan::QwenHttp {
-                model_dir: root.path().to_path_buf(),
-                lang: "en".into(),
-            },
-            Plan::QwenStream {
-                model_dir: root.path().to_path_buf(),
-                lang: "en".into(),
-                vram: QwenVramSetting::Balanced,
-            },
-        ] {
-            let err = transcribe_blocking(&plan, &audio, &[], &net).unwrap_err();
-            assert!(err.contains("audio not sent"), "{err}");
-        }
-        assert!(whisper_transcribe(b"RIFF", None, port).is_err());
-        assert!(OnlineSession::open_owned(port, Duration::from_secs(1)).is_err());
-        assert!(QwenStreamSession::open(port, "en", None).is_err());
-        // Real press/release with whisper configured on the foreign port:
-        // ensure refuses the port and the release sends nothing.
-        let writer = seed_whisper_tiny(root.path());
-        install_fake_whisper_http(root.path());
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port.to_string();
-        settings.stt.vad_enabled = false;
-        settings.stt.spec_enabled = false;
-        writer.save_settings(&settings).unwrap();
-        begin_utterance(writer.load_settings().stt, false, root.path(), 0);
-        assert!(has_live());
-        crate::audio::tap_samples(&vec![2000i16; 16_000], 16_000);
-        release_and_wait();
-        // Socket-level evidence: the foreign process never saw a byte.
-        std::thread::sleep(Duration::from_millis(1200));
-        assert!(!marker.exists(), "audio reached a foreign listener");
-        assert!(!servers().lock().unwrap().contains_key("whisper"));
-        assert!(foreign.try_wait().unwrap().is_none(), "foreign was touched");
-        let _ = foreign.kill();
-        let _ = foreign.wait();
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-    }
-
-    #[test]
-    fn stop_mid_hold_release_does_not_relaunch() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        install_fake_whisper_http(root.path());
-        let port = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port.to_string();
-        writer.save_settings(&settings).unwrap();
-        // Press: the owner-bound warmup brings whisper up mid-hold.
-        begin_utterance(writer.load_settings().stt, false, root.path(), 0);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !port_open(port) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(port_open(port), "press warmup did not start whisper");
-        // Explicit Stop mid-hold, then release with zero audio.
-        drop_servers(root.path());
-        wait_port_closed(port);
-        release_and_wait();
-        assert!(!port_open(port), "release undid the Stop");
-        assert!(!servers().lock().unwrap().contains_key("whisper"));
-        // A press admitted after the Stop may start the engine again.
-        begin_utterance(writer.load_settings().stt, false, root.path(), 0);
-        release_and_wait();
-        assert!(port_open(port), "post-Stop press could not start");
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-        wait_port_closed(port);
-    }
-
-    /// Finding: press registered on GTK, Stop, then the pooled arm is
-    /// admitted: its warmup and release restarted Whisper mid-hold. The
-    /// epoch now comes from the ticket, not from admission.
-    #[test]
-    fn queued_press_admitted_after_stop_does_not_restart() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        install_fake_whisper_http(root.path());
-        let port = free_port();
-        let mut settings = writer.load_settings();
-        settings.stt.server_port = port.to_string();
-        writer.save_settings(&settings).unwrap();
-        let ticket = register_press();
-        drop_servers(root.path());
-        begin_utterance_for(ticket, writer.load_settings().stt, false, root.path(), 0);
-        assert!(has_live());
-        // Room for the (refused) warmup to have launched and listened.
-        std::thread::sleep(Duration::from_millis(1500));
-        assert!(!port_open(port), "warmup undid the Stop");
-        release_and_wait();
-        assert!(!port_open(port), "release undid the Stop");
-        assert!(!servers().lock().unwrap().contains_key("whisper"));
-        assert_eq!(active_count(), 0);
-        // A press registered after the Stop starts normally.
-        begin_utterance_for(
-            register_press(),
-            writer.load_settings().stt,
-            false,
-            root.path(),
-            0,
-        );
-        release_and_wait();
-        assert!(port_open(port), "post-Stop press could not start");
-        drop_servers(root.path());
-        wait_port_closed(port);
-    }
-
-    #[test]
-    fn restored_settings_reconcile_stray_press_server() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        install_fake_whisper_http(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = data_dir.join("state.db");
-        // A (lazy, cold) applied by the watcher.
-        let (port_a, port_b) = (free_port(), free_port());
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = false;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a = writer.load_settings().stt;
-        let mut last_primary = stt_primary_id(&stt_a, &data_dir);
-        let mut last_auto = false;
-        // Save B and warm it via a press before any watcher tick.
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_b = writer.load_settings().stt;
-        let plan_b = plan_for(&stt_b, &data_dir).unwrap();
-        ensure_for_plan(
-            &plan_b,
-            &data_dir,
-            stt_b.gpu_backend,
-            stt_b.sherpa_backend,
-            &server_net(&stt_b),
-        )
-        .unwrap();
-        assert!(port_open(port_b));
-        // Restore A before the watcher saw B.
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let net_a = server_net(&writer.load_settings().stt);
-        // B on its previous port is visible (Stop available), not hidden.
-        assert_eq!(
-            server_status(&data_dir, &net_a),
-            vec![("whisper".to_string(), true)]
-        );
-        // Unchanged settings, drifted instance: the tick stops B and
-        // leaves A cold (lazy).
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        wait_port_closed(port_b);
-        assert!(!port_open(port_b), "stray B stayed warm");
-        assert!(!port_open(port_a), "lazy A was warmed");
-        assert!(server_status(&data_dir, &net_a).is_empty());
-        // A server matching current settings is not drift: no churn.
-        let stt_a = writer.load_settings().stt;
-        ensure_for_plan(
-            &plan_for(&stt_a, &data_dir).unwrap(),
-            &data_dir,
-            stt_a.gpu_backend,
-            stt_a.sherpa_backend,
-            &net_a,
-        )
-        .unwrap();
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        assert!(!launch_drift(&stt_a, &data_dir));
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(port_open(port_a));
-        assert_eq!(servers().lock().unwrap()["whisper"].child.id(), pid_a);
-        drop_servers(root.path());
-        wait_gone(pid_a);
-    }
-
-    /// Finding: settings restored to a backend whose runtime pack is not
-    /// installed (CUDA) left CPU Whisper serving on the previous port.
-    #[test]
-    fn missing_runtime_stops_stale_server() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let _ = crate::runtime::init();
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let writer = seed_whisper_tiny(root.path());
-        install_fake_whisper_http(root.path());
-        let data_dir = root.path().to_path_buf();
-        let db_path = data_dir.join("state.db");
-        // CPU A, autostart, applied and running.
-        let (port_a, port_b) = (free_port(), free_port());
-        let mut settings = writer.load_settings();
-        settings.stt.auto_start_server = true;
-        settings.stt.gpu_backend = GpuBackendSetting::Cpu;
-        settings.stt.server_port = port_a.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_a = writer.load_settings().stt;
-        ensure_for_plan(
-            &plan_for(&stt_a, &data_dir).unwrap(),
-            &data_dir,
-            stt_a.gpu_backend,
-            stt_a.sherpa_backend,
-            &server_net(&stt_a),
-        )
-        .unwrap();
-        assert!(port_open(port_a));
-        let pid_a = servers().lock().unwrap()["whisper"].child.id();
-        let mut last_primary = stt_primary_id(&stt_a, &data_dir);
-        let mut last_auto = true;
-        // Restore B: CUDA (pack absent) on another port.
-        settings.stt.gpu_backend = GpuBackendSetting::Cuda;
-        settings.stt.server_port = port_b.to_string();
-        writer.save_settings(&settings).unwrap();
-        let stt_b = writer.load_settings().stt;
-        assert!(launch_drift(&stt_b, &data_dir), "stale A not drift");
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        wait_gone(pid_a);
-        assert!(!port_open(port_a), "stale CPU whisper kept serving");
-        // No port_b probe: a parallel test can bind the freed port; the
-        // empty registry already proves B never launched.
-        assert!(servers().lock().unwrap().is_empty());
-        // Nothing running: cold is not drift, later ticks are no-ops.
-        assert!(!launch_drift(&stt_b, &data_dir));
-        crate::service::stt_watcher_tick(&db_path, &data_dir, &mut last_primary, &mut last_auto);
-        assert!(servers().lock().unwrap().is_empty());
-        drop_servers(root.path());
-    }
-
     /// Release side of `end_utterance` minus `deliver` (which writes to
     /// the real data dir): take the published capture and finalize it.
     fn take_and_finish() -> Option<Result<Option<FinishedTranscript>, String>> {
         let sess = take_live_through(close_pending_presses())?;
         sess.stop.store(true, Ordering::Relaxed);
-        revoke_owner(sess.owner);
         audio::clear_recorder_if(&sess.recorder);
         sess.settled.store(true, Ordering::Relaxed);
-        let out = finish_session(sess, &[]);
-        active_dec();
-        Some(out)
+        Some(finish_session(sess, &[]))
+    }
+
+    /// Press, speak and release against the pretend engine of
+    /// `engine::tests`, which answers with what it was given.
+    fn dictate(
+        provider: LocalSttProvider,
+        id: &str,
+        words: &[&str],
+        during: impl FnOnce(),
+    ) -> Result<Option<String>, String> {
+        let _ = crate::runtime::init();
+        let root = tempfile::tempdir().unwrap();
+        stt::fake_install(root.path(), id);
+        let store = crate::store::Store::open(&root.path().join("state.db")).unwrap();
+        let mut settings = store.load_settings();
+        settings.stt.local_provider = provider;
+        settings.stt.parakeet_model = id.into();
+        settings.stt.whisper_model = id.into();
+        settings.stt.language = "es".into();
+        store.save_settings(&settings).unwrap();
+        begin_utterance(settings.stt, false, root.path(), 0);
+        crate::audio::tap_samples(&[2_000; 16_000], 16_000);
+        during();
+        let sess = take_live_through(close_pending_presses()).unwrap();
+        sess.stop.store(true, Ordering::Relaxed);
+        audio::clear_recorder_if(&sess.recorder);
+        sess.settled.store(true, Ordering::Relaxed);
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        finish_session(sess, &words).map(|out| out.map(|(text, ..)| text))
+    }
+
+    #[test]
+    fn local_models_run_on_the_engine() {
+        let _guard = serial();
+        let whisper = dictate(LocalSttProvider::OpenAi, "tiny", &["Aarón", "niri"], || {});
+        assert_eq!(
+            whisper.unwrap().unwrap(),
+            "ggml-tiny.bin 16000 es Aarón+niri"
+        );
+        // Told a wrong language this family writes nothing: it detects it.
+        let id = "parakeet-tdt-0.6b-v3";
+        let text = dictate(LocalSttProvider::Nvidia, id, &[], || {}).unwrap();
+        assert!(text.unwrap().ends_with(" 16000 auto"));
+    }
+
+    #[test]
+    fn a_streaming_model_writes_live_and_the_dictionary_gets_a_second_pass() {
+        let _guard = serial();
+        let model = stt::PARAKEET_MODELS.iter().find(|m| m.streaming).unwrap();
+        let live = dictate(LocalSttProvider::Nvidia, model.id, &[], || {});
+        assert_eq!(live.unwrap().unwrap(), "final 16000");
+        let spelled = dictate(LocalSttProvider::Nvidia, model.id, &["niri"], || {});
+        assert!(spelled.unwrap().unwrap().ends_with(" 16000 auto niri"));
+    }
+
+    /// Stop during a recording must not be undone by its release; the
+    /// next recording may start the engine again.
+    #[test]
+    fn stop_while_recording_keeps_the_engine_off() {
+        let _guard = serial();
+        for id in [
+            "tiny",
+            stt::PARAKEET_MODELS
+                .iter()
+                .find(|m| m.streaming)
+                .unwrap()
+                .id,
+        ] {
+            let provider = if id == "tiny" {
+                LocalSttProvider::OpenAi
+            } else {
+                LocalSttProvider::Nvidia
+            };
+            let error = dictate(provider, id, &[], || engine().stop()).unwrap_err();
+            assert_eq!(failure_tag(&error), "dictation.err.model", "{error}");
+            assert_eq!(engine().status().phase, engine::Phase::Off);
+            assert!(dictate(provider, id, &[], || {}).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn engine_target_is_the_first_local_model_that_can_run() {
+        use crate::settings::{SttChainEntry, SttEntryKind};
+        let data = tempfile::tempdir().unwrap();
+        let mut s = SttSettings {
+            whisper_model: "tiny".into(),
+            ..Default::default()
+        };
+        stt::fake_install(data.path(), "tiny");
+        assert_eq!(engine_target(&s, data.path()), None, "no engine yet");
+        stt::fake_install(data.path(), stt::ENGINE_PACK_ID);
+        let (spec, first) = engine_target(&s, data.path()).unwrap();
+        assert_eq!((spec.id, first), ("tiny", true));
+        s.entries.insert(
+            0,
+            SttChainEntry {
+                id: "cloud".into(),
+                name: "cloud".into(),
+                kind: SttEntryKind::Cloud,
+                enabled: true,
+                provider: "OpenAI".into(),
+                url: String::new(),
+                model: String::new(),
+                api_key: "k".into(),
+                streaming: false,
+            },
+        );
+        let (_, first) = engine_target(&s, data.path()).unwrap();
+        assert!(!first, "a fallback is not loaded ahead of time");
+        s.entries.pop();
+        assert_eq!(engine_target(&s, data.path()), None);
     }
 
     fn openai_text_reply(text: &str) -> String {
@@ -12795,7 +5319,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         let _guard = serial();
         let _ = crate::runtime::init();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         // Streaming primary that stalls the first handshake until told,
         // then refuses later (one-shot) connections outright.
         let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -12858,11 +5381,30 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         press.join().unwrap();
         assert!(!has_live());
         assert!(!crate::audio::recorder_armed());
-        assert_eq!(active_count(), 0);
     }
 
-    /// Whisper primary with a Stop since press (no whisper may start, so
-    /// any whisper decode fails) and an HTTP fallback on `fallback_port`.
+    /// No Stop count reaches it: an engine asked with it never starts.
+    const STOPPED_TICKET: u64 = u64::MAX;
+
+    fn pretend_spec(id: &'static str) -> engine::Spec {
+        engine::Spec {
+            id,
+            library: PathBuf::new(),
+            model: PathBuf::from(id),
+            cpu_only: true,
+        }
+    }
+
+    fn whisper_plan() -> Plan {
+        Plan::Local {
+            model: stt::find_model("tiny").unwrap(),
+            spec: pretend_spec("tiny"),
+            lang: "en".into(),
+        }
+    }
+
+    /// Whisper primary with a Stop since press (the engine may not start,
+    /// so any local decode fails) and an HTTP fallback on `fallback_port`.
     fn stopped_whisper_session(
         root: &Path,
         recorder: Arc<Mutex<Recorder>>,
@@ -12875,8 +5417,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
                 store: Mutex::new(crate::store::Store::open_memory().unwrap()),
                 stamp: None,
             }),
-            stop_epoch: STOP_EPOCH.load(Ordering::Acquire).wrapping_sub(1),
-            owner: 0,
+            engine_ticket: STOPPED_TICKET,
             recorder,
             stop: Arc::new(AtomicBool::new(true)),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -12884,10 +5425,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             result_rx: None,
             online_abort: None,
             whistle_rx: None,
-            plan: Plan::WhisperHttp {
-                model_bin: root.join("m.bin"),
-                lang: "en".into(),
-            },
+            plan: whisper_plan(),
             fallbacks: vec![(
                 "http".into(),
                 Plan::CloudOpenAiCompat {
@@ -12899,18 +5437,12 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             )],
             started: Instant::now(),
             data_dir: root.to_path_buf(),
-            backend: GpuBackendSetting::Cpu,
-            sherpa_backend: SherpaBackendSetting::Cpu,
             vad_enabled: false,
             vad_gate: 0.0,
             keep_audio: false,
             spec_overlap: 0,
             settled: Arc::new(AtomicBool::new(true)),
             release_delay_ms: 0,
-            net: ServerNet {
-                host: "127.0.0.1",
-                port_override: Some(free_port()),
-            },
         }
     }
 
@@ -13093,7 +5625,9 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
                 SpecConfig {
                     update_secs: 10.0,
                     overlap: 0,
-                    whisper_port: 9,
+                    engine: pretend_spec("tiny"),
+                    engine_ticket: STOPPED_TICKET,
+                    lang: "en".into(),
                 },
                 done,
                 Arc::new(AtomicBool::new(false)),
@@ -13114,7 +5648,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
     fn spec_tail_failure_falls_back_to_full_chain() {
         let _guard = serial();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let fallback_port = fallback.local_addr().unwrap().port();
         let fallback_hits = canned_http(fallback, openai_text_reply("full chain"));
@@ -13163,22 +5696,19 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             ..Default::default()
         };
         let audio = [0.1f32; 16_000];
-        let error = transcribe_again(&stt, root.path(), &audio, &[]).unwrap_err();
+        let error = transcribe_again(&stt, root.path(), &audio, &[], 0).unwrap_err();
         assert!(error.starts_with("down: "), "{error}");
         stt.entries.push(entry("up", good_port));
         assert_eq!(
-            transcribe_again(&stt, root.path(), &audio, &[]).unwrap(),
+            transcribe_again(&stt, root.path(), &audio, &[], 0).unwrap(),
             "second try"
         );
-        // The engine is free again for the next dictation.
-        assert!(EngineLease::acquire(false).is_ok());
     }
 
     #[test]
     fn a_failed_run_leaves_the_recording_for_a_retry() {
         let _guard = serial();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         let recorder = Arc::new(Mutex::new(Recorder::default()));
         {
             let mut r = recorder.lock().unwrap();
@@ -13204,7 +5734,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
     fn dictation_failures_report_a_localized_reason() {
         let _guard = serial();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         let session = |recorder: Recorder| {
             let (release, _) = mpsc::channel();
             let (_, done_rx) = mpsc::channel();
@@ -13265,7 +5794,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
     fn spec_release_before_first_tick_reaches_fallback() {
         let _guard = serial();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let fallback_port = fallback.local_addr().unwrap().port();
         let fallback_hits = canned_http(fallback, openai_text_reply("full chain"));
@@ -13288,7 +5816,9 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
                 SpecConfig {
                     update_secs: 10.0,
                     overlap: 0,
-                    whisper_port: free_port(),
+                    engine: pretend_spec("tiny"),
+                    engine_ticket: STOPPED_TICKET,
+                    lang: "en".into(),
                 },
                 spec_tx,
                 Arc::new(AtomicBool::new(true)),
@@ -13309,7 +5839,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         let _guard = serial();
         let _ = crate::runtime::init();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         let writer = seed_whisper_tiny(root.path());
         let (entered_tx, entered_rx) = mpsc::channel();
         let (proceed_tx, proceed_rx) = mpsc::channel();
@@ -13338,7 +5867,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         audio::tap_samples(&[42; 320], 16_000);
         let captured = recorder.lock().unwrap().len();
         cancel_and_drain();
-        assert_eq!(active_count(), 0);
         assert_eq!(captured, 320);
     }
 
@@ -13347,7 +5875,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         let _guard = serial();
         let _ = crate::runtime::init();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         let writer = seed_whisper_tiny(root.path());
         let stt = writer.load_settings().stt;
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
@@ -13372,73 +5899,10 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         // The released press never publishes or leaves capture armed.
         assert!(!has_live(), "released press published a live capture");
         assert!(!crate::audio::recorder_armed(), "capture left armed");
-        assert_eq!(active_count(), 0);
         // A later press is unaffected.
         begin_utterance(writer.load_settings().stt, false, root.path(), 0);
         assert!(has_live());
         cancel_and_drain();
-        assert_eq!(active_count(), 0);
-        drop_servers(root.path());
-    }
-
-    #[test]
-    fn startup_readiness_requires_owned_socket() {
-        let _guard = serial();
-        if !python_available() {
-            eprintln!("SKIP: python3 missing");
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
-        let port = free_port();
-        // A foreign process wins the port after the pre-spawn check; our
-        // child never listens. TCP-accept alone must not mean ready.
-        let foreign: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
-        let slot = foreign.clone();
-        let err = ensure_server(
-            root.path(),
-            "whisper",
-            "k".into(),
-            port,
-            move || {
-                let f = Command::new("python3")
-                    .args([
-                        "-c",
-                        "import socket,sys,time\n\
-                         s=socket.socket()\n\
-                         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n\
-                         s.bind(('127.0.0.1',int(sys.argv[1])))\n\
-                         s.listen(8)\n\
-                         time.sleep(20)",
-                    ])
-                    .arg(port.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .unwrap();
-                *slot.lock().unwrap() = Some(f);
-                let deadline = Instant::now() + Duration::from_secs(3);
-                while !port_open(port) && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Command::new("sleep")
-                    .arg("1")
-                    .spawn()
-                    .map_err(|e| e.to_string())
-            },
-            || panic!("foreign listener must not be probed"),
-            None,
-            ActiveDefer::Never,
-            None,
-        )
-        .unwrap_err();
-        assert!(err.contains("exited during startup"), "{err}");
-        assert!(!servers().lock().unwrap().contains_key("whisper"));
-        let mut f = foreign.lock().unwrap().take().unwrap();
-        assert!(f.try_wait().unwrap().is_none(), "foreign was touched");
-        let _ = f.kill();
-        let _ = f.wait();
     }
 
     /// Accepts on `listener`, answers each conn with `reply`, counts conns.
@@ -13673,7 +6137,6 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
         let _guard = serial();
         let _ = crate::runtime::init();
         let root = tempfile::tempdir().unwrap();
-        drop_servers(root.path());
         // Accepts every connection, holds it open, never answers.
         let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mute_port = mute.local_addr().unwrap().port();
@@ -13739,6 +6202,5 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
             .recv_timeout(bound)
             .expect("press stranded by stalled upgrade");
         assert!(!has_live());
-        assert_eq!(active_count(), 0);
     }
 }

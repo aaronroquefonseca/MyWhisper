@@ -21,10 +21,9 @@ mod worker;
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -35,6 +34,8 @@ pub use worker::{Text, main as worker_main};
 
 /// Hidden argument that makes the app binary the engine process.
 pub const WORKER_ARG: &str = "--engine-worker";
+/// Where the service mirrors [`Status`], in the state directory.
+pub const STATUS_FILE: &str = "engine.json";
 /// Error of work that Stop interrupted.
 pub const STOPPED: &str = "the speech engine was stopped";
 
@@ -79,6 +80,9 @@ pub struct Engine {
     /// Held while starting or replacing the process.
     changing: Mutex<()>,
     state: Mutex<State>,
+    /// Counts Stops. Changed under `state`; read without it, because the
+    /// key press that takes a ticket must never wait.
+    stops: AtomicU64,
     status_file: OnceLock<PathBuf>,
 }
 
@@ -91,7 +95,6 @@ struct State {
     used: Instant,
     /// Model to leave off until something asks for it.
     resting: Option<Spec>,
-    stops: u64,
     streams: u64,
 }
 
@@ -228,9 +231,9 @@ impl Engine {
                 device: None,
                 used: Instant::now(),
                 resting: None,
-                stops: 0,
                 streams: 0,
             }),
+            stops: AtomicU64::new(0),
             status_file: OnceLock::new(),
         }
     }
@@ -261,7 +264,7 @@ impl Engine {
 
     /// Permission to start the engine, valid until the next Stop.
     pub fn ticket(&self) -> u64 {
-        lock(&self.state).stops
+        self.stops.load(Ordering::SeqCst)
     }
 
     /// Load `spec` unless it is loaded. Blocks until it can transcribe.
@@ -272,7 +275,7 @@ impl Engine {
     /// Turn the engine off now, whatever it is doing, and free its memory.
     pub fn stop(&self) {
         let mut state = lock(&self.state);
-        state.stops += 1;
+        self.stops.fetch_add(1, Ordering::SeqCst);
         state.resting = state.spec.clone();
         if state.worker.is_some() {
             self.enter(&mut state, Phase::Stopping);
@@ -314,7 +317,7 @@ impl Engine {
             if state.worker.is_some() || state.resting.as_ref() == wanted {
                 return;
             }
-            state.stops
+            self.ticket()
         };
         if let Some(spec) = wanted
             && let Err(e) = self.load(spec, ticket)
@@ -333,7 +336,7 @@ impl Engine {
         let _changing = lock(&self.changing);
         {
             let state = lock(&self.state);
-            if state.stops != ticket {
+            if self.ticket() != ticket {
                 return Err(STOPPED.to_string());
             }
             if state.spec.as_ref() == Some(spec)
@@ -374,7 +377,7 @@ impl Engine {
         for &cpu_only in attempts {
             let worker = {
                 let mut state = lock(&self.state);
-                if state.stops != ticket {
+                if self.ticket() != ticket {
                     return Err(STOPPED.to_string());
                 }
                 state.spec = Some(spec.clone());
@@ -416,7 +419,7 @@ impl Engine {
             state.unload();
         }
         let mut state = lock(&self.state);
-        if state.stops != ticket {
+        if self.ticket() != ticket {
             return Err(STOPPED.to_string());
         }
         self.fail(&mut state, &error);
@@ -510,7 +513,11 @@ impl Stream<'_> {
 pub fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     ENGINE.get_or_init(|| {
+        #[cfg(test)]
+        return tests::pretend();
+        #[cfg(not(test))]
         Engine::new(|| {
+            use std::os::unix::process::CommandExt;
             let mut command = Command::new("/proc/self/exe");
             command.arg0("mywhisper-engine").arg(WORKER_ARG);
             command
