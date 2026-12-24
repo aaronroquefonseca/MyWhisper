@@ -58,6 +58,7 @@ jobs:
         working-directory: apps/linux
     outputs:
       tag: ${{ steps.candidate.outputs.tag }}
+      version: ${{ steps.candidate.outputs.version }}
       source-sha: ${{ steps.candidate.outputs.source-sha }}
     steps:
       - name: Native prerequisites
@@ -145,7 +146,7 @@ jobs:
           from pathlib import Path
           metadata = json.loads(Path('.release-candidate/release.json').read_text())
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f"tag={metadata['tag']}\nsource-sha={metadata['source_sha']}\n")
+              output.write(f"tag={metadata['tag']}\nversion={metadata['version']}\nsource-sha={metadata['source_sha']}\n")
           PY
           cp security-audit.json .release-candidate/security-audit.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -155,6 +156,30 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7
+
+  fedora:
+    needs: checks
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    uses: ./.github/workflows/fedora.yml
+    with:
+      ref: ${{ needs.checks.outputs.source-sha }}
+
+  # Separate from publish: a problem in Fedora must not hold back the release.
+  attach-fedora:
+    needs: [checks, publish, fedora]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: fedora-package
+          path: packages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.checks.outputs.tag }}
+        run: gh release upload "$RELEASE_TAG" packages/*.x86_64.rpm --repo "$GITHUB_REPOSITORY"
 
   publish:
     needs: checks
@@ -196,3 +221,14 @@ jobs:
             arguments+=(--latest)
           fi
           gh release create "$RELEASE_TAG" "mywhisper-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz" PKGBUILD SHA256SUMS security-audit.json release.json "${arguments[@]}"
+
+  aur:
+    needs: [checks, publish]
+    # Prereleases stay off the AUR.
+    if: ${{ !contains(needs.checks.outputs.tag, '-') }}
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ needs.checks.outputs.version }}
+      publish: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

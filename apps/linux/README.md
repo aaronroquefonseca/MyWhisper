@@ -115,17 +115,19 @@ smart); `toggle` starts and stops; `cancel` discards the dictation.
 
 ## Install
 
-Tagged versions ship binary tarballs on
-[GitHub Releases](https://github.com/aaronroquefonseca/MyWhisper/releases).
-The Arch script below fetches them with the GitHub CLI (`gh`, signed in).
-
-Arch (latest release), from a clone of this repository:
+Arch, from the [AUR](https://aur.archlinux.org/packages/mywhisper-bin):
 
 ```bash
-./apps/linux/packaging/arch/update.sh
+paru -S mywhisper-bin
+systemctl --user enable --now mywhisper.service
 ```
 
-Specific version:
+The package follows each stable release. Tagged versions also ship binary
+tarballs on
+[GitHub Releases](https://github.com/aaronroquefonseca/MyWhisper/releases).
+
+To install a specific version on Arch, use the script in a clone of this
+repository. It needs the GitHub CLI (`gh`, signed in):
 
 ```bash
 ./apps/linux/packaging/arch/update.sh 0.9.0

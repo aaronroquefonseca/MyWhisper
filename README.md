@@ -30,12 +30,12 @@ language, [request it](https://github.com/aaronroquefonseca/MyWhisper/issues).
 
 | Device | Download | Setup |
 | --- | --- | --- |
-| Linux (x86_64) | [Tarball](https://github.com/aaronroquefonseca/MyWhisper/releases/latest), Arch script or Nix flake | [Linux guide](apps/linux/README.md#install) |
+| Linux (x86_64) | [AUR package](https://aur.archlinux.org/packages/mywhisper-bin), Nix flake or [tarball](https://github.com/aaronroquefonseca/MyWhisper/releases/latest) | [Linux guide](apps/linux/README.md#install) |
 | Android 10+ | [F-Droid repository](https://f-droid.aaronroque.biz) with automatic updates | [Android guide](apps/android/README.md) |
 | iPhone (iOS 17+) | [Unsigned IPA](https://github.com/aaronroquefonseca/MyWhisper/releases?q=ios-v&expanded=true) to sideload with SideStore or AltStore | [iPhone guide](apps/ios/README.md) |
 
-On Arch, sign in to the GitHub CLI and run
-`./apps/linux/packaging/arch/update.sh` from a clone of this repo.
+On Arch, install `mywhisper-bin` from the AUR, for example with
+`paru -S mywhisper-bin`.
 On NixOS, add the flake `github:aaronroquefonseca/MyWhisper` and
 [enable its module](apps/linux/README.md#install).
 

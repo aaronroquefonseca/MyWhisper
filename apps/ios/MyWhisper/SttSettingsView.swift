@@ -325,13 +325,13 @@ struct SttSettingsView: View {
                 DisclosureGroup {
                     Toggle(isOn: $store.vadEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Voice activity trim")
+                            Text("Trim silence")
                             Text("Cut silence at the start and end of each recording").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .onChange(of: store.vadEnabled) { _, _ in store.persistOptions() }
                     VStack(alignment: .leading) {
-                        Text("VAD gate: \(store.vadThreshold.formatted(.number.precision(.fractionLength(2))))")
+                        Text("Minimum speech volume: \(store.vadThreshold.formatted(.number.precision(.fractionLength(2))))")
                         Slider(value: $store.vadThreshold, in: 0...0.5) { editing in
                             if !editing { store.persistOptions() }
                         }
@@ -339,7 +339,7 @@ struct SttSettingsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Advanced")
-                        Text("Silence trimming and noise gate").font(.caption).foregroundStyle(.secondary)
+                        Text("Silence trimming and minimum speech volume").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -357,16 +357,16 @@ struct SttSettingsView: View {
         .alert("Cannot delete", isPresented: $guardBlocked) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("The chain keeps at least one entry. Disable this row instead of deleting it.")
+            Text("Keep at least one provider. You can turn it off instead.")
         }
-        .alert("Confirm delete", isPresented: deleteConfirmBinding) {
+        .alert("Delete this provider?", isPresented: deleteConfirmBinding) {
             Button("Delete", role: .destructive) {
                 if let entry = pendingDelete { store.remove(entry) }
                 pendingDelete = nil
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
-            Text("Remove this speech entry? Dictation will use the remaining chain.")
+            Text("Dictation will use your other providers.")
         }
         .alert("Why?", isPresented: whyBinding) {
             Button("OK", role: .cancel) { whyText = nil }

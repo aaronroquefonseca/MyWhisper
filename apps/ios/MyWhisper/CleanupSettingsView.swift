@@ -206,7 +206,7 @@ struct CleanupSettingsView: View {
                 if store.draft.enabled {
                     let runnable = Cleanup.runnableChain(store.draft.entries)
                     let trying = runnable.map { $0.name }.joined(separator: " → ")
-                    Text(runnable.isEmpty ? "No runnable entry — output passes through." : "Trying: \(trying)")
+                    Text(runnable.isEmpty ? "No provider enabled" : "Trying: \(trying)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -287,16 +287,16 @@ struct CleanupSettingsView: View {
         .alert("Cannot delete", isPresented: $guardBlocked) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("The chain keeps at least one entry. Disable this row instead of deleting it.")
+            Text("Keep at least one provider. You can turn it off instead.")
         }
-        .alert("Confirm delete", isPresented: deleteConfirmBinding) {
+        .alert("Delete this provider?", isPresented: deleteConfirmBinding) {
             Button("Delete", role: .destructive) {
                 if let entry = pendingDelete { store.remove(entry) }
                 pendingDelete = nil
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
-            Text("Remove this LLM entry? Cleanup will use the remaining chain.")
+            Text("Cleanup will use your other providers.")
         }
         .alert("Why?", isPresented: whyBinding) {
             Button("OK", role: .cancel) { whyText = nil }
