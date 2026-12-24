@@ -525,6 +525,16 @@ impl Store {
         {
             if is_not_a_database(&err) {
                 drop(conn);
+                // Encrypted header + failed probe = wrong key, not plaintext.
+                if holds_encrypted_data(path).unwrap_or(false) {
+                    return Err(rusqlite::Error::ToSqlConversionFailure(
+                        format!(
+                            "db key does not open {} (keyring entry mywhisper/state-db replaced or lost?)",
+                            path.display()
+                        )
+                        .into(),
+                    ));
+                }
                 eprintln!("[store] plaintext database found, encrypting in place");
                 migrate_plaintext_to_encrypted(path, &key)?;
                 return Self::open_locked(path);
@@ -3105,6 +3115,20 @@ mod tests {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(&key_pragma(&key)).unwrap();
         conn
+    }
+
+    #[test]
+    fn wrong_key_is_reported_not_treated_as_plaintext() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch(&key_pragma(&[0x11; 32])).unwrap();
+        other.execute_batch("CREATE TABLE t (x)").unwrap();
+        drop(other);
+        let before = std::fs::read(&path).unwrap();
+        let err = Store::open(&path).err().expect("wrong key must not open");
+        assert!(format!("{err}").contains("db key does not open"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     /// `state.db` written by main at 2478adc (synthetic data, all-zero
