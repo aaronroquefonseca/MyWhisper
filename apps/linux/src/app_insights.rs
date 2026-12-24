@@ -1,7 +1,7 @@
 //! Usage totals and the speaking activity calendar of the Activity page.
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Grid, Label, Orientation};
+use gtk4::{Box as GtkBox, Grid, Label, Orientation, Overlay};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -102,7 +102,7 @@ impl Calendar {
     }
 
     /// Move the arrow keys' day, and say it to a screen reader.
-    fn point(&self, column: &GtkBox, day: i64) {
+    fn point(&self, calendar: &Overlay, day: i64) {
         let cells = self.cells.borrow();
         let Some(cell) = cells.get(&day) else { return };
         if let Some(old) = self
@@ -113,7 +113,7 @@ impl Calendar {
             old.remove_css_class("cursor");
         }
         cell.add_css_class("cursor");
-        column.update_property(&[
+        calendar.update_property(&[
             gtk4::accessible::Property::ValueMin(cell_epoch_day(0, 0) as f64),
             gtk4::accessible::Property::ValueMax(dates::today() as f64),
             gtk4::accessible::Property::ValueNow(day as f64),
@@ -122,7 +122,7 @@ impl Calendar {
     }
 
     /// Arrow keys, on a grid with a column for each week.
-    fn key(&self, column: &GtkBox, key: gtk4::gdk::Key) -> bool {
+    fn key(&self, calendar: &Overlay, key: gtk4::gdk::Key) -> bool {
         use gtk4::gdk::Key;
         let (first, today) = (cell_epoch_day(0, 0), dates::today());
         let at = self.cursor.get().unwrap_or(today);
@@ -135,15 +135,14 @@ impl Calendar {
             Key::End => today,
             _ => return false,
         };
-        self.point(column, day.clamp(first, today));
+        self.point(calendar, day.clamp(first, today));
         true
     }
 
     /// (Re)build the month row and the day grid from live aggregates.
-    fn fill(&self, column: &GtkBox, state: &AppState) {
-        while let Some(child) = column.first_child() {
-            column.remove(&child);
-        }
+    fn fill(&self, calendar: &Overlay, state: &AppState) {
+        let column = GtkBox::new(Orientation::Vertical, 0);
+        calendar.set_child(Some(&column));
         let marked = self.marked.take();
         let mut cells = self.cells.borrow_mut();
         cells.clear();
@@ -212,12 +211,12 @@ impl Calendar {
             self.mark(day);
         }
         if let Some(day) = self.cursor.take() {
-            self.point(column, day);
+            self.point(calendar, day);
         }
     }
 
-    fn day_at(&self, column: &GtkBox, x: f64, y: f64) -> Option<i64> {
-        let hit = column.pick(x, y, gtk4::PickFlags::DEFAULT)?;
+    fn day_at(&self, calendar: &Overlay, x: f64, y: f64) -> Option<i64> {
+        let hit = calendar.pick(x, y, gtk4::PickFlags::DEFAULT)?;
         self.cells
             .borrow()
             .iter()
@@ -258,8 +257,8 @@ pub fn panel(state: &Rc<AppState>, open_day: Rc<dyn Fn(i64)>) -> (GtkBox, Rc<dyn
     panel.append(&rail_section(tr("insights.usage"), &[totals.upcast_ref()]));
 
     let calendar = Rc::new(Calendar::default());
-    let column = GtkBox::builder()
-        .orientation(Orientation::Vertical)
+    // Unlike a box, it can have the focus itself.
+    let column = Overlay::builder()
         .accessible_role(gtk4::AccessibleRole::Slider)
         .focusable(true)
         .halign(gtk4::Align::Start)
@@ -273,7 +272,7 @@ pub fn panel(state: &Rc<AppState>, open_day: Rc<dyn Fn(i64)>) -> (GtkBox, Rc<dyn
         move |click, _, x, y| {
             let day = click
                 .widget()
-                .and_downcast::<GtkBox>()
+                .and_downcast::<Overlay>()
                 .and_then(|column| calendar.day_at(&column, x, y));
             if let Some(day) = day {
                 open_day(day);
@@ -285,7 +284,7 @@ pub fn panel(state: &Rc<AppState>, open_day: Rc<dyn Fn(i64)>) -> (GtkBox, Rc<dyn
     focus.connect_enter({
         let calendar = calendar.clone();
         move |focus| {
-            if let Some(column) = focus.widget().and_downcast::<GtkBox>() {
+            if let Some(column) = focus.widget().and_downcast::<Overlay>() {
                 let day = calendar.cursor.get().or(calendar.marked.get());
                 calendar.point(&column, day.unwrap_or_else(dates::today));
             }
@@ -297,7 +296,7 @@ pub fn panel(state: &Rc<AppState>, open_day: Rc<dyn Fn(i64)>) -> (GtkBox, Rc<dyn
         let calendar = calendar.clone();
         move |keys, key, _, _| {
             use gtk4::gdk::Key;
-            let Some(column) = keys.widget().and_downcast::<GtkBox>() else {
+            let Some(column) = keys.widget().and_downcast::<Overlay>() else {
                 return gtk4::glib::Propagation::Proceed;
             };
             if matches!(key, Key::Return | Key::KP_Enter | Key::space) {

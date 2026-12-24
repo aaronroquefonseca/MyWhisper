@@ -317,7 +317,7 @@ pub fn run_history(
             .into_iter()
             .find(|cell| cell.tooltip_text().is_some())
             .unwrap();
-        let calendar = cell.parent().unwrap().parent().unwrap();
+        let calendar: gtk4::Widget = named(&root, "activity-calendar");
         let place = cell.compute_bounds(&calendar).unwrap();
         controller::<gtk4::GestureClick>(&calendar).emit_by_name::<()>(
             "released",
@@ -370,7 +370,7 @@ pub fn run_history(
         }
 
         // The arrow keys of the calendar go to a day too.
-        let calendar: gtk4::Widget = named(&root, "activity-calendar");
+        assert!(calendar.grab_focus() && calendar.has_focus());
         let calendar_key = |key: gtk4::gdk::Key| {
             controller::<gtk4::EventControllerKey>(&calendar).emit_by_name::<bool>(
                 "key-pressed",
