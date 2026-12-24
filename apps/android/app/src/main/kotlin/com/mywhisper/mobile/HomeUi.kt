@@ -323,8 +323,8 @@ internal fun ExpandHeader(title: String, summary: String, expanded: Boolean, onT
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            HelpText(summary)
         }
         Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.padding(start = 8.dp).graphicsLayer { rotationZ = chevron },
             tint = MaterialTheme.colorScheme.onSurfaceVariant)

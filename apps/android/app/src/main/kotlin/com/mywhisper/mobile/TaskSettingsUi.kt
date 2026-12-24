@@ -40,27 +40,54 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 
-/** The compact, grouped pages used by the three task destinations. */
+/** Space between the screen edge and the cards, and between a card's edge and its text. */
+internal val PAGE_MARGIN = 16.dp
+
+/** A scrolling page of [SettingsGroup]s. */
 @Composable
 internal fun TaskPage(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 8.dp, bottom = 24.dp),
         content = content,
     )
 }
 
+/**
+ * One card with its heading above it, lined up with the text inside. Rows ([DestinationRow],
+ * [ToggleSetting]) go straight in and reach the card's edges; anything else goes in a [SettingsBlock].
+ */
 @Composable
-internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, Modifier.padding(top = 20.dp, bottom = 8.dp),
+internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (title == null) Spacer(Modifier.height(12.dp))
+    else Text(title, Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 20.dp, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    SettingsCard(content = content)
+}
+
+@Composable
+internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
+}
+
+/** Sliders, choices, text and buttons inside a [SettingsGroup], lined up with its rows. */
+@Composable
+internal fun SettingsBlock(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_MARGIN, vertical = 12.dp), content = content)
+}
+
+/** Explains a setting or a group. */
+@Composable
+internal fun HelpText(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -204,7 +231,8 @@ internal fun FeedbackSwitch(
 /** Exclusive options use segmented buttons when they fit, radio choices otherwise. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChoiceSetting(label: String, value: String, options: List<String>, onPick: (String) -> Unit) {
+internal fun ChoiceSetting(label: String, value: String, options: List<String>,
+                           modifier: Modifier = Modifier.padding(vertical = 8.dp), onPick: (String) -> Unit) {
     val view = LocalView.current
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -229,8 +257,8 @@ internal fun ChoiceSetting(label: String, value: String, options: List<String>, 
             )
         }
     } else {
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+        Column(modifier.fillMaxWidth()) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val widest = options.maxOfOrNull { measurer.measure(AnnotatedString(it), style = labelStyle).size.width } ?: 0
@@ -352,8 +380,10 @@ internal fun <T> OptionSlider(
     var index by remember(selected) { mutableIntStateOf(options.indexOf(selected).coerceAtLeast(0)) }
     val value = valueText(options[index])
     val alpha = if (enabled) 1f else 0.38f
-    Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
-    Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    }
     Slider(
         value = index.toFloat(),
         valueRange = 0f..options.lastIndex.toFloat(),
@@ -369,5 +399,5 @@ internal fun <T> OptionSlider(
         onValueChangeFinished = { if (options[index] != selected) onPick(options[index]) },
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; stateDescription = value },
     )
-    Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    HelpText(help)
 }

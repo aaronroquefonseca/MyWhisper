@@ -1763,15 +1763,11 @@ class MainActivity : ComponentActivity() {
 
     // -- shared widgets -------------------------------------------------
 
+    /** A [SettingsGroup] for pages without their own margin, with its content already inset. */
     @Composable
     private fun Section(title: String, body: @Composable () -> Unit) {
-        Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                body()
-            }
+        Column(Modifier.padding(horizontal = PAGE_MARGIN)) {
+            SettingsGroup(title) { SettingsBlock { body() } }
         }
     }
 
@@ -1798,9 +1794,7 @@ class MainActivity : ComponentActivity() {
             expanded = !expanded
             prefs.edit { putBoolean(prefKey, expanded) }
         }
-        // Same card as [Section] so collapsible and fixed sections line up.
-        Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        SettingsCard(Modifier.fillMaxWidth().padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp)) {
             Column(modifier = Modifier.animateContentSize()) {
                 ExpandHeader(title, summary, expanded, { toggle() })
                 if (expanded) {
@@ -2194,8 +2188,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SettingsHome(onNavigate: (Int) -> Unit) {
         TaskPage {
-            Spacer(Modifier.height(12.dp))
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            SettingsGroup {
                 DestinationRow(getString(R.string.settings_guide), getString(R.string.settings_guide_sub), { onNavigate(16) })
             }
             SettingsGroup(getString(R.string.setup_float)) {
@@ -2210,7 +2203,6 @@ class MainActivity : ComponentActivity() {
                 DestinationRow(getString(R.string.new_appearance), getString(R.string.new_appearance_description), { onNavigate(11) })
                 DestinationRow(getString(R.string.diag_title), getString(R.string.new_diagnostics_description), { onNavigate(13) })
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -2723,12 +2715,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun NotificationSettings() {
         TaskPage {
-            Text(getString(R.string.ux_notifications_intro), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HelpText(getString(R.string.ux_notifications_intro), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 8.dp))
             if (!notificationsAllowed.value) {
                 SettingsGroup(getString(R.string.ux_resume_shortcut_title)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(getString(R.string.ux_resume_shortcut_help), style = MaterialTheme.typography.bodyMedium)
+                    SettingsBlock {
+                        HelpText(getString(R.string.ux_resume_shortcut_help))
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = { requestNotificationPermission() }) {
                             Text(getString(R.string.new_enable_notifications))
@@ -2754,27 +2745,22 @@ class MainActivity : ComponentActivity() {
         val prefs = s.optJSONObject("preferences") ?: JSONObject()
         val hotkeys = s.optJSONObject("hotkeys") ?: JSONObject()
         val stt = s.optJSONObject("stt") ?: JSONObject()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.mic_press_title)) {
+        TaskPage {
+            SettingsGroup(stringResource(R.string.mic_press_title)) { SettingsBlock {
                 val modes = listOf("Smart", "Push", "Tap")
                 val labels = listOf(getString(R.string.control_smart), getString(R.string.mic_mode_hold), getString(R.string.mic_mode_tap))
                 var mode by remember { mutableStateOf(prefs.optString("mic_mode", "Smart").takeIf { it in modes } ?: "Smart") }
-                ChoiceSetting(getString(R.string.setup_behavior_label), labels[modes.indexOf(mode)], labels) { picked ->
+                ChoiceSetting(getString(R.string.setup_behavior_label), labels[modes.indexOf(mode)], labels, Modifier) { picked ->
                     mode = modes[labels.indexOf(picked)]
                     prefs.put("mic_mode", mode)
                     s.put("preferences", prefs)
                     save()
                 }
-                Text(
-                    stringResource(when (mode) {
-                        "Push" -> R.string.setup_mode_push
-                        "Tap" -> R.string.setup_mode_tap
-                        else -> R.string.setup_mode_smart
-                    }),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
+                HelpText(stringResource(when (mode) {
+                    "Push" -> R.string.setup_mode_push
+                    "Tap" -> R.string.setup_mode_tap
+                    else -> R.string.setup_mode_smart
+                }), Modifier.padding(top = 8.dp, bottom = 24.dp))
                 // Always shown so the layout never jumps; greyed out outside Smart.
                 val tapOptions = listOf(100L, 150L, 200L, 250L, 300L, 400L, 500L)
                 val tapMs = hotkeys.optLong("smart_tap_ms", 150L)
@@ -2790,9 +2776,9 @@ class MainActivity : ComponentActivity() {
                     s.put("hotkeys", hotkeys)
                     save()
                 }
-            }
+            } }
             MicPrioritySection(s)
-            Section(stringResource(R.string.mic_recording_title)) {
+            SettingsGroup(stringResource(R.string.mic_recording_title)) { SettingsBlock {
                 val delayOptions = listOf(0L, 100L, 250L, 500L, 1000L)
                 val delayMs = stt.optLong("release_delay_ms", 0L)
                 OptionSlider(
@@ -2806,7 +2792,7 @@ class MainActivity : ComponentActivity() {
                     s.put("stt", stt)
                     save()
                 }
-            }
+            } }
         }
     }
 
@@ -2836,12 +2822,9 @@ class MainActivity : ComponentActivity() {
             s.put("preferences", prefs)
             save()
         }
-        Section(stringResource(R.string.mic_priority_title)) {
-            Text(
-                stringResource(R.string.mic_priority_sub),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        SettingsGroup(stringResource(R.string.mic_priority_title)) {
+            HelpText(stringResource(R.string.mic_priority_sub),
+                Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp, bottom = 4.dp))
             order.forEachIndexed { i, kind ->
                 key(kind) {
                     val (title, sub) = labels.getValue(kind)
@@ -2854,7 +2837,8 @@ class MainActivity : ComponentActivity() {
                             .zIndex(if (dragged == kind) 1f else 0f)
                             .graphicsLayer { translationY = if (dragged == kind) dragOffset else 0f }
                             .onSizeChanged { heights[kind] = it.height }
-                            .padding(top = 8.dp)
+                            .heightIn(min = 56.dp)
+                            .padding(start = PAGE_MARGIN, end = 4.dp, top = 8.dp, bottom = 8.dp)
                             .semantics {
                                 customActions = listOfNotNull(
                                     CustomAccessibilityAction(up) { swap(i, i - 1); persist(); true }.takeIf { i > 0 },
@@ -2863,9 +2847,8 @@ class MainActivity : ComponentActivity() {
                             },
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("${i + 1}. $name")
-                            Text(stringResource(sub), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${i + 1}. $name", style = MaterialTheme.typography.bodyLarge)
+                            HelpText(stringResource(sub))
                         }
                         Icon(
                             Icons.Filled.Menu,
@@ -2903,15 +2886,17 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AppearanceSettings(s: JSONObject) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.setup_prefs)) {
+        TaskPage {
+            SettingsGroup {
                 val prefs = s.optJSONObject("preferences") ?: JSONObject()
                 val themes = listOf("System", "Light", "Dark")
                 val labels = listOf(getString(R.string.control_system), getString(R.string.control_light), getString(R.string.control_dark))
-                ChoiceSetting(getString(R.string.setup_theme), labels[themes.indexOf(prefs.optString("theme", "System")).coerceAtLeast(0)], labels) { selected ->
-                    prefs.put("theme", themes[labels.indexOf(selected)])
-                    s.put("preferences", prefs)
-                    save()
+                SettingsBlock {
+                    ChoiceSetting(getString(R.string.setup_theme), labels[themes.indexOf(prefs.optString("theme", "System")).coerceAtLeast(0)], labels, Modifier) { selected ->
+                        prefs.put("theme", themes[labels.indexOf(selected)])
+                        s.put("preferences", prefs)
+                        save()
+                    }
                 }
                 ToggleSetting(getString(R.string.ux_black_background), getString(R.string.ux_black_theme_help),
                     prefs.optBoolean("black_background", false)) {
@@ -2920,8 +2905,8 @@ class MainActivity : ComponentActivity() {
                     save()
                 }
             }
-            Section(stringResource(R.string.icon_style_title)) {
-                LauncherIconSettings()
+            SettingsGroup(stringResource(R.string.icon_style_title)) {
+                SettingsBlock { LauncherIconSettings() }
             }
         }
     }
@@ -2934,9 +2919,8 @@ class MainActivity : ComponentActivity() {
             diag = kotlinx.coroutines.withContext(Dispatchers.IO) { collectDiagnostics() }
         }
         TaskPage {
-            Text(stringResource(R.string.diag_intro), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HelpText(stringResource(R.string.diag_intro), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 8.dp))
+            Row(Modifier.padding(horizontal = PAGE_MARGIN), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { diag?.let { copyText(it) } }, enabled = diag != null) { Text(stringResource(R.string.diag_copy)) }
                 OutlinedButton(onClick = {
                     diag?.let {
@@ -2945,8 +2929,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }, enabled = diag != null) { Text(stringResource(R.string.diag_share)) }
             }
-            Spacer(Modifier.height(12.dp))
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            SettingsGroup {
                 val text = diag
                 if (text == null) {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -2954,7 +2937,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(text, Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodySmall,
+                        Text(text, Modifier.fillMaxWidth().padding(PAGE_MARGIN), style = MaterialTheme.typography.bodySmall,
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
                     }
                 }
