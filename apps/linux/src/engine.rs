@@ -357,7 +357,8 @@ impl Engine {
                     self.enter(&mut state, Phase::Off);
                 }
             }
-            if !warm {
+            // A model that only tries the card again was loaded already.
+            if !warm && unused_since.is_none() {
                 // Turning it back on is a new request to start.
                 state.resting = None;
                 return;
@@ -469,7 +470,9 @@ impl Engine {
                     // at work, so only `worked` clears the count.
                     if !state.on_processor() {
                         state.card_seen = true;
-                    } else if !spec.cpu_only && (cpu_only || state.card_seen) {
+                    } else if !spec.cpu_only
+                        && (cpu_only || state.card_seen || state.card_failures > 0)
+                    {
                         state.card_retry =
                             Instant::now() + CARD_REST * (1 << state.card_failures.min(6));
                         state.card_failures += 1;

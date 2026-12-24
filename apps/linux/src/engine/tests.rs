@@ -59,10 +59,11 @@ fn pretend_worker() {
     }
     // SAFETY: `Worker::spawn` passes its socket as descriptor 0.
     let socket = unsafe { UnixStream::from_raw_fd(0) };
-    serve(socket, |_: &Path, model: &Path| {
+    serve(socket, |library: &Path, model: &Path| {
         let name = model.file_name().unwrap().to_str().unwrap().to_string();
         let mut device = std::env::var("TRANSCRIBE_BACKENDS").unwrap_or_else(|_| "gpu".into());
-        if name == "no-card" {
+        // This card is gone once the test says so, by adding the file.
+        if name == "no-card" || library.join("gone").exists() {
             device = "cpu".into();
         }
         match name.as_str() {
@@ -303,6 +304,22 @@ fn a_model_on_the_processor_returns_to_the_card_after_a_rest() {
     lock(&engine.state).card_seen = true;
     run(&engine, "no-card").unwrap();
     assert_eq!(failures(), 1);
+
+    // A card that failed and is then gone: one try each time, not a loop.
+    let library = tempfile::tempdir().unwrap();
+    let vanishing = Spec {
+        library: library.path().to_path_buf(),
+        ..spec("bad-driver")
+    };
+    engine.start(&vanishing, engine.ticket()).unwrap();
+    std::fs::write(library.path().join("gone"), "").unwrap();
+    assert!(retried(CARD_REST));
+    assert!(!retried(Duration::ZERO));
+    // The model was to stay loaded, also without loading at startup.
+    lock(&engine.state).card_retry -= CARD_REST * 64;
+    let before = pid(&engine);
+    engine.tidy(Some(&vanishing), false, None);
+    assert!(pid(&engine).is_some() && pid(&engine) != before);
 
     // Chosen by the user, the processor is not a failure.
     let chosen = Spec {
