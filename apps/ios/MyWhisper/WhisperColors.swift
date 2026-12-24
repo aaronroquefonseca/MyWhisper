@@ -40,8 +40,12 @@ enum WhisperColors {
             : Color(red: 0x5F / 255, green: 0x6F / 255, blue: 0x70 / 255)
     }
 
-    /// Android `mw_error`, both modes.
-    static let error = Color(red: 0xB3 / 255, green: 0x26 / 255, blue: 0x1E / 255)
+    /// Dark red is hard to read on dark cards, so dark mode gets a light one.
+    static let error = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0xF2 / 255, green: 0xB8 / 255, blue: 0xB5 / 255, alpha: 1)
+            : UIColor(red: 0xB3 / 255, green: 0x26 / 255, blue: 0x1E / 255, alpha: 1)
+    })
 }
 
 extension View {
