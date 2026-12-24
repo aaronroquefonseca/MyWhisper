@@ -34,7 +34,6 @@
     <string name="action_using">Using</string>
     <string name="action_sync">Sync</string>
     <string name="action_sync_now">Sync now</string>
-    <string name="action_show_less">Show less</string>
     <string name="action_save_prompt">Save prompt</string>
 
     <!-- Setup -->
@@ -119,7 +118,6 @@
     <string name="float_need_a11y">Turn on the MyWhisper dictation service — Setup → Floating button</string>
     <string name="a11y_desc">MyWhisper detects when a text field is active so it can show the floating button and insert what you dictate. It doesn\'t store what\'s on your screen.</string>
     <string name="setup_theme">Theme</string>
-    <string name="setup_prefs">Preferences</string>
     <string name="setup_behavior_label">Behavior</string>
     <string name="drag_reorder">Drag to reorder</string>
     <string name="sync_name_default">generated</string>
@@ -130,11 +128,10 @@
     <string name="stt_chain">Speech providers</string>
     <string name="stt_provider_all">All</string>    <string name="stt_chain_sub">MyWhisper tries each provider from top to bottom and uses the first one that works. “Local” transcribes on this phone. It\'s experimental and requires a downloaded model.</string>
     <string name="stt_local_summary">on-device · experimental</string>
-    <string name="stt_local_note">Needs no configuration — needs its model pack.</string>
+    <string name="stt_local_note">There\'s nothing to set up here. You\'ll need to download a model.</string>
     <string name="stt_local_why">Why?</string>
     <string name="stt_local_title">On-device speech</string>
     <string name="stt_local_body">“Local” transcribes on this phone without an internet connection. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
-    <string name="stt_pack_dest">Pack dir:\n%1$s</string>
     <string name="stt_models_title">On-device models</string>
     <string name="stt_models_sub">Download a model and tap Use. “Local” will use that model to transcribe your dictations.</string>
     <string name="stt_using_model">Model: %1$s</string>
@@ -142,32 +139,29 @@
     <string name="stt_lang_single">%1$s only</string>
     <string name="stt_dict_badge">✓ Dictionary</string>
     <string name="stt_small_cost_warn">Needs ~1GB free RAM; speed varies by phone — measured speed appears after the first run. Whisper Base stays the default.</string>
-    <string name="stt_speed_measured">%1$.1f× realtime on this phone</string>
-    <string name="stt_speed_unmeasured">Speed varies by phone — measured after the first run</string>
-    <string name="stt_ram_gate">Requires flagship: %1$d MB+ total RAM (this phone: %2$d MB)</string>
-    <string name="stt_ram_gate_unknown">Requires flagship: %1$d MB+ total RAM (this phone: unknown)</string>
-    <string name="stt_lang_follows">Follows Capture language (%1$s)</string>
-    <string name="stt_lang_fixed">Fixed language: %1$s</string>
+    <string name="stt_speed_measured">This phone transcribes %1$.1f min of audio per minute.</string>
+    <string name="stt_ram_gate">Requires a high-end phone with at least %1$d MB of memory. This phone has %2$d MB.</string>
+    <string name="stt_ram_gate_unknown">Requires a high-end phone with at least %1$d MB of memory.</string>
     <string name="llm_ram_need">Needs %1$d MB RAM</string>
-    <string name="llm_ram_warn">May fail on low-RAM phones — the 1B model is the safe pick.</string>
+    <string name="llm_ram_warn">This model may not work on phones with little memory.</string>
     <string name="local_delete_title">Delete downloaded model?</string>
     <string name="local_delete_body">Removes %1$s from this device. You can re-download it later.</string>
     <string name="local_deleted">Model files deleted.</string>
     <string name="local_downloading_mb">Downloading %1$s · %2$d / %3$d MB</string>
-    <string name="local_pack_present">Pack: present and ready.</string>
-    <string name="local_pack_missing">Pack: missing.</string>
-    <string name="local_pack_mismatch">Pack: present but SHA mismatch — re-download.</string>
-    <string name="local_enable_blocked">Local stays off: no verified model pack — download it first.</string>
+    <string name="local_pack_present">Downloaded and ready to use</string>
+    <string name="local_pack_missing">Not downloaded</string>
+    <string name="local_pack_mismatch">The downloaded file is damaged. Download it again.</string>
+    <string name="local_enable_blocked">“Local” stays off until you download a model.</string>
     <string name="local_download">Download model</string>
     <string name="local_resume">Resume</string>
     <string name="local_downloading">Downloading %1$s…</string>
-    <string name="local_downloaded">Downloaded %1$s — pack verified.</string>
+    <string name="local_downloaded">%1$s is downloaded and ready to use.</string>
     <string name="local_download_failed">Download failed: %1$s</string>
-    <string name="local_checking">Checking pack…</string>
+    <string name="local_checking">Checking downloaded file…</string>
     <string name="llm_wait_wifi">Waiting for Wi-Fi — connect to unmetered Wi-Fi and the download starts on its own.</string>
     <string name="llm_wait_offline">Waiting for a network connection…</string>
     <string name="llm_use_metered">Use mobile data (%1$s MB)</string>
-    <string name="keep_label">Keep loaded:</string>
+    <string name="keep_label">Keep model in memory</string>
     <string name="keep_immediate">Unload immediately</string>
     <string name="keep_1min">1 minute</string>
     <string name="keep_10min">10 minutes</string>
@@ -188,66 +182,53 @@
     <string name="local_selected_needs_download">%1$s is selected. Download it to use it on this phone. Until then, MyWhisper will use your other providers.</string>
     <string name="local_deleted_active">Deleted %1$s — switched to %2$s.</string>
     <string name="local_deleted_active_none">%1$s deleted. There are no models left on this phone, so MyWhisper will use your other providers.</string>
-    <string name="llm_no_pin">No SHA pinned for this model yet — download disabled until a hash is pinned.</string>
+    <string name="llm_no_pin">This model isn\'t available to download yet.</string>
     <string name="llm_pack_dest">Model file:\n%1$s</string>
-    <string name="stt_add">Add service</string>
-    <string name="stt_selfhosted_compat">Self-hosted means any OpenAI-compatible speech endpoint, including the server bundled with MyWhisper desktop (same transcriptions protocol).</string>
+    <string name="stt_add">Add speech provider</string>
     <string name="stt_capture">Capture</string>
     <string name="stt_language">Language</string>
-    <string name="stt_vad">Voice activity trim</string>
-    <string name="stt_vad_gate">VAD gate: %1$.2f</string>
+    <string name="stt_vad">Trim silence</string>
     <string name="stt_delay">Extra listening delay</string>
     <string name="stt_delay_sub">Keeps recording briefly after release so final sounds aren\'t cut.</string>
     <string name="stt_delay_off">Off</string>
     <string name="stt_save_capture">Save capture</string>
-    <string name="stt_apikey_note">Bearer token for reverse-proxy setups. Empty means no token.</string>
-    <string name="stt_name">Name</string>
+    <string name="stt_name">Name shown in the list</string>
     <string name="stt_provider">Provider</string>
-    <string name="stt_url_server">Server URL (http(s) or ws(s))</string>
-    <string name="stt_url_cloud">Base URL (blank = vendor default)</string>
+    <string name="stt_url_server">Server address</string>
     <string name="stt_model">Model</string>
     <string name="stt_apikey">API key</string>
     <string name="stt_apikey_show">Show API key</string>
     <string name="stt_apikey_hide">Hide API key</string>
-    <string name="stt_streaming">Streaming (ws servers)</string>
-    <string name="stt_streaming_note">http(s) URLs always use request/response; ws(s) URLs use the sherpa-onnx streaming protocol.</string>
-    <string name="stt_enabled">Enabled</string>
-    <string name="stt_dialog_title">Speech service</string>
+    <string name="stt_streaming">Send audio as you speak</string>
+    <string name="stt_streaming_note">Only works with server addresses that start with ws:// or wss://.</string>
 
     <!-- Cleanup -->
-    <string name="cleanup_title">Cleanup</string>
-    <string name="cleanup_enable">Polish transcripts with an LLM</string>
-    <string name="cleanup_default_state">Using the built-in default prompt.</string>
-    <string name="cleanup_custom_state">Using your customized prompt.</string>
+    <string name="cleanup_enable">Clean up dictations</string>
+    <string name="cleanup_default_state">Using the default instructions.</string>
+    <string name="cleanup_custom_state">Using your custom instructions.</string>
     <string name="cleanup_show_all">Show all %1$d lines</string>
-    <string name="cleanup_customize">Customize</string>
-    <string name="cleanup_edit">Edit</string>
-    <string name="cleanup_reset">Reset to default</string>
-    <string name="cleanup_dialog_title">Cleanup prompt</string>
-    <string name="cleanup_dialog_note">Saved as your custom prompt. Reset returns to the built-in default.</string>
-    <string name="cleanup_models">Models (tried in order, first answer wins)</string>
-    <string name="cleanup_models_sub">If the first enabled model fails or returns nothing, the next one is tried. Local on-device cleanup is experimental and off by default — without its verified model file the entry is skipped.</string>
+    <string name="cleanup_reset">Reset</string>
+    <string name="cleanup_dialog_title">Edit cleanup instructions</string>
+    <string name="cleanup_dialog_note">Your changes are saved as custom instructions. Choose Reset to restore the default instructions.</string>
+    <string name="cleanup_models">Cleanup providers</string>
+    <string name="cleanup_models_sub">MyWhisper tries providers from top to bottom, skipping any that fail or return no text. “Local” runs on this phone, is experimental and requires a downloaded model.</string>
     <string name="cleanup_local_summary">Local · experimental</string>
     <string name="cleanup_local_title">Local language model</string>
     <string name="cleanup_local_body">“Local” cleans up text on this phone. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
-    <string name="cleanup_add">Add model</string>
-    <string name="llm_kind">Kind</string>
-    <string name="llm_local_note">“Local” is experimental and off by default. Once you\'ve downloaded a model, turn it on in the provider list.</string>
-    <string name="llm_url">URL</string>
-    <string name="llm_url_cloud">URL (blank = vendor default)</string>
-    <string name="llm_keepalive">Keep-alive (blank, -1, 0, 5m…)</string>
-    <string name="llm_thinking">Thinking</string>
+    <string name="cleanup_add">Add cleanup provider</string>
+    <string name="llm_keepalive">Keep model in memory</string>
+    <string name="llm_thinking">Think before replying (slower)</string>
     <string name="llm_thinking_default">Default</string>
     <string name="llm_thinking_on">On</string>
     <string name="llm_thinking_off">Off</string>
 
     <!-- Dictionary -->
     <string name="dict_words_title">Words (%1$d)</string>
-    <string name="dict_words_sub">Names and terms you say often, spelled the way you want them written.</string>
+    <string name="dict_words_sub">Add names and terms you use often, spelled the way you want them to appear.</string>
     <string name="dict_new_word">New word</string>
-    <string name="dict_dup">That word is already listed.</string>
+    <string name="dict_dup">That word is already in your dictionary.</string>
     <string name="dict_search_words">Search words</string>
-    <string name="dict_no_words">No words yet — add names and terms the recognizer mishears.</string>
+    <string name="dict_no_words">Your dictionary is empty. Add names and terms that MyWhisper misspells.</string>
     <string name="dict_no_match">No matches.</string>
     <string name="confirm_delete_title">Delete this entry?</string>
     <string name="confirm_delete_body">This cannot be undone. The deletion also applies to devices that sync this data.</string>
@@ -257,13 +238,13 @@
     <string name="dict_no_snippets">No snippets yet.</string>
     <string name="dict_add_snippet">Add snippet</string>
     <string name="dict_edit_snippet">Edit snippet</string>
-    <string name="dict_trigger">Trigger (comma-separated allowed)</string>
-    <string name="dict_replacement">Replacement</string>
+    <string name="dict_trigger">What you say</string>
+    <string name="dict_replacement">What gets typed</string>
     <string name="dict_tab_words">Words</string>
     <string name="dict_tab_snippets">Snippets</string>
 
     <!-- Activity -->
-    <string name="act_sub">Your saved dictations, calculated on this device. Deleting history also updates these totals.</string>
+    <string name="act_sub">These totals are calculated on this device using your saved dictations. Deleting dictations also updates the totals.</string>
     <string name="act_words">Words spoken</string>
     <string name="act_saved">Saved history</string>
     <string name="act_wpm">Words per minute</string>
@@ -286,26 +267,22 @@
     <string name="act_wpm_none">–</string>
 
     <!-- History + privacy -->
-    <string name="hist_privacy">Privacy &amp; retention</string>
-    <string name="hist_keep">Keep history</string>
-    <string name="hist_keep_sub">Off = dictate without storing.</string>
+    <string name="hist_keep">Save dictation history</string>
+    <string name="hist_keep_sub">When this is off, MyWhisper types what you dictate without saving it.</string>
     <string name="hist_cancelled">Keep cancelled dictations</string>
-    <string name="hist_cancelled_sub">Store rows for cancelled recordings.</string>
-    <string name="hist_days">Auto-delete transcripts after N days (0 = keep)</string>
-    <string name="hist_delete_older">Delete older now</string>
-    <string name="hist_set_days">set N days first</string>
+    <string name="hist_cancelled_sub">Also saves the text of dictations you cancel.</string>
     <plurals name="hist_purged">
         <item quantity="one">deleted %1$d old entry</item>
         <item quantity="other">deleted %1$d old entries</item>
     </plurals>
-    <string name="hist_purge_failed">purge failed: %1$s</string>
+    <string name="hist_purge_failed">Couldn\'t delete old dictations. %1$s</string>
     <plurals name="hist_count">
         <item quantity="one">%1$d entry</item>
         <item quantity="other">%1$d entries</item>
     </plurals>
-    <string name="hist_cleared">history cleared</string>
-    <string name="hist_clear_failed">clear failed: %1$s</string>
-    <string name="hist_delete_failed">delete failed: %1$s</string>
+    <string name="hist_cleared">History cleared</string>
+    <string name="hist_clear_failed">Couldn\'t clear the history. %1$s</string>
+    <string name="hist_delete_failed">Couldn\'t delete the dictation. %1$s</string>
     <string name="hist_search">Search transcripts</string>
     <plurals name="hist_words">
         <item quantity="one">%1$d word</item>
@@ -376,11 +353,10 @@
     <string name="notif_pref_sync_sub">Show activity while a sync round runs.</string>
     <string name="notif_pref_sync_ongoing">Pinned sync status</string>
     <string name="notif_pref_sync_ongoing_sub">Keep the sync notification pinned while sync runs.</string>
-    <string name="local_need_full">On-device models need an arm64 phone. This device can\'t run them, so speech and cleanup use your server providers.</string>
-    <string name="local_singleton_blocked">Only one Local entry is allowed — it already exists. Close this and use the existing Local entry.</string>
-    <string name="local_name_locked">Local entries always use the name “Local”.</string>
-    <string name="local_show_existing">Show existing</string>
-    <string name="local_arm64_note">The first download also fetches the on-device AI runtime (~17MB, once). It runs on the GPU when that is faster on this phone, otherwise on the CPU.</string>
+    <string name="local_need_full">This phone\'s processor can\'t run models on the device. Use a cloud provider or your own server.</string>
+    <string name="local_singleton_blocked">“Local” is already in your provider list. Use it there.</string>
+    <string name="local_show_existing">Back to providers</string>
+    <string name="local_arm64_note">The first download also includes the engine that runs models on your phone (about 17 MB, downloaded once). It uses the graphics chip when that\'s faster and the processor otherwise.</string>
     <string name="local_state_enabled">enabled</string>
     <string name="local_state_disabled">disabled</string>
     <string name="llm_local_models_title">On-device models</string>
@@ -389,7 +365,7 @@
     <string name="llm_selftest_unavailable">Local test isn\'t available in this build — no on-device test bridge yet.</string>
     <string name="llm_selftest_running">Testing local model…</string>
     <string name="llm_selftest_pass">Works · %1$d ms · %2$s</string>
-    <string name="llm_selftest_fail">FAIL · %1$d ms · %2$s</string>
+    <string name="llm_selftest_fail">Test failed · %1$d ms · %2$s</string>
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Test</string>
     <string name="provider_test_testing">Testing…</string>
@@ -399,8 +375,8 @@
     <string name="provider_test_need_pack">Download and verify the on-device pack first.</string>
     <string name="provider_test_bad_url">URL must start with http(s):// or ws(s)://.</string>
     <string name="provider_test_bad_base">Base URL must start with http(s)://.</string>
-    <string name="provider_test_server_url_required">Server URL is required.</string>
-    <string name="provider_test_model_required">Model is required.</string>
+    <string name="provider_test_server_url_required">Enter your server\'s address.</string>
+    <string name="provider_test_model_required">Enter a model name.</string>
 
     <!-- Background model downloads (own mw-downloads channel) -->
     <string name="download_channel">Model downloads</string>
@@ -497,7 +473,7 @@
     <string name="task_library_sync">Sync your library</string>
     <string name="task_sync_description">Share dictionary, snippets, and saved data between devices</string>
     <string name="task_service_failed">Could not update the floating button. Check permissions.</string>
-    <string name="task_api_key_required">Add an API key for the default cloud endpoint.</string>
+    <string name="task_api_key_required">This provider requires an API key.</string>
     <string name="material_notification_title">Allow notifications?</string>
     <string name="material_notifications_optional">This permission is shared by the app. Dictation and sync can still run if you decline.</string>
     <string name="material_not_now">Not now</string>
@@ -517,7 +493,6 @@
     <string name="ux_quiet_notifications_help">To bring the button back quickly after a pause, allow notifications and keep “Floating button controls” on. For fewer notifications, turn off “Dictation and sync status”.</string>
     <string name="ux_notification_choices">Choose notifications</string>
     <string name="ux_status_options_help">Options below affect visible status notifications only. Keep Background service status enabled to see them.</string>
-    <string name="ux_read_prompt">Read full instructions</string>
     <string name="ux_notifications_intro">Choose whether to keep a shortcut to bring back the paused button or hide persistent notifications.</string>
     <string name="ux_resume_shortcut_title">Resume from a notification</string>
     <string name="ux_resume_shortcut_help">Optional: allow notifications to bring the floating button back without opening MyWhisper.</string>
@@ -588,14 +563,12 @@
     <string name="home_copied">Copied</string>
     <string name="home_copied_original">Original copied</string>
     <string name="home_history_hint">Tap to copy · Hold to see the original</string>
-    <string name="home_privacy_on">Saving your dictations on this device</string>
-    <string name="home_privacy_off">History is off; nothing is saved</string>
     <string name="home_clear_all">Clear all history</string>
     <string name="home_history_empty">Your dictations will show up here.</string>
     <string name="home_today">Today</string>
     <string name="home_yesterday">Yesterday</string>
     <string name="home_clear_title">Clear all history?</string>
-    <string name="home_clear_body">This deletes every saved dictation on this device. It can’t be undone.</string>
+    <string name="home_clear_body">This will delete all saved dictations from this device and your other synced devices. This can\'t be undone.</string>
     <string name="issue_speech_title">Your last dictation didn’t work</string>
     <string name="issue_cleanup_title">Text cleanup isn’t working</string>
     <string name="issue_cleanup_body">Your words were typed exactly as heard because none of your cleanup providers answered.</string>
@@ -614,25 +587,15 @@
     <string name="onb_welcome_body">MyWhisper adds a small floating button next to wherever you type. Talk, and your words appear as text.</string>
     <string name="onb_welcome_point_1">Works in any app: messages, notes, email, search.</string>
     <string name="onb_welcome_point_2">Fixes punctuation and filler words for you, if you want.</string>
-    <string name="onb_welcome_point_3">You choose where your voice is turned into text.</string>
+    <string name="onb_welcome_point_3">You choose where your recordings are transcribed.</string>
     <string name="onb_try_title">Try the button</string>
     <string name="onb_try_body">Tap the box below. The floating button appears next to the keyboard, just like in any other app.</string>
-    <string name="onb_try_note">Practice mode: whatever you say, it types an example sentence. Set up a transcription provider in Providers and it will type what you actually say.</string>
+    <string name="onb_try_note">In practice mode, the same example sentence appears no matter what you say.</string>
     <string name="onb_setup_title">Set up the button</string>
     <string name="onb_setup_body">Three permissions let the button appear over other apps and type for you. MyWhisper only listens while you hold or tap the button.</string>
     <string name="onb_setup_complete">All set! The button is ready to use.</string>
-    <string name="onb_notif_title">Notifications (optional)</string>
-    <string name="onb_notif_body">MyWhisper works without them. If you allow them, you also get:</string>
-    <string name="onb_notif_point_1">A quick way to bring the button back after you snooze it.</string>
-    <string name="onb_notif_point_2">Progress while on-device models download.</string>
-    <string name="onb_notif_point_3">A heads-up when your devices sync.</string>
-    <string name="onb_notif_optional">You can change this anytime in Settings.</string>
-    <string name="onb_notif_quiet_title">Prefer fewer notifications?</string>
-    <string name="onb_notif_quiet_body">While the button is on, Android keeps a small notification visible. You can hide it; the button keeps working.</string>
-    <string name="onb_notif_quiet_done">The always-on notification is hidden</string>
-    <string name="onb_notif_quiet_action">Hide the always-on notification</string>
     <string name="onb_next">Next</string>
-    <string name="onb_finish">Customize the button</string>
+    <string name="onb_finish">Customize</string>
     <string name="dict_sync_hint">Keep your words and snippets on all your devices</string>
     <string name="dict_snippet_say">Say “%1$s”</string>
     <string-array name="tutorial_samples">
@@ -650,7 +613,7 @@
     <string name="local_need_build">This build can’t download the on-device runtime. Install an official MyWhisper build to use on-device models.</string>
     <string name="diag_intro">Technical details about this app and device. Share them when you report a problem.</string>
     <string name="diag_share">Share</string>
-    <string name="stt_advanced_sub">Silence trimming and noise gate</string>
+    <string name="stt_advanced_sub">Silence trimming and minimum speech volume</string>
     <string name="stt_vad_help">Cut silence at the start and end of each recording</string>
     <string name="err_mic_revoked">MyWhisper can’t use the microphone anymore. Open MyWhisper to allow it again.</string>
     <string name="onb_try_point_1">Tap it to start, tap again to finish.</string>
@@ -665,13 +628,12 @@
     <string name="lang_names_locale">en</string>
     <string name="lang_auto">Auto-detect (any language)</string>
     <string name="stt_needs_free_ram">Needs ~%1$s free RAM</string>
-    <string name="cleanup_prompt_load_failed">Couldn\u2019t load the built-in prompt.</string>
+    <string name="cleanup_prompt_load_failed">Couldn\'t load the default instructions.</string>
     <string name="sync_syncing">syncing…</string>
     <string name="sync_waiting_title">Waiting for response (%1$d)</string>
     <string name="sync_waiting_sub">You sent a pairing request. Accept it on the other device; no action needed here except cancel.</string>
     <!-- Settings guide (#125): one line before a Settings jump, and the picture-in-picture card. -->
     <string name="guide_hint_overlay">Find MyWhisper and turn on “Allow display over other apps”.</string>
-    <string name="guide_hint_channel">Turn off the switch at the top.</string>
     <string name="guide_hint_a11y">Android will show a warning: tap Allow.</string>
     <string name="guide_a11y_title">Turn on dictation</string>
     <!-- Accessibility steps by manufacturer: unconfirmed on real devices, check before release. -->
@@ -709,4 +671,74 @@
     <string name="float_set_up">Set up</string>
     <string name="float_retry_copied">Text copied. Paste it wherever you need it.</string>
     <string name="onb_later">Set up later</string>
+    <string name="cleanup_enable_help">After transcription, AI can fix punctuation and remove filler words.</string>
+    <string name="cleanup_instructions">Instructions for the AI</string>
+    <string name="stt_vad_gate_label">Minimum speech volume</string>
+    <string name="stt_vad_gate_help">A higher setting filters out more background noise but may cut off quiet speech.</string>
+    <string name="form_title_add_stt">Add speech provider</string>
+    <string name="form_title_add_llm">Add cleanup provider</string>
+    <string name="form_title_edit">Edit provider</string>
+    <string name="form_kind">Provider type</string>
+    <string name="kind_cloud">Cloud provider</string>
+    <string name="kind_server">Your own server</string>
+    <string name="kind_local">On this phone</string>
+    <string name="form_kind_server_help">Use MyWhisper on your computer or your own server if it supports OpenAI\'s transcription API.</string>
+    <string name="form_kind_server_llm_help">Use a server you run yourself. Works with Ollama.</string>
+    <string name="form_get_key">Create API key on %1$s</string>
+    <string name="form_key_optional">API key (optional)</string>
+    <string name="form_key_optional_help">Only needed if your server requires one.</string>
+    <string name="stt_model_help">Enter the model name exactly as the provider writes it.</string>
+    <string name="form_model_default">The suggested model is already filled in. Change it if you prefer another one.</string>
+    <string name="form_advanced_sub">Provider name and web address</string>
+    <string name="form_url_cloud">Provider address (blank for default)</string>
+    <string name="form_discard_title">Discard changes?</string>
+    <string name="form_discard_body">If you leave now, you\'ll lose your unsaved changes.</string>
+    <string name="form_discard_confirm">Discard changes</string>
+    <string name="form_discard_keep">Keep editing</string>
+    <string name="llm_keepalive_help">How long the server keeps the model in memory after use (5m for 5 minutes, -1 for always, 0 to unload immediately). Leave blank to let the server decide.</string>
+    <plurals name="stats_words">
+        <item quantity="one">%1$s word</item>
+        <item quantity="other">%1$s words</item>
+    </plurals>
+    <plurals name="stats_dictations">
+        <item quantity="one">%1$d dictation</item>
+        <item quantity="other">%1$d dictations</item>
+    </plurals>
+    <plurals name="stats_streak">
+        <item quantity="one">%1$d-day streak</item>
+        <item quantity="other">%1$d-day streak</item>
+    </plurals>
+    <plurals name="hist_auto_days">
+        <item quantity="one">After %1$d day</item>
+        <item quantity="other">After %1$d days</item>
+    </plurals>
+    <plurals name="hist_auto_body">
+        <item quantity="one">Dictations older than %1$d day will be deleted now from this device and your other synced devices. This can\'t be undone.</item>
+        <item quantity="other">Dictations older than %1$d days will be deleted now from this device and your other synced devices. This can\'t be undone.</item>
+    </plurals>
+    <string name="stats_title">Statistics</string>
+    <string name="stats_empty">Your totals will appear after your first dictation.</string>
+    <string name="hist_page">History and privacy</string>
+    <string name="hist_page_on">Your dictations are saved on this device</string>
+    <string name="hist_page_off">History is off. Your dictations aren\'t saved.</string>
+    <string name="hist_auto">Delete old dictations</string>
+    <string name="hist_auto_never">Never</string>
+    <string name="hist_auto_title">Delete older dictations?</string>
+    <string name="dict_edit_word">Edit word</string>
+    <string name="dict_word_label">Word</string>
+    <string name="dict_trigger_help">If you enter several phrases, separate them with commas.</string>
+    <string name="dict_add_from_history">Add to dictionary</string>
+    <string name="dict_add_from_history_help">Tap a misspelled word, then correct it.</string>
+    <string name="dict_added">Added “%1$s” to your dictionary</string>
+    <string name="onb_speech_title">Where should your dictations be transcribed?</string>
+    <string name="onb_speech_body">Choose who processes your recordings. You can change this anytime in Providers.</string>
+    <string name="onb_speech_cloud">Cloud provider</string>
+    <string name="onb_speech_cloud_sub">Fast, accurate transcription. You\'ll need an account and an API key.</string>
+    <string name="onb_speech_server">Your computer or server</string>
+    <string name="onb_speech_server_sub">Your recordings go only to a computer or server you control. You\'ll need its address.</string>
+    <string name="onb_speech_local">On this phone</string>
+    <string name="onb_speech_local_sub">Once you download a model, you can dictate without an internet connection.</string>
+    <string name="onb_speech_done">All set. %1$s will transcribe your recordings.</string>
+    <string name="onb_speech_change">Choose another provider</string>
+    <string name="onb_speech_skip">You can skip this step for now. The floating button won\'t type what you say until you set up a speech provider.</string>
 </resources>

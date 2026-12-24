@@ -145,6 +145,7 @@ const DARK_CSS: &str = r#"
 @define-color app_accent_fg #14274e;
 @define-color app_selection #293853;
 @define-color app_entry_bg #171a1d;
+@define-color app_switch_off #7b858f;
 @define-color app_entry_border #424b53;
 @define-color app_success #83d6a0;
 @define-color app_danger #ffa1aa;
@@ -300,7 +301,7 @@ pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) {
     parent.append(&header);
 }
 
-fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
+pub(crate) fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
     if widget.widget_name() == name {
         return Some(widget.clone());
     }
@@ -386,14 +387,33 @@ pub fn devices_destination() -> libadwaita::ActionRow {
 
 /// Brief feedback stays attached to the window where the action occurred.
 pub fn toast(from: &impl IsA<gtk4::Widget>, message: &str) {
+    show_toast(from, libadwaita::Toast::new(message));
+}
+
+/// Says what was deleted and offers it back for a few seconds.
+pub fn undo_toast(
+    from: &impl IsA<gtk4::Widget>,
+    message: &str,
+    undo: impl Fn() + 'static,
+) -> libadwaita::Toast {
+    let toast = libadwaita::Toast::new(message);
+    toast.set_use_markup(false);
+    toast.set_button_label(Some(tr("action.undo")));
+    // Not behind older messages: it has to be there right after deleting.
+    toast.set_priority(libadwaita::ToastPriority::High);
+    toast.connect_button_clicked(move |_| undo());
+    show_toast(from, toast.clone());
+    toast
+}
+
+fn show_toast(from: &impl IsA<gtk4::Widget>, toast: libadwaita::Toast) {
     use libadwaita::prelude::*;
-    let mut widget = Some(from.as_ref().clone());
-    while let Some(current) = widget {
-        if let Ok(overlay) = current.clone().downcast::<libadwaita::ToastOverlay>() {
-            overlay.add_toast(libadwaita::Toast::new(message));
-            return;
-        }
-        widget = current.parent();
+    if let Some(overlay) = from
+        .as_ref()
+        .ancestor(libadwaita::ToastOverlay::static_type())
+        .and_downcast::<libadwaita::ToastOverlay>()
+    {
+        overlay.add_toast(toast);
     }
 }
 
@@ -466,6 +486,10 @@ pub fn update_button() -> Button {
     button
 }
 
+/// Every page is this wide at most, page padding included, so nothing
+/// moves sideways when you switch pages.
+pub const COLUMN_WIDTH: i32 = 760;
+
 /// Centered, width-capped content column: the reference look on wide
 /// windows (title included). An `AdwClamp` caps the width but shrinks
 /// on narrow windows instead of forcing a phantom horizontal
@@ -473,6 +497,8 @@ pub fn update_button() -> Button {
 pub fn centered_column(outer: &GtkBox, width: i32) -> GtkBox {
     let clamp = libadwaita::Clamp::new();
     clamp.set_maximum_size(width);
+    // Same number: the default eases in, which gives each page its own width.
+    clamp.set_tightening_threshold(width);
     clamp.set_hexpand(true);
     outer.append(&clamp);
     let col = GtkBox::new(Orientation::Vertical, 18);

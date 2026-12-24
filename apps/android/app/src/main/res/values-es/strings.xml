@@ -34,7 +34,6 @@
     <string name="action_using">En uso</string>
     <string name="action_sync">Sincronizar</string>
     <string name="action_sync_now">Sincronizar ahora</string>
-    <string name="action_show_less">Mostrar menos</string>
     <string name="action_save_prompt">Guardar prompt</string>
 
     <!-- Setup -->
@@ -119,7 +118,6 @@
     <string name="float_need_a11y">Activa el servicio de dictado de MyWhisper — Ajustes → Botón flotante</string>
     <string name="a11y_desc">MyWhisper detecta cuándo hay un campo de texto activo para mostrar el botón flotante e insertar lo que dictas. No guarda el contenido de la pantalla.</string>
     <string name="setup_theme">Tema</string>
-    <string name="setup_prefs">Preferencias</string>
     <string name="setup_behavior_label">Comportamiento</string>
     <string name="drag_reorder">Arrastra para reordenar</string>
     <string name="sync_name_default">generado</string>
@@ -131,11 +129,10 @@
     <string name="stt_provider_all">Todos</string>
     <string name="stt_chain_sub">MyWhisper prueba los proveedores por orden y usa el primero que funciona. La opción «Local» permite transcribir en este móvil. Es experimental y requiere descargar un modelo.</string>
     <string name="stt_local_summary">local · experimental</string>
-    <string name="stt_local_note">No necesita configuración — necesita su pack de modelos.</string>
+    <string name="stt_local_note">Aquí no tienes que configurar nada. Necesitas descargar un modelo.</string>
     <string name="stt_local_why">¿Por qué?</string>
     <string name="stt_local_title">Voz local</string>
     <string name="stt_local_body">La opción «Local» permite transcribir en este móvil sin conexión a internet. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
-    <string name="stt_pack_dest">Carpeta del pack:\n%1$s</string>
     <string name="stt_models_title">Modelos locales</string>
     <string name="stt_models_sub">Descarga un modelo y toca «Usar». La opción «Local» usará ese modelo para transcribir tus dictados.</string>
     <string name="stt_using_model">Modelo: %1$s</string>
@@ -143,32 +140,29 @@
     <string name="stt_lang_single">Solo %1$s</string>
     <string name="stt_dict_badge">✓ Diccionario</string>
     <string name="stt_small_cost_warn">Necesita ~1GB de RAM libre; la velocidad varía según el teléfono — la velocidad medida aparece tras la primera ejecución. Whisper Base sigue siendo la opción predeterminada.</string>
-    <string name="stt_speed_measured">%1$.1f× tiempo real en este teléfono</string>
-    <string name="stt_speed_unmeasured">La velocidad varía según el teléfono — se mide tras la primera ejecución</string>
-    <string name="stt_ram_gate">Requiere gama alta: %1$d MB+ de RAM total (este teléfono: %2$d MB)</string>
-    <string name="stt_ram_gate_unknown">Requiere gama alta: %1$d MB+ de RAM total (este teléfono: desconocido)</string>
-    <string name="stt_lang_follows">Sigue el idioma de captura (%1$s)</string>
-    <string name="stt_lang_fixed">Idioma fijo: %1$s</string>
+    <string name="stt_speed_measured">Este móvil transcribe %1$.1f min de audio por minuto.</string>
+    <string name="stt_ram_gate">Necesitas un móvil de gama alta con al menos %1$d MB de memoria. Este móvil tiene %2$d MB.</string>
+    <string name="stt_ram_gate_unknown">Necesitas un móvil de gama alta con al menos %1$d MB de memoria.</string>
     <string name="llm_ram_need">Necesita %1$d MB de RAM</string>
-    <string name="llm_ram_warn">Puede fallar en teléfonos con poca RAM — el modelo 1B es la opción segura.</string>
+    <string name="llm_ram_warn">Puede que este modelo no funcione en móviles con poca memoria.</string>
     <string name="local_delete_title">¿Eliminar el modelo descargado?</string>
     <string name="local_delete_body">Elimina %1$s de este dispositivo. Puedes descargarlo de nuevo más tarde.</string>
     <string name="local_deleted">Archivos del modelo eliminados.</string>
     <string name="local_downloading_mb">Descargando %1$s · %2$d / %3$d MB</string>
-    <string name="local_pack_present">Pack: presente y listo.</string>
-    <string name="local_pack_missing">Pack: ausente.</string>
-    <string name="local_pack_mismatch">Pack: presente pero SHA no coincide — descárgalo de nuevo.</string>
-    <string name="local_enable_blocked">Local sigue apagado: no hay pack verificado — descárgalo primero.</string>
+    <string name="local_pack_present">Descargado y listo para usar</string>
+    <string name="local_pack_missing">Sin descargar</string>
+    <string name="local_pack_mismatch">El archivo descargado está dañado. Vuelve a descargarlo.</string>
+    <string name="local_enable_blocked">La opción «Local» seguirá desactivada hasta que descargues un modelo.</string>
     <string name="local_download">Descargar modelo</string>
     <string name="local_resume">Continuar</string>
     <string name="local_downloading">Descargando %1$s…</string>
-    <string name="local_downloaded">%1$s descargado — pack verificado.</string>
+    <string name="local_downloaded">Ya se ha descargado %1$s y está listo para usar.</string>
     <string name="local_download_failed">Falló la descarga: %1$s</string>
-    <string name="local_checking">Comprobando pack…</string>
+    <string name="local_checking">Comprobando el archivo descargado…</string>
     <string name="llm_wait_wifi">Esperando Wi-Fi — conéctate a un Wi-Fi no medido y la descarga empezará sola.</string>
     <string name="llm_wait_offline">Esperando conexión de red…</string>
     <string name="llm_use_metered">Usar datos móviles (%1$s MB)</string>
-    <string name="keep_label">Mantener cargado:</string>
+    <string name="keep_label">Mantener el modelo en memoria</string>
     <string name="keep_immediate">Liberar memoria de inmediato</string>
     <string name="keep_1min">1 minuto</string>
     <string name="keep_10min">10 minutos</string>
@@ -190,66 +184,53 @@
     <string name="local_selected_needs_download">Has seleccionado %1$s. Descárgalo para usarlo en este móvil. Mientras tanto, MyWhisper usará los demás proveedores.</string>
     <string name="local_deleted_active">Eliminado %1$s — cambiado a %2$s.</string>
     <string name="local_deleted_active_none">Se ha eliminado %1$s. Ya no quedan modelos en este móvil, así que MyWhisper usará los demás proveedores.</string>
-    <string name="llm_no_pin">Aún no hay SHA fijado para este modelo — descarga desactivada hasta fijar un hash.</string>
+    <string name="llm_no_pin">Este modelo aún no se puede descargar.</string>
     <string name="llm_pack_dest">Archivo del modelo:\n%1$s</string>
-    <string name="stt_add">Añadir servicio</string>
-    <string name="stt_selfhosted_compat">Autohospedado significa cualquier endpoint de voz compatible con OpenAI, incluido el servidor incluido con MyWhisper de escritorio (mismo protocolo de transcripción).</string>
+    <string name="stt_add">Añadir proveedor de voz</string>
     <string name="stt_capture">Captura</string>
     <string name="stt_language">Idioma</string>
-    <string name="stt_vad">Recorte por actividad de voz</string>
-    <string name="stt_vad_gate">Umbral VAD: %1$.2f</string>
+    <string name="stt_vad">Recortar silencios</string>
     <string name="stt_delay">Retraso extra de escucha</string>
     <string name="stt_delay_sub">Sigue grabando un momento tras soltar para no cortar el final.</string>
     <string name="stt_delay_off">Apagado</string>
     <string name="stt_save_capture">Guardar captura</string>
-    <string name="stt_apikey_note">Token Bearer para proxies inversos. Vacío significa sin token.</string>
-    <string name="stt_name">Nombre</string>
+    <string name="stt_name">Nombre en la lista</string>
     <string name="stt_provider">Proveedor</string>
-    <string name="stt_url_server">URL del servidor (http(s) o ws(s))</string>
-    <string name="stt_url_cloud">URL base (vacío = valor del proveedor)</string>
+    <string name="stt_url_server">Dirección del servidor</string>
     <string name="stt_model">Modelo</string>
-    <string name="stt_apikey">Clave API</string>
-    <string name="stt_apikey_show">Mostrar clave API</string>
-    <string name="stt_apikey_hide">Ocultar clave API</string>
-    <string name="stt_streaming">Streaming (servidores ws)</string>
-    <string name="stt_streaming_note">Las URL http(s) siempre usan petición/respuesta; las ws(s) usan el protocolo de streaming de sherpa-onnx.</string>
-    <string name="stt_enabled">Activada</string>
-    <string name="stt_dialog_title">Servicio de voz</string>
+    <string name="stt_apikey">Clave de API</string>
+    <string name="stt_apikey_show">Mostrar clave de API</string>
+    <string name="stt_apikey_hide">Ocultar clave de API</string>
+    <string name="stt_streaming">Enviar audio mientras hablas</string>
+    <string name="stt_streaming_note">Solo funciona si la dirección del servidor empieza por ws:// o wss://.</string>
 
     <!-- Cleanup -->
-    <string name="cleanup_title">Limpieza</string>
-    <string name="cleanup_enable">Mejorar transcripciones con un LLM</string>
-    <string name="cleanup_default_state">Usando el prompt integrado.</string>
-    <string name="cleanup_custom_state">Usando tu prompt personalizado.</string>
+    <string name="cleanup_enable">Limpiar los dictados</string>
+    <string name="cleanup_default_state">Se usan las instrucciones predeterminadas.</string>
+    <string name="cleanup_custom_state">Se usan tus instrucciones personalizadas.</string>
     <string name="cleanup_show_all">Mostrar las %1$d líneas</string>
-    <string name="cleanup_customize">Personalizar</string>
-    <string name="cleanup_edit">Editar</string>
-    <string name="cleanup_reset">Volver al original</string>
-    <string name="cleanup_dialog_title">Prompt de limpieza</string>
-    <string name="cleanup_dialog_note">Se guarda como tu prompt personalizado. Restablecer vuelve al integrado.</string>
-    <string name="cleanup_models">Modelos (se prueban en orden, gana la primera respuesta)</string>
-    <string name="cleanup_models_sub">Si el primer modelo activado falla o no responde, se prueba el siguiente. La limpieza local es experimental y está apagada por defecto — sin su archivo verificado la entrada se omite.</string>
+    <string name="cleanup_reset">Restablecer</string>
+    <string name="cleanup_dialog_title">Editar instrucciones de limpieza</string>
+    <string name="cleanup_dialog_note">Los cambios se guardan como instrucciones personalizadas. Pulsa «Restablecer» para recuperar las predeterminadas.</string>
+    <string name="cleanup_models">Proveedores de limpieza</string>
+    <string name="cleanup_models_sub">MyWhisper prueba los proveedores por orden y pasa al siguiente si uno falla o no devuelve texto. «Local» funciona en este móvil, es experimental y requiere descargar un modelo.</string>
     <string name="cleanup_local_summary">Local · experimental</string>
     <string name="cleanup_local_title">Modelo de lenguaje local</string>
     <string name="cleanup_local_body">Con la opción «Local», la limpieza de texto se hace en este móvil. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
-    <string name="cleanup_add">Añadir modelo</string>
-    <string name="llm_kind">Tipo</string>
-    <string name="llm_local_note">La opción «Local» es experimental y está desactivada por defecto. Cuando hayas descargado un modelo, actívala en la lista de proveedores.</string>
-    <string name="llm_url">URL</string>
-    <string name="llm_url_cloud">URL (vacío = valor del proveedor)</string>
-    <string name="llm_keepalive">Keep-alive (vacío, -1, 0, 5m…)</string>
-    <string name="llm_thinking">Razonamiento</string>
+    <string name="cleanup_add">Añadir proveedor de limpieza</string>
+    <string name="llm_keepalive">Mantener el modelo en memoria</string>
+    <string name="llm_thinking">Razonar antes de responder (tarda más)</string>
     <string name="llm_thinking_default">Por defecto</string>
     <string name="llm_thinking_on">Activado</string>
     <string name="llm_thinking_off">Desactivado</string>
 
     <!-- Dictionary -->
     <string name="dict_words_title">Palabras (%1$d)</string>
-    <string name="dict_words_sub">Nombres y términos que dices a menudo, escritos como quieres que aparezcan.</string>
+    <string name="dict_words_sub">Añade los nombres y términos que usas a menudo tal y como quieres que se escriban.</string>
     <string name="dict_new_word">Nueva palabra</string>
-    <string name="dict_dup">Esa palabra ya está en la lista.</string>
+    <string name="dict_dup">Esa palabra ya está en el diccionario.</string>
     <string name="dict_search_words">Buscar palabras</string>
-    <string name="dict_no_words">Sin palabras — añade nombres y términos que el reconocedor confunde.</string>
+    <string name="dict_no_words">El diccionario está vacío. Añade los nombres y términos que MyWhisper escribe mal.</string>
     <string name="dict_no_match">Sin resultados.</string>
     <string name="confirm_delete_title">¿Eliminar esta entrada?</string>
     <string name="confirm_delete_body">Esto no se puede deshacer. La eliminación también se aplica a los dispositivos con los que se sincroniza.</string>
@@ -259,13 +240,13 @@
     <string name="dict_no_snippets">Sin fragmentos.</string>
     <string name="dict_add_snippet">Añadir fragmento</string>
     <string name="dict_edit_snippet">Editar fragmento</string>
-    <string name="dict_trigger">Activador (se permiten comas)</string>
-    <string name="dict_replacement">Reemplazo</string>
+    <string name="dict_trigger">Lo que dices</string>
+    <string name="dict_replacement">Lo que se escribe</string>
     <string name="dict_tab_words">Palabras</string>
     <string name="dict_tab_snippets">Fragmentos</string>
 
     <!-- Activity -->
-    <string name="act_sub">Tus dictados guardados, calculados en este dispositivo. Borrar el historial también cambia estos totales.</string>
+    <string name="act_sub">Las estadísticas se calculan en este dispositivo a partir de los dictados guardados. Si borras dictados del historial, las estadísticas también se actualizan.</string>
     <string name="act_words">Palabras dictadas</string>
     <string name="act_saved">Historial guardado</string>
     <string name="act_wpm">Palabras por minuto</string>
@@ -288,28 +269,24 @@
     <string name="act_wpm_none">–</string>
 
     <!-- History + privacy -->
-    <string name="hist_privacy">Privacidad y retención</string>
-    <string name="hist_keep">Guardar historial</string>
-    <string name="hist_keep_sub">Apagado = dicta sin guardar.</string>
-    <string name="hist_cancelled">Guardar dictados cancelados</string>
-    <string name="hist_cancelled_sub">Guarda filas de grabaciones canceladas.</string>
-    <string name="hist_days">Borrar transcripciones tras N días (0 = guardar)</string>
-    <string name="hist_delete_older">Borrar antiguas ahora</string>
-    <string name="hist_set_days">indica N días primero</string>
+    <string name="hist_keep">Guardar el historial de dictados</string>
+    <string name="hist_keep_sub">Si desactivas esta opción, MyWhisper escribe lo que dictas sin guardarlo.</string>
+    <string name="hist_cancelled">Guardar los dictados cancelados</string>
+    <string name="hist_cancelled_sub">Guarda también el texto de los dictados que canceles.</string>
     <plurals name="hist_purged">
         <item quantity="one">%1$d entrada antigua borrada</item>
         <item quantity="many">%1$d entradas antiguas borradas</item>
         <item quantity="other">%1$d entradas antiguas borradas</item>
     </plurals>
-    <string name="hist_purge_failed">falló el borrado: %1$s</string>
+    <string name="hist_purge_failed">No se han podido borrar los dictados antiguos. %1$s</string>
     <plurals name="hist_count">
         <item quantity="one">%1$d entrada</item>
         <item quantity="many">%1$d entradas</item>
         <item quantity="other">%1$d entradas</item>
     </plurals>
-    <string name="hist_cleared">historial borrado</string>
-    <string name="hist_clear_failed">falló el borrado: %1$s</string>
-    <string name="hist_delete_failed">falló al eliminar: %1$s</string>
+    <string name="hist_cleared">Historial borrado</string>
+    <string name="hist_clear_failed">No se ha podido borrar el historial. %1$s</string>
+    <string name="hist_delete_failed">No se ha podido borrar el dictado. %1$s</string>
     <string name="hist_search">Buscar transcripciones</string>
     <plurals name="hist_words">
         <item quantity="one">%1$d palabra</item>
@@ -381,11 +358,10 @@
     <string name="notif_pref_sync_sub">Mostrar actividad durante la sincronización.</string>
     <string name="notif_pref_sync_ongoing">Estado fijado</string>
     <string name="notif_pref_sync_ongoing_sub">Mantener fijada la notificación de sincronización.</string>
-    <string name="local_need_full">Los modelos locales necesitan un móvil arm64. Este dispositivo no puede ejecutarlos, así que la voz y la limpieza usan tus proveedores de servidor.</string>
-    <string name="local_singleton_blocked">Solo se permite una entrada Local — ya existe. Cierra esto y usa la entrada Local existente.</string>
-    <string name="local_name_locked">Las entradas Local siempre usan el nombre «Local».</string>
-    <string name="local_show_existing">Mostrar existente</string>
-    <string name="local_arm64_note">La primera descarga también trae el motor de IA local (~17MB, una sola vez). Usa la GPU cuando en este móvil es más rápida; si no, la CPU.</string>
+    <string name="local_need_full">El procesador de este móvil no permite ejecutar modelos en el propio dispositivo. Usa un proveedor en la nube o tu propio servidor.</string>
+    <string name="local_singleton_blocked">La opción «Local» ya está en la lista de proveedores. Úsala desde allí.</string>
+    <string name="local_show_existing">Volver a proveedores</string>
+    <string name="local_arm64_note">La primera descarga incluye también el motor que ejecuta los modelos en el móvil (unos 17 MB, una sola vez). El motor usa el chip gráfico si es más rápido y, si no, el procesador.</string>
     <string name="local_state_enabled">activado</string>
     <string name="local_state_disabled">desactivado</string>
     <string name="llm_local_models_title">Modelos locales</string>
@@ -394,7 +370,7 @@
     <string name="llm_selftest_unavailable">La prueba local no está disponible en esta versión — aún no hay puente de prueba local.</string>
     <string name="llm_selftest_running">Probando modelo local…</string>
     <string name="llm_selftest_pass">OK · %1$d ms · %2$s</string>
-    <string name="llm_selftest_fail">FALLO · %1$d ms · %2$s</string>
+    <string name="llm_selftest_fail">La prueba ha fallado · %1$d ms · %2$s</string>
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Probar</string>
     <string name="provider_test_testing">Probando…</string>
@@ -404,8 +380,8 @@
     <string name="provider_test_need_pack">Descarga y verifica primero el pack local.</string>
     <string name="provider_test_bad_url">La URL debe empezar por http(s):// o ws(s)://.</string>
     <string name="provider_test_bad_base">La URL base debe empezar por http(s)://.</string>
-    <string name="provider_test_server_url_required">La URL del servidor es obligatoria.</string>
-    <string name="provider_test_model_required">El modelo es obligatorio.</string>
+    <string name="provider_test_server_url_required">Introduce la dirección de tu servidor.</string>
+    <string name="provider_test_model_required">Introduce el nombre de un modelo.</string>
 
     <!-- Descargas de modelos en segundo plano (canal propio mw-downloads) -->
     <string name="download_channel">Descargas de modelos</string>
@@ -502,7 +478,7 @@
     <string name="task_library_sync">Sincroniza tu biblioteca</string>
     <string name="task_sync_description">Comparte diccionario, fragmentos y datos guardados entre dispositivos</string>
     <string name="task_service_failed">No se pudo actualizar el botón flotante. Comprueba los permisos.</string>
-    <string name="task_api_key_required">Añade una clave API para el endpoint predeterminado del proveedor.</string>
+    <string name="task_api_key_required">Este proveedor requiere una clave de API.</string>
     <string name="material_notification_title">¿Permitir notificaciones?</string>
     <string name="material_notifications_optional">Este permiso se comparte en toda la app. El dictado y la sincronización pueden seguir funcionando si lo rechazas.</string>
     <string name="material_not_now">Ahora no</string>
@@ -522,7 +498,6 @@
     <string name="ux_quiet_notifications_help">Para recuperar el botón enseguida tras pausarlo, permite las notificaciones y deja activados los «Controles del botón flotante». Si quieres recibir menos notificaciones, desactiva «Estado del dictado y la sincronización».</string>
     <string name="ux_notification_choices">Elegir notificaciones</string>
     <string name="ux_status_options_help">Las opciones siguientes afectan solo a las notificaciones de estado visibles. Mantén activada Estado del servicio en segundo plano para verlas.</string>
-    <string name="ux_read_prompt">Leer instrucciones completas</string>
     <string name="ux_notifications_intro">Elige si quieres tener un acceso directo para recuperar el botón durante la pausa u ocultar las notificaciones permanentes.</string>
     <string name="ux_resume_shortcut_title">Reanudar desde una notificación</string>
     <string name="ux_resume_shortcut_help">Opcional: permite las notificaciones para recuperar el botón flotante sin abrir MyWhisper.</string>
@@ -593,14 +568,12 @@
     <string name="home_copied">Copiado</string>
     <string name="home_copied_original">Original copiado</string>
     <string name="home_history_hint">Toca para copiar · Mantén pulsado para ver el original</string>
-    <string name="home_privacy_on">Guardando tus dictados en este dispositivo</string>
-    <string name="home_privacy_off">Historial desactivado; no se guarda nada</string>
     <string name="home_clear_all">Borrar todo el historial</string>
     <string name="home_history_empty">Tus dictados aparecerán aquí.</string>
     <string name="home_today">Hoy</string>
     <string name="home_yesterday">Ayer</string>
     <string name="home_clear_title">¿Borrar todo el historial?</string>
-    <string name="home_clear_body">Se borrarán todos los dictados guardados en este dispositivo. No se puede deshacer.</string>
+    <string name="home_clear_body">Se borrarán todos los dictados guardados en este dispositivo y en los demás dispositivos sincronizados. Esta acción no se puede deshacer.</string>
     <string name="issue_speech_title">Tu último dictado no funcionó</string>
     <string name="issue_cleanup_title">La limpieza de texto no funciona</string>
     <string name="issue_cleanup_body">Tus palabras se escribieron tal cual se oyeron porque ninguno de tus proveedores de limpieza respondió.</string>
@@ -619,25 +592,15 @@
     <string name="onb_welcome_body">MyWhisper añade un pequeño botón flotante junto a donde escribes. Habla y tus palabras aparecen como texto.</string>
     <string name="onb_welcome_point_1">Funciona en cualquier app: mensajes, notas, correo, búsquedas.</string>
     <string name="onb_welcome_point_2">Corrige la puntuación y las muletillas por ti, si quieres.</string>
-    <string name="onb_welcome_point_3">Tú eliges dónde se convierte tu voz en texto.</string>
+    <string name="onb_welcome_point_3">Tú eliges dónde se transcriben tus grabaciones.</string>
     <string name="onb_try_title">Prueba el botón</string>
     <string name="onb_try_body">Toca el cuadro de abajo. El botón flotante aparece junto al teclado, igual que en cualquier otra app.</string>
-    <string name="onb_try_note">Modo práctica: digas lo que digas, escribe una frase de ejemplo. Configura un proveedor de transcripción en Proveedores y escribirá lo que de verdad digas.</string>
+    <string name="onb_try_note">En el modo de prueba, digas lo que digas, se escribe siempre la misma frase de ejemplo.</string>
     <string name="onb_setup_title">Prepara el botón</string>
     <string name="onb_setup_body">Tres permisos permiten que el botón aparezca sobre otras apps y escriba por ti. MyWhisper solo escucha mientras tocas o mantienes el botón.</string>
     <string name="onb_setup_complete">¡Listo! El botón ya se puede usar.</string>
-    <string name="onb_notif_title">Notificaciones (opcional)</string>
-    <string name="onb_notif_body">MyWhisper funciona sin ellas. Si las permites, además tendrás:</string>
-    <string name="onb_notif_point_1">Una forma rápida de recuperar el botón después de pausarlo.</string>
-    <string name="onb_notif_point_2">El progreso mientras se descargan los modelos del dispositivo.</string>
-    <string name="onb_notif_point_3">Un aviso cuando tus dispositivos se sincronizan.</string>
-    <string name="onb_notif_optional">Puedes cambiarlo cuando quieras en Ajustes.</string>
-    <string name="onb_notif_quiet_title">¿Prefieres menos notificaciones?</string>
-    <string name="onb_notif_quiet_body">Mientras el botón está activo, Android mantiene visible una pequeña notificación. Puedes ocultarla; el botón sigue funcionando.</string>
-    <string name="onb_notif_quiet_done">La notificación permanente está oculta</string>
-    <string name="onb_notif_quiet_action">Ocultar la notificación permanente</string>
     <string name="onb_next">Siguiente</string>
-    <string name="onb_finish">Personalizar el botón</string>
+    <string name="onb_finish">Personalizar</string>
     <string name="dict_sync_hint">Mantén tus palabras y fragmentos en todos tus dispositivos</string>
     <string name="dict_snippet_say">Di «%1$s»</string>
     <string-array name="tutorial_samples">
@@ -655,7 +618,7 @@
     <string name="local_need_build">Esta compilación no puede descargar el motor del dispositivo. Instala una versión oficial de MyWhisper para usar modelos en el dispositivo.</string>
     <string name="diag_intro">Detalles técnicos de la app y el dispositivo. Compártelos cuando informes de un problema.</string>
     <string name="diag_share">Compartir</string>
-    <string name="stt_advanced_sub">Recorte de silencios y puerta de ruido</string>
+    <string name="stt_advanced_sub">Recorte de silencios y volumen mínimo de la voz</string>
     <string name="stt_vad_help">Recorta el silencio al principio y al final de cada grabación</string>
     <string name="err_mic_revoked">MyWhisper ya no puede usar el micrófono. Abre MyWhisper para permitirlo de nuevo.</string>
     <string name="onb_try_point_1">Tócalo para empezar y otra vez para terminar.</string>
@@ -669,13 +632,12 @@
     <string name="lang_names_locale">es</string>
     <string name="lang_auto">Detección automática (cualquier idioma)</string>
     <string name="stt_needs_free_ram">Necesita ~%1$s de RAM libre</string>
-    <string name="cleanup_prompt_load_failed">No se pudo cargar el prompt integrado.</string>
+    <string name="cleanup_prompt_load_failed">No se han podido cargar las instrucciones predeterminadas.</string>
     <string name="sync_syncing">sincronizando…</string>
     <string name="sync_waiting_title">Esperando respuesta (%1$d)</string>
     <string name="sync_waiting_sub">Enviaste una solicitud de emparejamiento. Acéptala en el otro dispositivo; aquí solo puedes cancelarla.</string>
     <!-- Guía de Ajustes (#125): una línea antes de abrir Ajustes y la tarjeta de imagen en imagen. -->
     <string name="guide_hint_overlay">Busca MyWhisper y activa “Permitir mostrar sobre otras aplicaciones”.</string>
-    <string name="guide_hint_channel">Desactiva el interruptor de arriba.</string>
     <string name="guide_hint_a11y">Android mostrará un aviso: toca Permitir.</string>
     <string name="guide_a11y_title">Activa el dictado</string>
     <!-- Pasos de Accesibilidad por fabricante: sin confirmar en dispositivos reales. -->
@@ -713,4 +675,79 @@
     <string name="float_set_up">Configurar</string>
     <string name="float_retry_copied">Texto copiado. Pégalo donde quieras.</string>
     <string name="onb_later">Configurar más tarde</string>
+    <string name="cleanup_enable_help">Tras la transcripción, la IA puede corregir la puntuación y quitar las muletillas.</string>
+    <string name="cleanup_instructions">Instrucciones para la IA</string>
+    <string name="stt_vad_gate_label">Volumen mínimo de la voz</string>
+    <string name="stt_vad_gate_help">Si subes el valor, se descarta más ruido de fondo, pero también se pueden perder palabras si hablas bajo.</string>
+    <string name="form_title_add_stt">Añadir proveedor de voz</string>
+    <string name="form_title_add_llm">Añadir proveedor de limpieza</string>
+    <string name="form_title_edit">Editar proveedor</string>
+    <string name="form_kind">Tipo de proveedor</string>
+    <string name="kind_cloud">Proveedor en la nube</string>
+    <string name="kind_server">Servidor propio</string>
+    <string name="kind_local">En este móvil</string>
+    <string name="form_kind_server_help">Usa MyWhisper en tu ordenador o un servidor propio compatible con la API de transcripción de OpenAI.</string>
+    <string name="form_kind_server_llm_help">Usa tu propio servidor. Es compatible con Ollama.</string>
+    <string name="form_get_key">Crear clave de API en %1$s</string>
+    <string name="form_key_optional">Clave de API (opcional)</string>
+    <string name="form_key_optional_help">Solo la necesitas si tu servidor te la pide.</string>
+    <string name="stt_model_help">Escribe el nombre del modelo tal y como aparece en la web del proveedor.</string>
+    <string name="form_model_default">El campo ya incluye el modelo sugerido. Puedes cambiarlo si prefieres otro.</string>
+    <string name="form_advanced_sub">Nombre y dirección web del proveedor</string>
+    <string name="form_url_cloud">Dirección del proveedor (en blanco para usar la habitual)</string>
+    <string name="form_discard_title">¿Descartar los cambios?</string>
+    <string name="form_discard_body">Si sales ahora, perderás los cambios que no hayas guardado.</string>
+    <string name="form_discard_confirm">Descartar cambios</string>
+    <string name="form_discard_keep">Seguir editando</string>
+    <string name="llm_keepalive_help">Tiempo que el servidor mantiene el modelo en memoria tras usarlo (5m para 5 minutos, -1 para siempre, 0 para liberarlo de inmediato). Deja el campo en blanco para que lo decida el servidor.</string>
+    <plurals name="stats_words">
+        <item quantity="one">%1$s palabra</item>
+        <item quantity="many">%1$s palabras</item>
+        <item quantity="other">%1$s palabras</item>
+    </plurals>
+    <plurals name="stats_dictations">
+        <item quantity="one">%1$d dictado</item>
+        <item quantity="many">%1$d dictados</item>
+        <item quantity="other">%1$d dictados</item>
+    </plurals>
+    <plurals name="stats_streak">
+        <item quantity="one">racha de %1$d día</item>
+        <item quantity="many">racha de %1$d días</item>
+        <item quantity="other">racha de %1$d días</item>
+    </plurals>
+    <plurals name="hist_auto_days">
+        <item quantity="one">Al cabo de %1$d día</item>
+        <item quantity="many">Al cabo de %1$d días</item>
+        <item quantity="other">Al cabo de %1$d días</item>
+    </plurals>
+    <plurals name="hist_auto_body">
+        <item quantity="one">Los dictados de hace más de %1$d día se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.</item>
+        <item quantity="many">Los dictados de hace más de %1$d días se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.</item>
+        <item quantity="other">Los dictados de hace más de %1$d días se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.</item>
+    </plurals>
+    <string name="stats_title">Estadísticas</string>
+    <string name="stats_empty">Verás las estadísticas después de tu primer dictado.</string>
+    <string name="hist_page">Historial y privacidad</string>
+    <string name="hist_page_on">Tus dictados se guardan en este dispositivo</string>
+    <string name="hist_page_off">El historial está desactivado. No se guardan tus dictados.</string>
+    <string name="hist_auto">Borrar dictados antiguos</string>
+    <string name="hist_auto_never">Nunca</string>
+    <string name="hist_auto_title">¿Borrar los dictados más antiguos?</string>
+    <string name="dict_edit_word">Editar palabra</string>
+    <string name="dict_word_label">Palabra</string>
+    <string name="dict_trigger_help">Si añades varias frases, sepáralas con comas.</string>
+    <string name="dict_add_from_history">Añadir al diccionario</string>
+    <string name="dict_add_from_history_help">Toca la palabra que esté mal escrita y corrígela.</string>
+    <string name="dict_added">Se ha añadido «%1$s» al diccionario</string>
+    <string name="onb_speech_title">¿Dónde quieres que se transcriban tus dictados?</string>
+    <string name="onb_speech_body">Elige dónde se procesan tus grabaciones. Puedes cambiarlo cuando quieras en «Proveedores».</string>
+    <string name="onb_speech_cloud">Proveedor en la nube</string>
+    <string name="onb_speech_cloud_sub">Transcripción rápida y precisa. Necesitas una cuenta y una clave de API.</string>
+    <string name="onb_speech_server">Tu ordenador o servidor</string>
+    <string name="onb_speech_server_sub">Tus grabaciones solo se envían a un ordenador o servidor que controlas tú. Necesitas su dirección.</string>
+    <string name="onb_speech_local">En este móvil</string>
+    <string name="onb_speech_local_sub">Cuando hayas descargado un modelo, podrás dictar sin conexión a internet.</string>
+    <string name="onb_speech_done">Todo listo. %1$s transcribirá tus grabaciones.</string>
+    <string name="onb_speech_change">Elegir otro proveedor</string>
+    <string name="onb_speech_skip">Puedes saltarte este paso por ahora. El botón flotante no escribirá lo que dictes hasta que configures un proveedor de voz.</string>
 </resources>

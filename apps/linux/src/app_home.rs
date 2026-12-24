@@ -1,22 +1,23 @@
-//! Activity combines dictation status, usage, and history grouped by day.
+//! Activity combines dictation status, history grouped by day, and usage.
 //!
 //! Each entry shows the FINAL transcript (what was pasted). Copy
-//! duplicates it to the clipboard; the ⋮ row exposes the raw STT
-//! output (identical while no post-processor is enabled) and delete
-//! (tombstoned, so sync never resurrects it). Per-entry WPM comes
+//! duplicates it to the clipboard; the ⋮ menu adds a word to the
+//! dictionary, shows the raw STT output (identical while no
+//! post-processor is enabled) and deletes the entry, with undo. Per-entry WPM comes
 //! from stored words/duration ("—" when duration is 0).
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, Label, Orientation, Switch};
+use gtk4::{Box as GtkBox, Button, Label, Orientation, Switch, glib};
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use super::app::{AppState, centered_column};
 use crate::i18n::{tr, trf};
 use crate::settings::HistoryEntry;
+use crate::transcribe::Missing;
 
 fn clear_box(container: &GtkBox) {
     while let Some(child) = container.first_child() {
@@ -101,80 +102,172 @@ fn visible_history(
     Ok((found, more))
 }
 
-fn fill_history(
-    container: &GtkBox,
-    state: &Rc<AppState>,
-    history: &[HistoryEntry],
-    expanded: &Rc<RefCell<HashSet<String>>>,
-    query: &str,
-) {
-    clear_box(container);
-    let query = query.trim();
-    if history.is_empty() {
-        let empty = GtkBox::new(Orientation::Vertical, 8);
-        empty.add_css_class("empty-state");
-        empty.set_halign(gtk4::Align::Center);
-        empty.set_valign(gtk4::Align::Center);
-        empty.set_vexpand(true);
-        let icon = gtk4::Image::from_icon_name("audio-input-microphone-symbolic");
-        icon.set_pixel_size(36);
-        empty.append(&icon);
-        let history_enabled = state.settings.borrow().privacy.history_enabled;
-        let title = if !query.is_empty() {
-            "home.noresults"
-        } else if !history_enabled {
-            "home.historyoff"
-        } else {
-            "home.empty.title"
+/// How many entries are new at the top of a list that is otherwise the
+/// same. `None` when the list has to be built again.
+fn added_on_top(old: &[HistoryEntry], new: &[HistoryEntry], more: bool) -> Option<usize> {
+    let first = old.first()?;
+    let added = new.iter().position(|entry| entry.uuid == first.uuid)?;
+    let rest = &new[added..];
+    let same = old.starts_with(rest) && (rest.len() == old.len() || more);
+    let same_day = day_key(new[0].recorded_at) == day_key(first.recorded_at);
+    (same && same_day).then_some(added)
+}
+
+/// The dictations on screen. Rows reach it to refresh after a change.
+struct HistoryList {
+    state: Rc<AppState>,
+    view: HistoryViewState,
+    list: gtk4::glib::WeakRef<GtkBox>,
+    older: gtk4::glib::WeakRef<Button>,
+    shown: RefCell<(String, Vec<HistoryEntry>)>,
+}
+
+impl HistoryList {
+    fn refresh(self: &Rc<Self>) {
+        let (Some(list), Some(older)) = (self.list.upgrade(), self.older.upgrade()) else {
+            return;
         };
-        let t = Label::new(Some(tr(title)));
-        t.add_css_class("section-title");
-        let hotkeys = state
-            .settings
-            .borrow()
-            .hotkeys
-            .effective_hotkeys()
-            .iter()
-            .map(|b| b.combo.clone())
-            .collect::<Vec<_>>()
-            .join(" / ");
-        let hint = if !query.is_empty() {
-            tr("home.noresults.hint").to_string()
-        } else if !history_enabled {
-            tr("home.historyoff.hint").to_string()
-        } else {
-            trf("home.empty.hint", &[("hotkey", &hotkeys)])
+        let query = self.view.query.borrow().trim().to_string();
+        let (history, more) = match visible_history(
+            &self.state.store,
+            self.view.show_discarded.get(),
+            &query,
+            self.view.limit.get(),
+        ) {
+            Ok(found) => found,
+            Err(e) => {
+                eprintln!("[home] history: {e}");
+                super::app::toast(&list, tr("feedback.savefailed"));
+                return;
+            }
         };
-        let h = Label::new(Some(&hint));
-        h.set_wrap(true);
-        h.set_max_width_chars(55);
-        h.add_css_class("dim");
-        h.set_justify(gtk4::Justification::Center);
-        empty.append(&t);
-        empty.append(&h);
-        container.append(&empty);
-        return;
-    }
-    // Group newest-first entries by local day, preserving order.
-    let mut days: Vec<i64> = Vec::new();
-    let mut by_day: HashMap<i64, Vec<&HistoryEntry>> = HashMap::new();
-    for entry in history {
-        let day = day_key(entry.recorded_at);
-        by_day.entry(day).or_insert_with(|| {
-            days.push(day);
-            Vec::new()
-        });
-        by_day.entry(day).or_default().push(entry);
-    }
-    for day in days {
-        let header = Label::new(Some(day_label(by_day[&day][0].recorded_at).as_str()));
-        header.add_css_class("page-subtitle");
-        header.set_xalign(0.0);
-        container.append(&header);
-        for entry in by_day[&day].iter() {
-            container.append(&entry_card(state, entry, expanded));
+        older.set_visible(more);
+        let (old_query, old) = self.shown.replace((query.clone(), history.clone()));
+        let added = (old_query == query)
+            .then(|| added_on_top(&old, &history, more))
+            .flatten();
+        let today = list
+            .first_child()
+            .and_then(|heading| heading.next_sibling())
+            .and_downcast::<GtkBox>();
+        if let (Some(added), Some(today)) = (added, today) {
+            // A new dictation must not close an open menu or drop a selection.
+            for entry in history[..added].iter().rev() {
+                today.prepend(&entry_row(self, entry));
+            }
+        } else {
+            self.fill(&list, &history, &query);
         }
     }
+
+    fn fill(self: &Rc<Self>, container: &GtkBox, history: &[HistoryEntry], query: &str) {
+        clear_box(container);
+        if history.is_empty() {
+            container.append(&empty_state(&self.state, query));
+            return;
+        }
+        // Newest first, so entries of one local day are together.
+        for day in history.chunk_by(|a, b| day_key(a.recorded_at) == day_key(b.recorded_at)) {
+            let header = Label::new(Some(day_label(day[0].recorded_at).as_str()));
+            header.add_css_class("page-subtitle");
+            header.set_xalign(0.0);
+            container.append(&header);
+            let rows = GtkBox::new(Orientation::Vertical, 0);
+            rows.add_css_class("card");
+            rows.add_css_class("history-day");
+            for entry in day {
+                rows.append(&entry_row(self, entry));
+            }
+            container.append(&rows);
+        }
+    }
+
+    fn delete(self: &Rc<Self>, entry: &HistoryEntry) {
+        let Some(list) = self.list.upgrade() else {
+            return;
+        };
+        if let Err(e) = self.state.store.delete_history(&entry.uuid) {
+            eprintln!("[home] delete: {e}");
+            super::app::toast(&list, tr("feedback.deletefailed"));
+            return;
+        }
+        let data_dir = super::app_settings::data_dir(&self.state);
+        crate::audio::set_deleted_audio_aside(&data_dir, &entry.uuid);
+        self.changed();
+        let this = self.clone();
+        let entry = entry.clone();
+        let uuid = entry.uuid.clone();
+        let audio_dir = data_dir.clone();
+        let toast = super::app::undo_toast(&list, tr("home.deleted"), move || {
+            match this
+                .state
+                .store
+                .restore_history(&entry, &this.state.node_id)
+            {
+                Ok(uuid) => {
+                    crate::audio::restore_deleted_audio(&data_dir, &entry.uuid, &uuid);
+                    this.changed();
+                }
+                Err(e) => {
+                    eprintln!("[home] undo delete: {e}");
+                    super::app::notify(tr("feedback.undofailed"));
+                }
+            }
+        });
+        toast.connect_dismissed(move |_| {
+            crate::audio::remove_deleted_audio(&audio_dir, &uuid);
+        });
+    }
+
+    fn changed(self: &Rc<Self>) {
+        self.refresh();
+        crate::net::sync_after_change(self.state.db_path.clone(), self.state.creds.clone());
+    }
+}
+
+fn empty_state(state: &AppState, query: &str) -> GtkBox {
+    let empty = GtkBox::new(Orientation::Vertical, 8);
+    empty.add_css_class("empty-state");
+    empty.set_halign(gtk4::Align::Center);
+    empty.set_valign(gtk4::Align::Center);
+    empty.set_vexpand(true);
+    let icon = gtk4::Image::from_icon_name("audio-input-microphone-symbolic");
+    icon.set_pixel_size(36);
+    empty.append(&icon);
+    let history_enabled = state.settings.borrow().privacy.history_enabled;
+    let title = if !query.is_empty() {
+        "home.noresults"
+    } else if !history_enabled {
+        "home.historyoff"
+    } else {
+        "home.empty.title"
+    };
+    let t = Label::new(Some(tr(title)));
+    t.add_css_class("section-title");
+    let hotkeys = state
+        .settings
+        .borrow()
+        .hotkeys
+        .effective_hotkeys()
+        .iter()
+        .map(|b| b.combo.clone())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let hint = if !query.is_empty() {
+        tr("home.noresults.hint").to_string()
+    } else if !history_enabled {
+        tr("home.historyoff.hint").to_string()
+    } else {
+        trf("home.empty.hint", &[("hotkey", &hotkeys)])
+    };
+    let h = Label::new(Some(&hint));
+    h.set_wrap(true);
+    h.set_max_width_chars(55);
+    h.add_css_class("dim");
+    h.set_justify(gtk4::Justification::Center);
+    empty.append(&t);
+    empty.append(&h);
+    empty
 }
 
 fn copy_transcript(button: &Button, state: &AppState, text: &str) {
@@ -188,40 +281,50 @@ fn copy_transcript(button: &Button, state: &AppState, text: &str) {
     }
 }
 
-fn entry_card(
-    state: &Rc<AppState>,
-    entry: &HistoryEntry,
-    expanded: &Rc<RefCell<HashSet<String>>>,
-) -> GtkBox {
-    if entry.discarded {
-        return discarded_card(state, entry);
-    }
-    let card = GtkBox::new(Orientation::Vertical, 2);
-    card.add_css_class("card");
-    card.add_css_class("history-entry");
-
-    // Header row: time · wpm left, copy + ⋮ right.
+fn entry_row(list: &Rc<HistoryList>, entry: &HistoryEntry) -> GtkBox {
+    let row = GtkBox::new(Orientation::Vertical, 2);
+    row.add_css_class("history-entry");
+    // Time and speed on the left, copy and the menu on the right.
     let head = GtkBox::new(Orientation::Horizontal, 8);
-    let meta = Label::new(Some(
-        format!("{} · {}", time_label(entry.recorded_at), entry_wpm(entry)).as_str(),
-    ));
+    let time = time_label(entry.recorded_at);
+    // A canceled recording has a length but no text.
+    let meta = Label::new(Some(&if entry.discarded {
+        format!(
+            "{time} · {}s · {}",
+            entry.duration_secs,
+            tr("home.discarded")
+        )
+    } else {
+        format!("{time} · {}", entry_wpm(entry))
+    }));
     meta.set_xalign(0.0);
+    meta.set_wrap(true);
     meta.add_css_class("dim");
     meta.set_hexpand(true);
     head.append(&meta);
+    row.append(&head);
+    if entry.discarded {
+        let delete = Button::with_label(tr("home.delete"));
+        delete.add_css_class("destructive-action");
+        let list = list.clone();
+        let entry = entry.clone();
+        delete.connect_clicked(move |_| list.delete(&entry));
+        head.append(&delete);
+        return row;
+    }
     let copy = Button::with_label(tr("home.copy"));
     {
         let text = entry.text.clone();
-        let state = state.clone();
-        copy.connect_clicked(move |button| copy_transcript(button, &state, &text));
+        let list = list.clone();
+        copy.connect_clicked(move |button| copy_transcript(button, &list.state, &text));
     }
     head.append(&copy);
-    let more = Button::from_icon_name("view-more-symbolic");
+    let more = gtk4::MenuButton::new();
+    more.set_icon_name("view-more-symbolic");
     more.set_tooltip_text(Some(tr("home.more")));
     more.update_property(&[gtk4::accessible::Property::Label(tr("home.more"))]);
     more.add_css_class("flat");
     head.append(&more);
-    card.append(&head);
 
     let text = Label::new(Some(entry.text.as_str()));
     text.set_xalign(0.0);
@@ -229,57 +332,94 @@ fn entry_card(
     text.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     text.set_selectable(true);
     text.add_css_class("history-text");
-    card.append(&text);
+    row.append(&text);
 
-    // Action row (revealed by ⋮): raw toggle + delete.
-    let actions = GtkBox::new(Orientation::Horizontal, 8);
-    actions.set_visible(false);
-    let raw_btn = Button::with_label(tr("home.viewraw"));
-    let del_btn = Button::with_label(tr("home.delete"));
-    del_btn.add_css_class("destructive-action");
-    actions.append(&raw_btn);
-    actions.append(&del_btn);
-    card.append(&actions);
+    let raw_box = original_text(list, entry);
+    raw_box.set_visible(list.view.expanded.borrow().contains(&entry.uuid));
+    row.append(&raw_box);
     {
-        let actions = actions.clone();
-        more.connect_clicked(move |_| {
-            actions.set_visible(!actions.is_visible());
+        let list = list.clone();
+        let entry = entry.clone();
+        more.set_create_popup_func(move |more| {
+            more.set_popover(Some(&entry_menu(&list, &entry, &text, &raw_box)));
         });
     }
-    {
-        let state = state.clone();
+    row
+}
+
+fn entry_menu(
+    list: &Rc<HistoryList>,
+    entry: &HistoryEntry,
+    text: &Label,
+    raw_box: &GtkBox,
+) -> gtk4::Popover {
+    let popover = gtk4::Popover::new();
+    let items = GtkBox::new(Orientation::Vertical, 2);
+    let item = |label: &str, action: Box<dyn Fn()>| {
+        let button = Button::with_label(label);
+        button.add_css_class("flat");
+        if let Some(label) = button.child().and_downcast::<Label>() {
+            label.set_xalign(0.0);
+        }
+        let popover = popover.downgrade();
+        button.connect_clicked(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+            action();
+        });
+        items.append(&button);
+        button
+    };
+    item(tr("home.addword.menu"), {
+        let list = list.clone();
+        let text = text.clone();
+        Box::new(move || {
+            let all = text.text();
+            // Bounds are in characters, not bytes.
+            let selected: String = text
+                .selection_bounds()
+                .map(|(start, end)| {
+                    let (start, end) = (start as usize, end as usize);
+                    all.chars().skip(start).take(end - start).collect()
+                })
+                .unwrap_or_default();
+            super::app_dictionary::add_word_dialog(&text, &list.state, &all, &selected);
+        })
+    });
+    let shown = raw_box.is_visible();
+    let raw_label = if shown {
+        "home.hideraw"
+    } else {
+        "home.viewraw"
+    };
+    item(tr(raw_label), {
+        let expanded = list.view.expanded.clone();
+        let raw_box = raw_box.clone();
         let uuid = entry.uuid.clone();
-        del_btn.connect_clicked(move |button| {
-            let state = state.clone();
-            let uuid = uuid.clone();
-            let button = button.clone();
-            let card = button.parent().and_then(|p| p.parent());
-            super::app::confirm(
-                &button.clone(),
-                tr("confirm.delete.title"),
-                tr("confirm.delete.body"),
-                tr("action.delete"),
-                move || match state.store.delete_history(&uuid) {
-                    Ok(()) => {
-                        super::app::toast(&button, tr("feedback.deleted"));
-                        if let Some(card) = &card {
-                            card.set_visible(false);
-                        }
-                        crate::net::sync_after_change(state.db_path.clone(), state.creds.clone());
-                    }
-                    Err(e) => {
-                        eprintln!("[home] delete: {e}");
-                        super::app::toast(&button, tr("feedback.deletefailed"));
-                    }
-                },
-            );
-        });
-    }
+        Box::new(move || {
+            raw_box.set_visible(!shown);
+            if shown {
+                expanded.borrow_mut().remove(&uuid);
+            } else {
+                expanded.borrow_mut().insert(uuid.clone());
+            }
+        })
+    });
+    item(tr("home.delete"), {
+        let list = list.clone();
+        let entry = entry.clone();
+        Box::new(move || list.delete(&entry))
+    })
+    .add_css_class("destructive-action");
+    popover.set_child(Some(&items));
+    popover
+}
 
-    // Raw transcript section (OpenWhispr-style inline expansion).
+/// What the speech engine returned, before cleanup.
+fn original_text(list: &Rc<HistoryList>, entry: &HistoryEntry) -> GtkBox {
     let raw_box = GtkBox::new(Orientation::Vertical, 6);
     raw_box.add_css_class("raw-transcript");
-    raw_box.set_visible(expanded.borrow().contains(&entry.uuid));
     let raw_title = Label::new(Some(tr("home.raw.title")));
     raw_title.set_xalign(0.0);
     raw_title.add_css_class("dim");
@@ -289,8 +429,8 @@ fn entry_card(
     let copy_raw = Button::with_label(tr("home.copyraw"));
     {
         let text = entry.raw_text.clone();
-        let state = state.clone();
-        copy_raw.connect_clicked(move |button| copy_transcript(button, &state, &text));
+        let list = list.clone();
+        copy_raw.connect_clicked(move |button| copy_transcript(button, &list.state, &text));
     }
     raw_head.append(&copy_raw);
     raw_box.append(&raw_head);
@@ -308,91 +448,7 @@ fn entry_card(
         note.add_css_class("dim");
         raw_box.append(&note);
     }
-    card.append(&raw_box);
-    {
-        let raw_box = raw_box.clone();
-        let expanded = expanded.clone();
-        let uuid = entry.uuid.clone();
-        raw_btn.set_label(if raw_box.is_visible() {
-            tr("home.hideraw")
-        } else {
-            tr("home.viewraw")
-        });
-        raw_btn.connect_clicked(move |button| {
-            let show = !raw_box.is_visible();
-            raw_box.set_visible(show);
-            button.set_label(if show {
-                tr("home.hideraw")
-            } else {
-                tr("home.viewraw")
-            });
-            if let Ok(mut set) = expanded.try_borrow_mut() {
-                if show {
-                    set.insert(uuid.clone());
-                } else {
-                    set.remove(&uuid);
-                }
-            }
-        });
-    }
-    card
-}
-
-/// Midway-cancelled utterance: timestamp + duration, dimmed, no
-/// text (never transcribed), delete only. Shown iff the discarded
-/// toggle is on.
-fn discarded_card(state: &Rc<AppState>, entry: &HistoryEntry) -> GtkBox {
-    let card = GtkBox::new(Orientation::Vertical, 2);
-    card.add_css_class("card");
-    card.add_css_class("history-entry");
-    let head = GtkBox::new(Orientation::Horizontal, 8);
-    let meta = Label::new(Some(
-        format!(
-            "{} · {}s · {}",
-            time_label(entry.recorded_at),
-            entry.duration_secs,
-            tr("home.discarded")
-        )
-        .as_str(),
-    ));
-    meta.set_xalign(0.0);
-    meta.add_css_class("dim");
-    meta.set_hexpand(true);
-    head.append(&meta);
-    let del_btn = Button::with_label(tr("home.delete"));
-    del_btn.add_css_class("destructive-action");
-    {
-        let state = state.clone();
-        let uuid = entry.uuid.clone();
-        del_btn.connect_clicked(move |button| {
-            let state = state.clone();
-            let uuid = uuid.clone();
-            let button = button.clone();
-            let card = button.parent().and_then(|p| p.parent());
-            super::app::confirm(
-                &button.clone(),
-                tr("confirm.delete.title"),
-                tr("confirm.delete.body"),
-                tr("action.delete"),
-                move || match state.store.delete_history(&uuid) {
-                    Ok(()) => {
-                        super::app::toast(&button, tr("feedback.deleted"));
-                        if let Some(card) = &card {
-                            card.set_visible(false);
-                        }
-                        crate::net::sync_after_change(state.db_path.clone(), state.creds.clone());
-                    }
-                    Err(e) => {
-                        eprintln!("[home] delete: {e}");
-                        super::app::toast(&button, tr("feedback.deletefailed"));
-                    }
-                },
-            );
-        });
-    }
-    head.append(&del_btn);
-    card.append(&head);
-    card
+    raw_box
 }
 
 const HISTORY_PAGE: usize = 200;
@@ -514,13 +570,13 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
         .map(|p| p.state_dir)
         .unwrap_or_default();
     let banner = GtkBox::new(Orientation::Vertical, 10);
+    banner.set_widget_name("activity-status");
     banner.add_css_class("card");
     banner.add_css_class("status-banner");
     let status = GtkBox::new(Orientation::Horizontal, 8);
     let dot = Label::new(Some("●"));
-    dot.set_valign(gtk4::Align::Start);
     status.append(&dot);
-    let service_info = GtkBox::new(Orientation::Vertical, 4);
+    let service_info = GtkBox::new(Orientation::Vertical, 2);
     service_info.set_hexpand(true);
     let banner_label = Label::new(None);
     banner_label.add_css_class("row-label");
@@ -544,12 +600,19 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             let result = std::sync::Arc::new(std::sync::Mutex::new(None));
             let sender = result.clone();
             std::thread::spawn(move || {
-                let success = std::process::Command::new("systemctl")
-                    .args(["--user", "start", "mywhisper.service"])
-                    .stdin(std::process::Stdio::null())
-                    .output()
-                    .map(|o| o.status.success())
-                    .unwrap_or(false);
+                let run = |action| {
+                    std::process::Command::new("systemctl")
+                        .args(["--user", action, "mywhisper.service"])
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+                };
+                let success = run("start");
+                // Packages install the service disabled. Without this, dictation
+                // would be gone after the next login. NixOS manages it itself.
+                if success && !run("enable") {
+                    eprintln!("[home] the service won't start by itself at login");
+                }
                 *sender.lock().unwrap() = Some(success);
             });
             let button = button.clone();
@@ -572,12 +635,11 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             });
         });
     }
-    let shortcut_row = GtkBox::new(Orientation::Horizontal, 8);
-    let hk_label = Label::new(Some(tr("home.hotkeys")));
-    hk_label.set_xalign(0.0);
-    hk_label.set_wrap(true);
-    hk_label.set_hexpand(true);
-    shortcut_row.append(&hk_label);
+    let shortcuts = Button::with_label(tr("home.changeshortcut"));
+    shortcuts.add_css_class("text-link");
+    shortcuts.set_valign(gtk4::Align::Center);
+    shortcuts.connect_clicked(|button| super::app::navigate(button, "settings", "Hotkeys"));
+    status.append(&shortcuts);
     let hk_switch = Switch::new();
     hk_switch.set_active(state.settings.borrow().hotkeys.hotkeys_enabled);
     hk_switch.set_valign(gtk4::Align::Center);
@@ -590,8 +652,8 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             gtk4::glib::Propagation::Proceed
         });
     }
-    shortcut_row.append(&hk_switch);
-    banner.append(&shortcut_row);
+    hk_switch.set_tooltip_text(Some(tr("home.hotkeys")));
+    status.append(&hk_switch);
     let actions = gtk4::FlowBox::new();
     actions.set_selection_mode(gtk4::SelectionMode::None);
     actions.set_halign(gtk4::Align::Start);
@@ -601,11 +663,33 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
     start_slot.set_child(Some(&start));
     actions.append(&start_slot);
     let setup = Button::with_label(tr("home.setup"));
-    setup.connect_clicked(|button| super::app::navigate(button, "providers", "Speech to Text"));
+    let problem = Rc::new(Cell::new(""));
+    {
+        let problem = problem.clone();
+        setup.connect_clicked(move |button| match problem.get() {
+            "home.svc.nopermission" | "home.svc.noshortcut" => {
+                super::app::navigate(button, "settings", "Hotkeys");
+            }
+            key => {
+                super::app::navigate(button, "providers", "Speech to Text");
+                let section = match key {
+                    "home.svc.nomodel" => "speech-models",
+                    "home.svc.noengine" => "speech-engines",
+                    _ => return,
+                };
+                let section = button
+                    .root()
+                    .and_then(|root| super::app::find_named(root.upcast_ref(), section))
+                    .and_downcast::<gtk4::Expander>();
+                if let Some(section) = section {
+                    section.set_expanded(true);
+                    // Focus also scrolls to it.
+                    section.grab_focus();
+                }
+            }
+        });
+    }
     actions.append(&setup);
-    let shortcuts = Button::with_label(tr("home.shortcuts"));
-    shortcuts.connect_clicked(|button| super::app::navigate(button, "settings", "Hotkeys"));
-    actions.append(&shortcuts);
     banner.append(&actions);
     overview.append(&banner);
 
@@ -632,6 +716,10 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             let binding = settings.hotkeys.effective_hotkeys().into_iter().next();
             let provider_missing =
                 !settings.stt.entries.is_empty() && settings.stt.chain().is_empty();
+            let missing = state
+                .db_path
+                .parent()
+                .and_then(|dir| crate::transcribe::engine_missing(&settings.stt, dir));
             if let Some(binding) = binding {
                 let key = match binding.mode {
                     crate::settings::ActivationMode::Push => "home.shortcut.hold",
@@ -647,8 +735,17 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             let heartbeat = crate::service::read_heartbeat(&state_dir);
             state.service_alive.set(heartbeat.is_some());
             start_slot.set_visible(heartbeat.is_none());
+            let hotkey_problem = heartbeat
+                .as_ref()
+                .and_then(|hb| hb.get("hotkey_problem")?.as_str())
+                .unwrap_or_default()
+                .to_string();
             let key = match heartbeat {
                 None => "home.svc.off",
+                Some(_) if provider_missing => "home.svc.provider",
+                Some(_) if missing == Some(Missing::Model) => "home.svc.nomodel",
+                Some(_) if missing == Some(Missing::Engine) => "home.svc.noengine",
+                Some(_) if missing.is_some() => "home.svc.unhealthy",
                 Some(hb)
                     if hb
                         .get("engine_failures")
@@ -658,8 +755,9 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
                 {
                     "home.svc.unhealthy"
                 }
-                Some(_) if provider_missing => "home.svc.provider",
                 Some(_) if !enabled => "home.paused",
+                Some(_) if hotkey_problem == "no_permission" => "home.svc.nopermission",
+                Some(_) if hotkey_problem == "unavailable" => "home.svc.noshortcut",
                 Some(hb)
                     if hb
                         .get("hotkeys_listening")
@@ -671,11 +769,22 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
                 Some(_) => "home.svc.on",
             };
             banner_label.set_text(tr(key));
-            if matches!(key, "home.svc.unhealthy" | "home.svc.provider") {
-                setup.add_css_class("suggested-action");
-            } else {
+            // Either there is something to fix, or this is how to dictate.
+            let works = matches!(key, "home.svc.on" | "home.paused" | "home.svc.resuming");
+            actions.set_visible(!works);
+            shortcut_hint.set_visible(works);
+            if key == "home.svc.off" {
                 setup.remove_css_class("suggested-action");
+            } else {
+                setup.add_css_class("suggested-action");
             }
+            problem.set(key);
+            setup.set_label(tr(match key {
+                "home.svc.nomodel" => "home.viewmodels",
+                "home.svc.noengine" => "home.viewengines",
+                "home.svc.nopermission" | "home.svc.noshortcut" => "home.fixshortcut",
+                _ => "home.setup",
+            }));
             dot.remove_css_class("cap-ok");
             dot.remove_css_class("cap-no");
             dot.remove_css_class("dim");
@@ -692,7 +801,11 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
     refresh_banner
 }
 
-fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState) -> Rc<dyn Fn()> {
+fn history_panel(
+    history: &GtkBox,
+    state: &Rc<AppState>,
+    view: &HistoryViewState,
+) -> Rc<HistoryList> {
     let history_header = GtkBox::new(Orientation::Horizontal, 8);
     let title = Label::new(Some(tr("home.history")));
     title.add_css_class("section-title");
@@ -701,7 +814,7 @@ fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState
     title.set_hexpand(true);
     history_header.append(&title);
     let privacy = Button::with_label(tr("home.privacy"));
-    privacy.add_css_class("flat");
+    privacy.add_css_class("text-link");
     privacy.connect_clicked(|button| super::app::navigate(button, "settings", "Privacy & Data"));
     history_header.append(&privacy);
     history.append(&history_header);
@@ -722,57 +835,36 @@ fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState
     older.set_halign(gtk4::Align::Center);
     history.append(&older);
 
-    let refresh: Rc<dyn Fn()> = Rc::new({
-        let state = state.clone();
-        let view = view.clone();
-        let list = list.downgrade();
-        let older = older.downgrade();
-        move || {
-            let (Some(list), Some(older)) = (list.upgrade(), older.upgrade()) else {
-                return;
-            };
-            let query = view.query.borrow();
-            match visible_history(
-                &state.store,
-                view.show_discarded.get(),
-                &query,
-                view.limit.get(),
-            ) {
-                Ok((history, more)) => {
-                    older.set_visible(more);
-                    fill_history(&list, &state, &history, &view.expanded, &query);
-                }
-                Err(e) => {
-                    eprintln!("[home] history: {e}");
-                    super::app::toast(&list, tr("feedback.savefailed"));
-                }
-            }
-        }
+    let shown = Rc::new(HistoryList {
+        state: state.clone(),
+        view: view.clone(),
+        list: list.downgrade(),
+        older: older.downgrade(),
+        shown: Default::default(),
     });
-    refresh();
+    shown.refresh();
     {
-        let limit = view.limit.clone();
-        let refresh = refresh.clone();
+        let shown = shown.clone();
         older.connect_clicked(move |_| {
+            let limit = &shown.view.limit;
             limit.set(limit.get() + HISTORY_PAGE);
-            refresh();
+            shown.refresh();
         });
     }
     {
         let query = view.query.clone();
         search.connect_changed(move |search| *query.borrow_mut() = search.text().to_string());
-        let refresh = refresh.clone();
-        search.connect_search_changed(move |_| refresh());
+        let shown = shown.clone();
+        search.connect_search_changed(move |_| shown.refresh());
     }
     {
-        let show_discarded = view.show_discarded.clone();
-        let refresh = refresh.clone();
+        let shown = shown.clone();
         toggle.connect_toggled(move |toggle| {
-            show_discarded.set(toggle.is_active());
-            refresh();
+            shown.view.show_discarded.set(toggle.is_active());
+            shown.refresh();
         });
     }
-    refresh
+    shown
 }
 
 pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita::BreakpointBin {
@@ -783,50 +875,50 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
     scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
     root.set_child(Some(&scrolled));
     let outer = GtkBox::new(Orientation::Vertical, 0);
-    outer.add_css_class("page");
     scrolled.set_child(Some(&outer));
     let col = centered_column(&outer, 1050);
+    col.add_css_class("page");
     super::app::page_heading(&col, tr("nav.insights"), "");
 
+    let alerts = GtkBox::new(Orientation::Vertical, 16);
+    col.append(&alerts);
+    let refresh_banner = status_card(&alerts, state);
+    let refresh_failed = failed_card(&alerts, state);
+
     let panes = GtkBox::new(Orientation::Horizontal, 24);
+    panes.set_margin_top(8);
     col.append(&panes);
-    let overview_slot = libadwaita::Clamp::new();
-    overview_slot.set_size_request(390, -1);
-    overview_slot.set_maximum_size(390);
-    overview_slot.set_valign(gtk4::Align::Start);
-    let overview = GtkBox::new(Orientation::Vertical, 16);
-    overview_slot.set_child(Some(&overview));
-    panes.append(&overview_slot);
     let history = GtkBox::new(Orientation::Vertical, 8);
     history.set_hexpand(true);
     history.set_valign(gtk4::Align::Start);
     panes.append(&history);
+    let shown = history_panel(&history, state, view);
 
-    let refresh_banner = status_card(&overview, state);
-    let refresh_failed = failed_card(&overview, state);
-    let jump = Button::with_label(tr("home.history.jump"));
-    jump.add_css_class("flat");
-    jump.set_halign(gtk4::Align::Start);
-    jump.set_visible(false);
-    overview.append(&jump);
+    // Beside the history when there is room, folded above it when not.
     let usage = super::app_insights::panel(state);
-    overview.append(&usage);
-    let refresh = history_panel(&history, state, view);
-    {
-        let history = history.downgrade();
-        let col = col.downgrade();
-        let scroll = scrolled.downgrade();
-        jump.connect_clicked(move |_| {
-            let (Some(history), Some(col), Some(scroll)) =
-                (history.upgrade(), col.upgrade(), scroll.upgrade())
-            else {
-                return;
-            };
-            if let Some(bounds) = history.compute_bounds(&col) {
-                scroll.vadjustment().set_value(f64::from(bounds.y()));
-            }
-        });
-    }
+    usage.set_margin_top(8);
+    let usage_title = Label::new(Some(tr("insights.usage")));
+    usage_title.add_css_class("section-title");
+    let expander = gtk4::Expander::new(None);
+    expander.set_widget_name("activity-usage");
+    expander.set_label_widget(Some(&usage_title));
+    expander.set_expanded(true);
+    expander.set_child(Some(&usage));
+    usage
+        .bind_property("visible", &expander, "visible")
+        .sync_create()
+        .build();
+    let usage_slot = libadwaita::Clamp::new();
+    usage_slot.set_size_request(340, -1);
+    usage_slot.set_maximum_size(340);
+    usage_slot.set_tightening_threshold(760);
+    usage_slot.set_valign(gtk4::Align::Start);
+    usage_slot.set_child(Some(&expander));
+    expander
+        .bind_property("visible", &usage_slot, "visible")
+        .sync_create()
+        .build();
+    panes.append(&usage_slot);
     let narrow = libadwaita::Breakpoint::new(
         libadwaita::BreakpointCondition::parse("max-width: 810sp").unwrap(),
     );
@@ -835,9 +927,26 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
         "orientation",
         Some(&Orientation::Vertical.to_value()),
     );
-    narrow.add_setter(&overview_slot, "width-request", Some(&(-1i32).to_value()));
-    narrow.add_setter(&overview_slot, "maximum-size", Some(&760i32.to_value()));
-    narrow.add_setter(&jump, "visible", Some(&true.to_value()));
+    narrow.add_setter(&panes, "spacing", Some(&12i32.to_value()));
+    narrow.add_setter(&usage_slot, "width-request", Some(&(-1i32).to_value()));
+    narrow.add_setter(&usage_slot, "maximum-size", Some(&760i32.to_value()));
+    narrow.add_setter(&expander, "expanded", Some(&false.to_value()));
+    narrow.connect_apply(gtk4::glib::clone!(
+        #[weak]
+        panes,
+        #[weak]
+        usage_slot,
+        move |_| panes.reorder_child_after(&usage_slot, gtk4::Widget::NONE)
+    ));
+    narrow.connect_unapply(gtk4::glib::clone!(
+        #[weak]
+        panes,
+        #[weak]
+        history,
+        #[weak]
+        usage_slot,
+        move |_| panes.reorder_child_after(&usage_slot, Some(&history))
+    ));
     root.add_breakpoint(narrow);
 
     let state = state.clone();
@@ -857,7 +966,7 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
         refresh_banner();
         refresh_failed();
         if seen.replace(token) != token {
-            refresh();
+            shown.refresh();
         }
         gtk4::glib::ControlFlow::Continue
     });
@@ -866,7 +975,29 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
 
 #[cfg(test)]
 mod tests {
-    use super::visible_history;
+    use super::{added_on_top, visible_history};
+    use crate::settings::HistoryEntry;
+
+    #[test]
+    fn only_new_dictations_of_the_same_day_are_added_in_place() {
+        let entry = |uuid: &str, recorded_at| HistoryEntry {
+            uuid: uuid.into(),
+            recorded_at,
+            ..Default::default()
+        };
+        let day = 86_400 * 1000 + 43_200;
+        let old = [entry("b", day + 1), entry("a", day)];
+        let new = [entry("c", day + 2), entry("b", day + 1), entry("a", day)];
+        assert_eq!(added_on_top(&old, &old, false), Some(0));
+        assert_eq!(added_on_top(&old, &new, false), Some(1));
+        // The oldest one left the page, or was deleted.
+        assert_eq!(added_on_top(&old, &new[..2], true), Some(1));
+        assert_eq!(added_on_top(&old, &new[..2], false), None);
+        assert_eq!(added_on_top(&old, &old[1..], false), None);
+        assert_eq!(added_on_top(&[], &new, false), None);
+        let tomorrow = [entry("d", day + 86_400 * 2), new[1].clone(), new[2].clone()];
+        assert_eq!(added_on_top(&old, &tomorrow, false), None);
+    }
 
     #[test]
     fn search_reaches_entries_older_than_the_page() {

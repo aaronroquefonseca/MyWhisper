@@ -224,8 +224,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "settings.cleanup" => ("Text cleanup", "Limpieza de texto"),
         "settings.cleanup.sub" => (
-            "Polish dictations after transcription.",
-            "Mejora los dictados después de transcribirlos.",
+            "After each dictation, the first model below to respond corrects punctuation and grammar. If none responds, you get the original text.",
+            "Tras cada dictado, el primer modelo de la lista que responda corrige la puntuación y la gramática. Si ninguno responde, se mantiene el texto original.",
         ),
         "settings.privacy" => ("Privacy & storage", "Privacidad y almacenamiento"),
         "settings.privacy.sub" => (
@@ -241,12 +241,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.appearance" => ("Appearance", "Apariencia"),
         "group.sound" => ("Sound", "Sonido"),
         "group.clipboard" => ("Clipboard", "Portapapeles"),
-        "group.paste" => ("Automatic paste", "Pegado automático"),
         "group.floating" => ("Recording indicator", "Indicador de grabación"),
         "group.language" => ("Language", "Idioma"),
         "group.microphone" => ("Microphone", "Micrófono"),
         "group.dictation" => ("Dictation", "Dictado"),
-        "group.smart" => ("Smart shortcut timing", "Tiempo del atajo inteligente"),
         "group.engine" => ("Engine", "Motor"),
         "group.cloud" => (
             "Cloud provider · your API key",
@@ -256,7 +254,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.vad" => ("Voice activity", "Actividad de voz"),
         "group.provider" => ("Provider", "Proveedor"),
         "group.cloudfallback" => ("Cloud fallback (BYOK)", "Respaldo en la nube (BYOK)"),
-        "group.cleanup" => ("Dictation cleanup", "Limpieza de dictados"),
         "group.audioret" => ("Audio retention", "Retención de audio"),
         "group.transcripts" => ("Transcripts", "Transcripciones"),
         "group.version" => ("Version", "Versión"),
@@ -280,20 +277,40 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Ocultar la transcripción del historial del portapapeles",
         ),
         "row.pastebackend" => ("Paste tool", "Herramienta de pegado"),
-        "group.hotkeysource" => ("Shortcut source", "Origen de los atajos"),
-        "row.hotkeysource" => ("Listen through", "Escuchar mediante"),
+        "row.hotkeysource" => ("Shortcut detection", "Detección de atajos"),
         "opt.hotkeyauto" => ("Automatic", "Automático"),
         "opt.hotkeyevdev" => ("Keyboard devices", "Dispositivos de teclado"),
         "opt.hotkeyportal" => ("Desktop portal", "Portal del escritorio"),
         "opt.hotkeyx11" => ("X11 (XInput2)", "X11 (XInput2)"),
         "opt.hotkeycommand" => ("Compositor keybinds only", "Solo atajos del compositor"),
-        "note.hotkeysource" => (
-            "Desktop portal: KDE, GNOME 48+ and Hyprland ask you to confirm the shortcut and may let you change it; Escape-to-cancel is not available. X11: X11 sessions only, no extra permissions. Keyboard devices: works everywhere but needs your user in the input group, which lets any app you run read every key. Automatic tries the portal, then X11, then keyboard devices. With any source, compositor keybinds can run `mywhisper --dictate toggle` (or press/release where the compositor binds key release); \"Compositor keybinds only\" turns the other sources off.",
-            "Portal del escritorio: KDE, GNOME 48+ e Hyprland te piden confirmar el atajo y pueden dejarte cambiarlo; Escape para cancelar no está disponible. X11: solo sesiones X11, sin permisos extra. Dispositivos de teclado: funciona en todas partes pero requiere que tu usuario esté en el grupo input, lo que permite a cualquier aplicación que ejecutes leer todas las teclas. Automático prueba el portal, luego X11 y luego los dispositivos de teclado. Con cualquier origen, los atajos del compositor pueden ejecutar `mywhisper --dictate toggle` (o press/release si el compositor detecta soltar la tecla); \"Solo atajos del compositor\" desactiva los demás orígenes.",
+        "note.hotkeyauto" => (
+            "MyWhisper tries the desktop portal first, then X11, then reads the keyboard directly.",
+            "MyWhisper prueba primero el portal del escritorio, después X11 y, por último, lee el teclado directamente.",
         ),
+        "note.hotkeyportal" => (
+            "KDE, GNOME 48 or later and Hyprland ask you to confirm the shortcut, and you can't use Esc to cancel dictation.",
+            "En KDE, GNOME 48 o posterior y Hyprland tendrás que confirmar el atajo y no podrás cancelar el dictado con Esc.",
+        ),
+        "note.hotkeyx11" => (
+            "Only works in X11 sessions and requires no extra permissions.",
+            "Solo funciona en sesiones X11 y no requiere permisos adicionales.",
+        ),
+        "note.hotkeyevdev" => (
+            "Works on any desktop, but you must belong to the “input” group, which lets any app you run read every keystroke.",
+            "Funciona en cualquier escritorio, pero debes pertenecer al grupo «input», lo que permite a cualquier aplicación que ejecutes leer todas las teclas que pulses.",
+        ),
+        "note.hotkeycommand" => (
+            "This disables the other methods, so set up a desktop shortcut that runs mywhisper --dictate toggle.",
+            "Esta opción desactiva los demás métodos, así que configura un atajo en el escritorio que ejecute mywhisper --dictate toggle.",
+        ),
+        "group.advanced" => ("Advanced", "Avanzado"),
+        "hotkeys.change" => (
+            "Click to change this shortcut",
+            "Haz clic para cambiar el atajo",
+        ),
+        "hotkeys.add" => ("Add shortcut", "Añadir atajo"),
+        "hotkeys.type" => ("Enter shortcut manually", "Escribir el atajo a mano"),
         "row.pastecombo" => ("Paste shortcut", "Atajo de pegado"),
-        "status.available" => ("Available", "Disponible"),
-        "status.missing" => ("Not found", "No encontrado"),
         "row.startpos" => ("Start position", "Posición inicial"),
         "row.uilang" => ("Interface language", "Idioma de la interfaz"),
         "row.sttlang" => ("Transcription language", "Idioma de transcripción"),
@@ -315,18 +332,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.dl.failed" => ("Failed: {err}", "Falló: {err}"),
         "stt.sherpa.installed" => ("Installed", "Instalado"),
         "stt.gpu.title" => ("Engines", "Motores"),
-        "stt.gpu.sherpa" => (
-            "These models run on the integrated sherpa runtime — server packs above do not apply.",
-            "Estos modelos usan el runtime sherpa integrado — los paquetes de servidor no aplican.",
-        ),
-        "stt.gpu.backend" => ("Backend", "Backend"),
+        "stt.gpu.backend" => ("Engine", "Motor"),
         "stt.gpu.cpu" => ("CPU", "CPU"),
         "stt.gpu.cuda" => ("CUDA (NVIDIA)", "CUDA (NVIDIA)"),
         "stt.gpu.vulkan" => ("Vulkan (AMD/Intel)", "Vulkan (AMD/Intel)"),
-        "copy.wlcopy" => (
-            "wl-copy (package wl-clipboard)",
-            "wl-copy (paquete wl-clipboard)",
-        ),
         "stt.gpu.detected" => (
             "NVIDIA: {gpu} · Vulkan tools: {vulkan}",
             "NVIDIA: {gpu} · Herramientas de Vulkan: {vulkan}",
@@ -358,15 +367,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "group.sttchain" => ("Transcription priority", "Prioridad de transcripción"),
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
-        "stt.models.compatnote" => (
-            "Not all models support dictionary hinting and live streaming (lower latency).",
-            "No todos los modelos admiten sugerencias del diccionario ni streaming en directo (menor latencia).",
-        ),
         "stt.models.full" => ("Fully supported", "Totalmente compatible"),
-        "stt.models.nostream" => ("No live streaming", "Sin streaming en directo"),
+        "stt.models.nostream" => (
+            "Text appears when you finish speaking.",
+            "El texto aparece cuando terminas de hablar.",
+        ),
         "stt.models.neither" => (
-            "No live streaming nor dictionary hinting",
-            "Ni streaming en directo ni sugerencias del diccionario",
+            "Text appears when you finish speaking. This model doesn't use the dictionary.",
+            "El texto aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
         ),
         "stt.models.nodict" => ("No dictionary hinting", "Sin sugerencias del diccionario"),
         "stt.needle.engine" => ("Needle engine", "Motor Needle"),
@@ -381,7 +389,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.serverurl" => ("Server URL", "URL del servidor"),
         "row.language" => ("Language", "Idioma"),
         "row.vad" => ("Voice activity detection", "Detección de actividad de voz"),
-        "row.vadthreshold" => ("VAD threshold", "Umbral VAD"),
+        "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
         "group.spec" => (
             "Speculative streaming for whisper",
             "Streaming especulativo para whisper",
@@ -415,8 +423,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.lmmodels" => ("Configured models", "Modelos configurados"),
         "group.lmchain" => ("Models", "Modelos"),
         "cleanup.priority.note" => (
-            "Try enabled models in order. If none succeeds, keep the original text. Cloud models receive your text.",
-            "Prueba los modelos activos en orden. Si ninguno funciona, conserva el texto original. Los modelos en la nube reciben tu texto.",
+            "Cloud models receive your text.",
+            "Los modelos en la nube reciben tu texto.",
         ),
         "cleanup.models.empty" => (
             "Add a language model to use text cleanup.",
@@ -450,7 +458,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.usedefault" => ("Use default", "Usar predeterminado"),
         "action.fullscreen" => ("Full screen", "Pantalla completa"),
         "action.exitfullscreen" => ("Exit full screen", "Salir de pantalla completa"),
-        "row.cleanup" => ("Clean up transcriptions", "Limpiar transcripciones"),
+        "row.cleanup" => ("Text cleanup", "Limpieza de texto"),
         "row.keepaudio" => ("Keep audio recordings", "Conservar grabaciones de audio"),
         "row.storedaudio" => ("Stored audio", "Audio guardado"),
         "row.storedtranscripts" => ("Stored transcripts", "Transcripciones guardadas"),
@@ -562,7 +570,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Resuming dictation shortcuts",
             "Reanudando los atajos de dictado",
         ),
-        "home.svc.on" => ("Dictation service running", "Servicio de dictado activo"),
+        "home.svc.on" => ("Ready to dictate", "Ya puedes dictar"),
         "home.svc.off" => ("Dictation service stopped", "Servicio de dictado detenido"),
         "home.svc.unhealthy" => (
             "Transcription needs attention",
@@ -575,8 +583,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Guardar entradas de grabaciones canceladas",
         ),
         "row.appversion" => ("Application version", "Versión de la aplicación"),
-        "row.cachepath" => ("Cache path", "Ruta de caché"),
-        "row.cacheactions" => ("Cache actions", "Acciones de caché"),
+        "row.cachepath" => ("Downloaded models folder", "Carpeta de modelos descargados"),
+        "row.cacheactions" => ("Downloaded models", "Modelos descargados"),
         "row.resetall" => ("Reset all application data", "Restablecer todos los datos"),
         "row.animation" => ("Animation", "Animación"),
         "row.bars" => ("Bars", "Barras"),
@@ -584,7 +592,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.viztheme" => ("Theme", "Tema"),
         "row.ornament" => ("Ornament", "Ornamento"),
         "row.idle" => ("Idle animation", "Animación en reposo"),
-        "row.addcombo" => ("New shortcut", "Nuevo atajo"),
         // Dropdown options
         "opt.system" => ("System", "Sistema"),
         "opt.light" => ("Light", "Claro"),
@@ -645,7 +652,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "opt.silhouette" => ("Silhouette", "Silueta"),
         "opt.calm" => ("Calm", "Calma"),
         // Hotkeys capture UI
-        "hotkeys.record" => ("Capture keys", "Capturar teclas"),
         "hotkeys.suspending" => ("Pausing shortcuts…", "Pausando atajos…"),
         "hotkeys.suspendfailed" => (
             "Could not pause global shortcuts.",
@@ -657,17 +663,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Enter a valid shortcut, such as Ctrl+Alt+D.",
             "Introduce un atajo válido, como Ctrl+Alt+D.",
         ),
-        "hotkeys.invalid" => ("Invalid, try again", "Inválido, inténtalo de nuevo"),
         "hotkeys.unsupported" => ("Key not supported", "Tecla no compatible"),
-        "hotkeys.pressnow" => ("Press keys now…", "Pulsa teclas ahora…"),
-        "hotkeys.recordhint" => (
-            "Click, then press the key combo",
-            "Clic y pulsa la combinación",
-        ),
-        "hotkeys.behavior" => (
-            "Behavior for the new binding",
-            "Comportamiento del nuevo atajo",
-        ),
         // Smart timing
         "smart.label" => (
             "Maximum tap duration (ms)",
@@ -878,15 +874,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.close" => ("Close", "Cerrar"),
         "action.copy" => ("Copy", "Copiar"),
         "action.remove" => ("Remove", "Quitar"),
-        "action.reset" => ("Reset", "Restablecer"),
         "action.create" => ("Create", "Crear"),
         // Dictionary
         "dict.title" => ("Dictionary", "Diccionario"),
         "dict.tab.words" => ("Words", "Palabras"),
         "dict.tab.snippets" => ("Snippets", "Fragmentos"),
         "dict.words.empty" => (
-            "No words yet. Add names or specialist terms to guide supported transcription engines. Recognition can still vary.",
-            "Aún no hay palabras. Añade nombres o términos especializados para orientar a los motores compatibles. El reconocimiento puede variar.",
+            "Your dictionary is empty. Add names and terms that MyWhisper misspells.",
+            "El diccionario está vacío. Añade los nombres y términos que MyWhisper escribe mal.",
         ),
         "dict.words.add" => (
             "For example, MyWhisper or a person’s name",
@@ -1040,7 +1035,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "No se pudo eliminar. Inténtalo de nuevo.",
         ),
         "feedback.downloadbusy" => (
-            "Models or runtimes are being changed. Wait for the operation to finish, then try again.",
+            "Models or engines are being changed. Wait for the operation to finish, then try again.",
             "Hay cambios en curso en los modelos o motores. Espera a que termine la operación e inténtalo de nuevo.",
         ),
         "feedback.reset_running" => ("Resetting…", "Restableciendo…"),
@@ -1049,9 +1044,78 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Se restablecieron tus datos. Aún quedan descargas o grabaciones por eliminar.",
         ),
         "feedback.cleared" => ("Saved data cleared", "Datos guardados borrados"),
-        "home.history" => ("Recent dictations", "Dictados recientes"),
-        "home.history.jump" => ("Go to recent dictations", "Ir a los dictados recientes"),
-        "home.search" => ("Search recent dictations", "Buscar dictados recientes"),
+        "home.history" => ("Dictation history", "Historial de dictados"),
+        "home.changeshortcut" => ("Change shortcut", "Cambiar atajo"),
+        "home.deleted" => ("Dictation deleted", "Dictado eliminado"),
+        "home.addword" => ("Add to dictionary", "Añadir al diccionario"),
+        "home.addword.menu" => ("Add to dictionary…", "Añadir al diccionario…"),
+        "home.addword.help" => (
+            "Click a misspelled word, then correct it in the field below.",
+            "Haz clic en la palabra mal escrita y corrígela en el campo de abajo.",
+        ),
+        "home.addword.done" => (
+            "Added “{word}” to your dictionary",
+            "Se ha añadido «{word}» al diccionario",
+        ),
+        "paste.auto" => ("Automatic", "Automático"),
+        "paste.auto.note" => (
+            "MyWhisper chooses a tool that works in your current session.",
+            "MyWhisper elige una herramienta compatible con tu sesión actual.",
+        ),
+        "paste.test" => ("Test pasting", "Probar el pegado"),
+        "paste.test.field" => (
+            "The test text should appear here",
+            "Aquí debería aparecer el texto de prueba",
+        ),
+        "paste.test.sample" => ("This is a test.", "Esto es una prueba."),
+        "paste.test.ok" => (
+            "Text pasted successfully.",
+            "El texto se ha pegado correctamente.",
+        ),
+        "paste.test.none" => (
+            "The tool ran, but no text appeared. Try another paste tool below.",
+            "La herramienta se ha ejecutado, pero no se ha pegado nada. Elige otra herramienta de pegado más abajo.",
+        ),
+        "paste.test.failed" => (
+            "The paste tool failed. {reason}",
+            "La herramienta de pegado ha fallado. {reason}",
+        ),
+        "paste.missing" => ("{tool} isn't installed.", "Falta instalar {tool}."),
+        "paste.needsservice" => (
+            "ydotool requires its background service to be running.",
+            "Para usar ydotool, su servicio debe estar activo en segundo plano.",
+        ),
+        "group.pastetools" => ("Copy and paste settings", "Ajustes de copiado y pegado"),
+        "home.svc.nopermission" => (
+            "Shortcut unavailable. Keyboard access required.",
+            "Sin permiso para leer el teclado",
+        ),
+        "home.svc.noshortcut" => (
+            "Couldn't register the shortcut with your desktop.",
+            "El escritorio no pudo registrar el atajo.",
+        ),
+        "home.svc.nomodel" => (
+            "The selected speech model isn't downloaded.",
+            "Falta descargar el modelo de voz elegido.",
+        ),
+        "home.viewmodels" => ("View models", "Ver modelos"),
+        "home.fixshortcut" => ("Shortcut settings", "Ajustes de atajos"),
+        "home.svc.noengine" => (
+            "The engine for the selected model isn't downloaded.",
+            "Falta descargar el motor del modelo elegido.",
+        ),
+        "home.viewengines" => ("View engines", "Ver motores"),
+        "stt.local.using" => ("Using {model}", "Modelo en uso: {model}"),
+        "cleanup.needstest" => (
+            "Test a model before turning this on.",
+            "Prueba un modelo antes de activar la limpieza de texto.",
+        ),
+        "action.undo" => ("Undo", "Deshacer"),
+        "feedback.undofailed" => (
+            "Couldn't undo the deletion.",
+            "No se ha podido deshacer el cambio.",
+        ),
+        "home.search" => ("Search dictations", "Buscar en los dictados"),
         "home.noresults" => ("No matching dictations", "No hay dictados que coincidan"),
         "home.noresults.hint" => (
             "Try another search or clear the search field.",
@@ -1060,7 +1124,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.more" => ("More actions", "Más acciones"),
         "home.hideraw" => ("Hide original", "Ocultar original"),
         "home.setup" => ("Set up dictation", "Configurar dictado"),
-        "home.shortcuts" => ("Shortcuts", "Atajos"),
         "home.privacy" => ("History settings", "Ajustes del historial"),
         "home.historyoff" => ("History is turned off", "El historial está desactivado"),
         "home.historyoff.hint" => (
@@ -1088,18 +1151,18 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Toca {key} para alternar o mantén para hablar.",
         ),
         "dict.subtitle" => (
-            "Guide recognition with words. Insert saved text with spoken snippets.",
-            "Orienta el reconocimiento con palabras. Inserta texto guardado con fragmentos de voz.",
+            "Add names and terms to help MyWhisper spell them correctly. Use snippets to insert saved text by saying a phrase.",
+            "Añade nombres y términos para ayudar a MyWhisper a escribirlos bien. Con los fragmentos puedes insertar un texto guardado con solo decir una frase.",
         ),
         "dict.words.hint" => (
-            "Add names and terms you use often. Engines with dictionary support use them as hints.",
-            "Añade nombres y términos habituales. Los motores compatibles los usan como sugerencias.",
+            "Some speech engines use this list to help spell the words you dictate.",
+            "Algunos motores de voz usan esta lista como referencia para escribir correctamente las palabras que dictas.",
         ),
         "dict.words.label" => ("Word or phrase", "Palabra o frase"),
         "dict.words.create" => ("Add word", "Añadir palabra"),
         "dict.snippets.hint" => (
-            "Say a trigger phrase while dictating to insert saved text. Separate alternative triggers with commas.",
-            "Di una frase de activación al dictar para insertar texto guardado. Separa las frases alternativas con comas.",
+            "Enter the phrase you'll say to insert this text. If you want to use several phrases, separate them with commas.",
+            "Escribe la frase que dirás para insertar este texto. Si quieres usar varias, sepáralas con comas.",
         ),
         "dict.snippets.label" => ("Spoken triggers", "Frases de activación"),
         "dict.snippets.expansion" => ("Text to insert", "Texto que se insertará"),
@@ -1108,14 +1171,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Enter both a trigger phrase and the text to insert.",
             "Introduce la frase de activación y el texto que se insertará.",
         ),
+        "dict.word.deleted" => ("Deleted “{word}”", "Se ha eliminado «{word}»"),
+        "dict.snippet.deleted" => ("Snippet deleted", "Fragmento eliminado"),
         "dict.duplicate" => (
             "This word or trigger already exists. Edit the existing entry instead.",
             "Esta palabra o frase ya existe. Edita la entrada existente.",
-        ),
-        "confirm.delete.title" => ("Delete this entry?", "¿Eliminar esta entrada?"),
-        "confirm.delete.body" => (
-            "This cannot be undone. The deletion also applies to devices that sync this data.",
-            "No se puede deshacer. El borrado también se aplica a los dispositivos que sincronizan estos datos.",
         ),
         "confirm.audio.title" => (
             "Delete all saved audio?",
@@ -1138,7 +1198,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "¿Eliminar los modelos descargados?",
         ),
         "confirm.cache.body" => (
-            "Downloaded models and runtimes will be removed. Download them again before using on-device transcription.",
+            "Downloaded models and engines will be removed. Download them again before using on-device transcription.",
             "Se borrarán los modelos y motores descargados. Descárgalos de nuevo para transcribir en este dispositivo.",
         ),
         "confirm.reset.title" => (
@@ -1209,10 +1269,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "overlay.dismiss" => ("Dismiss", "Cerrar"),
         "overlay.processing" => ("Transcribing…", "Transcribiendo…"),
-        "stt.local.current" => (
-            "Uses your local model settings below",
-            "Usa los ajustes del modelo local de abajo",
-        ),
         "confirm.engine.title" => ("Remove this configuration?", "¿Quitar esta configuración?"),
         "confirm.engine.body" => (
             "Its saved connection settings will be removed from the priority list. Downloaded models and dictation history stay on this device.",
@@ -1230,22 +1286,25 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "backend.caption.4" => ("Best quality, slowest", "Máxima calidad, más lento"),
         "backend.caption.5" => ("Fast with good quality", "Rápido y de buena calidad"),
         "backend.caption.6" => (
-            "16.9 MB STT, 7 languages, own CPU engine",
-            "16,9 MB, 7 idiomas, motor propio para CPU",
+            "Small · 7 languages · Dedicated engine for the processor (16.9 MB)",
+            "Pequeño · 7 idiomas · Motor propio para el procesador (16,9 MB)",
         ),
         "backend.caption.7" => (
-            "Fast multilingual ASR with auto language detection",
-            "Reconocimiento multilingüe rápido con detección automática del idioma",
+            "Fast · Many languages · Automatic language detection",
+            "Rápido · Muchos idiomas · Detecta el idioma automáticamente",
         ),
         "backend.caption.8" => ("English-only, fast", "Rápido, solo en inglés"),
-        "backend.caption.9" => ("English streaming", "Streaming en inglés"),
+        "backend.caption.9" => (
+            "English · Text appears as you speak",
+            "Inglés · El texto aparece mientras hablas",
+        ),
         "backend.caption.10" => (
-            "Multilingual streaming, 15 languages",
-            "Streaming multilingüe, 15 idiomas",
+            "15 languages · Text appears as you speak",
+            "15 idiomas · El texto aparece mientras hablas",
         ),
         "backend.caption.11" => (
-            "14 languages, no auto-detect (single-language server)",
-            "14 idiomas, sin detección automática (un idioma por servidor)",
+            "14 languages · You must choose the language",
+            "14 idiomas · Tienes que elegir el idioma",
         ),
         "backend.caption.12" => (
             "Multilingual Parakeet fine-tune (CC-BY-SA-4.0)",
@@ -1281,27 +1340,27 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Modelo de Conway Research ({source}), con licencia {license}. Conversión ONNX no oficial con cuantización int8 de velddev ({converter}); pesos sin otros cambios. Se ofrece tal cual, sin garantías. NOTICE, LICENSE y las notas de conversión se instalan con el modelo.",
         ),
         "backend.caption.23" => (
-            "English dictation ASR, drops ums and uhs (CC-BY-4.0)",
-            "ASR inglés para dictado, omite ums y uhs (CC-BY-4.0)",
+            "English · Omits “um” and “uh” (CC-BY-4.0)",
+            "Inglés · Omite las muletillas «um» y «uh» (CC-BY-4.0)",
         ),
         "backend.caption.24" => (
-            "English verbatim ASR, SOTA at its size (CC-BY-4.0)",
-            "ASR inglés literal, SOTA en su tamaño (CC-BY-4.0)",
+            "English · Word for word · Very accurate for its size (CC-BY-4.0)",
+            "Inglés · Palabra por palabra · Muy preciso para su tamaño (CC-BY-4.0)",
         ),
         "backend.caption.25" => (
-            "English verbatim ASR, larger sibling (CC-BY-4.0)",
-            "ASR inglés literal, hermano mayor (CC-BY-4.0)",
+            "English · Word for word · Larger and more accurate (CC-BY-4.0)",
+            "Inglés · Palabra por palabra · Más grande y preciso (CC-BY-4.0)",
         ),
         "backend.caption.26" => (
-            "LLM-based multilingual ASR, 30 languages + dialects",
-            "ASR multilingüe basado en LLM, 30 idiomas + dialectos",
+            "30 languages and dialects · Larger model",
+            "30 idiomas y dialectos · Modelo más grande",
         ),
         "backend.caption.27" => (
-            "Lightweight LLM-based ASR, 30 languages + dialects",
-            "ASR ligero basado en LLM, 30 idiomas + dialectos",
+            "30 languages and dialects · Lightweight model",
+            "30 idiomas y dialectos · Modelo ligero",
         ),
-        "backend.caption.28" => ("Qwen transformers runtime", "Runtime Qwen transformers"),
-        "backend.caption.29" => ("Qwen vLLM runtime", "Runtime Qwen vLLM"),
+        "backend.caption.28" => ("Qwen engine (transformers)", "Motor de Qwen (transformers)"),
+        "backend.caption.29" => ("Qwen engine (vLLM)", "Motor de Qwen (vLLM)"),
         "backend.caption.30" => (
             "CPU or NVIDIA GPU, offline decode (no live streaming); self-contained Python 3.12",
             "CPU o GPU NVIDIA, decodificación offline (sin streaming); Python 3.12 incluido",
@@ -1315,7 +1374,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Recomendado para este equipo: Vulkan",
         ),
         "backend.caption.34" => (
-            "No GPU runtimes detected: CPU is the safe choice",
+            "No compatible GPU detected: CPU is the safe choice",
             "No se ha detectado una GPU compatible: la CPU es la opción segura",
         ),
         "backend.caption.31" => (
@@ -1326,12 +1385,12 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "lm.residency.forever" => ("Until server restarts", "Hasta reiniciar el servidor"),
         "lm.residency.unload" => ("Unload immediately", "Descargar de memoria al terminar"),
         "hotkeys.duplicate" => (
-            "This shortcut already exists. Change its behavior in the list above.",
-            "Este atajo ya existe. Cambia su comportamiento en la lista de arriba.",
+            "This shortcut already exists. Change it in the list above.",
+            "Este atajo ya existe. Cámbialo en la lista de arriba.",
         ),
         "hotkeys.keepone" => (
-            "Keep at least one shortcut. To pause dictation, turn off “Enable shortcuts” in Activity.",
-            "Debes conservar al menos un atajo. Para pausar el dictado, desmarca «Activar atajos» en Actividad.",
+            "Keep at least one shortcut. To pause dictation, use the switch in Activity.",
+            "Debes conservar al menos un atajo. Para pausar el dictado, usa el interruptor de Actividad.",
         ),
         "engine.keepone" => (
             "Keep at least one configuration. Use its switch to turn it off.",

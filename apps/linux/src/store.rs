@@ -222,6 +222,11 @@ fn truncate_wal_briefly(path: &Path, key: &[u8; 32]) -> rusqlite::Result<bool> {
 
 static HISTORY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn new_history_uuid(node_id: &str) -> String {
+    let seq = HISTORY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    format!("{}-{}-{seq}", &node_id[..node_id.len().min(16)], now_ms())
+}
+
 fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
     conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 0"))
         .is_ok()
@@ -912,6 +917,28 @@ impl Store {
         Ok(())
     }
 
+    /// Undo of `delete_history`, from the entry as it was shown. A deleted
+    /// uuid stays deleted on every synced device, so this is a new row
+    /// with the old text and time. Returns its uuid.
+    pub fn restore_history(
+        &self,
+        entry: &crate::settings::HistoryEntry,
+        node_id: &str,
+    ) -> rusqlite::Result<String> {
+        let uuid = new_history_uuid(node_id);
+        self.apply_history(&[HistoryRecord {
+            uuid: uuid.clone(),
+            text: entry.text.clone(),
+            raw_text: entry.raw_text.clone(),
+            words: entry.word_count,
+            duration_secs: entry.duration_secs,
+            deleted: false,
+            discarded: entry.discarded,
+            recorded_at: entry.recorded_at,
+        }])?;
+        Ok(uuid)
+    }
+
     /// Delete history rows with no duration (pre-fix data that pins
     /// words-per-minute at 0). Returns rows removed.
     pub fn delete_zero_duration_history(&self) -> rusqlite::Result<usize> {
@@ -1080,8 +1107,7 @@ impl Store {
         discarded: bool,
         node_id: &str,
     ) -> rusqlite::Result<String> {
-        let seq = HISTORY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let uuid = format!("{}-{}-{seq}", &node_id[..node_id.len().min(16)], now_ms());
+        let uuid = new_history_uuid(node_id);
         self.apply_history(&[HistoryRecord {
             uuid: uuid.clone(),
             text: text.to_string(),
@@ -2014,6 +2040,31 @@ mod tests {
             deleted,
             discarded,
             recorded_at: 1,
+        }
+    }
+
+    #[test]
+    fn undoing_a_delete_brings_the_entry_back_on_synced_devices() {
+        let store = Store::open_memory().unwrap();
+        let peer = Store::open_memory().unwrap();
+        let sync = || {
+            peer.apply_history(&store.export_history().unwrap())
+                .unwrap()
+        };
+        store.apply_history(&[record("one", false, false)]).unwrap();
+        sync();
+        let entry = store.load_history(10, true).unwrap().remove(0);
+        store.delete_history(&entry.uuid).unwrap();
+        sync();
+        store.restore_history(&entry, "node").unwrap();
+        sync();
+        for store in [&store, &peer] {
+            let shown = store.load_history(10, true).unwrap();
+            assert_eq!(shown.len(), 1);
+            assert_eq!(
+                (&shown[0].text, &shown[0].raw_text, shown[0].recorded_at),
+                (&entry.text, &entry.raw_text, entry.recorded_at)
+            );
         }
     }
 

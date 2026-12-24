@@ -12,18 +12,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.core.view.HapticFeedbackConstantsCompat
@@ -40,34 +36,74 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 
-/** The compact, grouped pages used by the three task destinations. */
+/** Space between the screen edge and the cards, and between a card's edge and its text. */
+internal val PAGE_MARGIN = 16.dp
+
+/** A scrolling page of [SettingsGroup]s. */
 @Composable
 internal fun TaskPage(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 8.dp, bottom = 24.dp),
         content = content,
     )
 }
 
+/**
+ * One card with its heading above it, lined up with the text inside. Rows ([DestinationRow],
+ * [ToggleSetting]) go straight in and reach the card's edges; anything else goes in a [SettingsBlock].
+ */
 @Composable
-internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, Modifier.padding(top = 20.dp, bottom = 8.dp),
+internal fun SettingsGroup(title: String? = null, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (title == null) Spacer(Modifier.height(12.dp))
+    else Text(title, Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 20.dp, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth(), content = content)
+    SettingsCard {
+        if (help != null) HelpText(help, Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp, bottom = 4.dp))
+        content()
     }
 }
 
 @Composable
-internal fun DestinationRow(title: String, summary: String, onClick: () -> Unit) {
+internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** Sliders, choices, text and buttons inside a [SettingsGroup], lined up with its rows. */
+@Composable
+internal fun SettingsBlock(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_MARGIN, vertical = 12.dp), content = content)
+}
+
+/** The one way to add something to a list. */
+@Composable
+internal fun AddButton(label: String, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+        Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(label)
+    }
+}
+
+/** Explains a setting or a group. */
+@Composable
+internal fun HelpText(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun DestinationRow(title: String, summary: String?, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(summary) },
+        supportingContent = summary?.let { { Text(it) } },
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
@@ -103,11 +139,9 @@ internal fun availableProviderKinds(kinds: List<String>, localSupported: Boolean
 
 @Composable
 internal fun LocalUnavailableNote() {
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.stt_models_title)) },
-        supportingContent = { Text(stringResource(localUnavailableRes())) },
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    SettingsGroup(stringResource(R.string.stt_models_title)) {
+        SettingsBlock { HelpText(stringResource(localUnavailableRes())) }
+    }
 }
 
 /** Long lists stay inside a bounded, searchable dialog, clear of system bars. */
@@ -204,7 +238,8 @@ internal fun FeedbackSwitch(
 /** Exclusive options use segmented buttons when they fit, radio choices otherwise. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChoiceSetting(label: String, value: String, options: List<String>, onPick: (String) -> Unit) {
+internal fun ChoiceSetting(label: String, value: String, options: List<String>,
+                           modifier: Modifier = Modifier.padding(vertical = 8.dp), onPick: (String) -> Unit) {
     val view = LocalView.current
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -229,8 +264,8 @@ internal fun ChoiceSetting(label: String, value: String, options: List<String>, 
             )
         }
     } else {
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+        Column(modifier.fillMaxWidth()) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val widest = options.maxOfOrNull { measurer.measure(AnnotatedString(it), style = labelStyle).size.width } ?: 0
@@ -279,14 +314,15 @@ private fun RadioChoices(value: String, options: List<String>, onSelect: (String
 
 /** A switch setting is a single accessible, tappable row. */
 @Composable
-internal fun ToggleSetting(title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleSetting(title: String, summary: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val view = LocalView.current
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(summary) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = { next ->
+        supportingContent = summary?.let { { Text(it) } },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent,
+            headlineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)),
+        modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = { next ->
             if (next != checked) {
                 ViewCompat.performHapticFeedback(view, if (next) HapticFeedbackConstantsCompat.TOGGLE_ON else HapticFeedbackConstantsCompat.TOGGLE_OFF)
                 onChange(next)
@@ -304,34 +340,14 @@ internal fun primaryFilterChipColors() = FilterChipDefaults.filterChipColors(
     selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimary,
 )
 
-/** API key / bearer token input, masked by default with an eye toggle so the value can be checked or copied. */
+/** A slider's name with its current value on the right. */
 @Composable
-internal fun ApiKeyField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    isError: Boolean = false,
-    errorText: String? = null,
-) {
-    var shown by rememberSaveable { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(stringResource(R.string.stt_apikey)) },
-        singleLine = true,
-        isError = isError,
-        supportingText = if (isError && errorText != null) ({ Text(errorText) }) else null,
-        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        trailingIcon = {
-            IconButton(onClick = { shown = !shown }) {
-                Icon(
-                    painterResource(if (shown) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
-                    contentDescription = stringResource(if (shown) R.string.stt_apikey_hide else R.string.stt_apikey_show),
-                )
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
+internal fun SliderLabel(label: String, value: String, enabled: Boolean = true) {
+    val alpha = if (enabled) 1f else 0.38f
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    }
 }
 
 /**
@@ -351,9 +367,7 @@ internal fun <T> OptionSlider(
     val view = LocalView.current
     var index by remember(selected) { mutableIntStateOf(options.indexOf(selected).coerceAtLeast(0)) }
     val value = valueText(options[index])
-    val alpha = if (enabled) 1f else 0.38f
-    Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
-    Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    SliderLabel(label, value, enabled)
     Slider(
         value = index.toFloat(),
         valueRange = 0f..options.lastIndex.toFloat(),
@@ -369,5 +383,5 @@ internal fun <T> OptionSlider(
         onValueChangeFinished = { if (options[index] != selected) onPick(options[index]) },
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; stateDescription = value },
     )
-    Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    HelpText(help)
 }

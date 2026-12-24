@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -238,8 +240,12 @@ class MainActivity : ComponentActivity() {
          * vendor default, which requires an API key). Pure for unit tests.
          */
         @JvmStatic
-        internal fun isServerConfigured(s: JSONObject?): Boolean {
-            val entries = s?.optJSONObject("stt")?.optJSONArray("entries") ?: return false
+        internal fun isServerConfigured(s: JSONObject?): Boolean = firstReadyServer(s) != null
+
+        /** The cloud or server speech provider that is tried first. */
+        @JvmStatic
+        internal fun firstReadyServer(s: JSONObject?): JSONObject? {
+            val entries = s?.optJSONObject("stt")?.optJSONArray("entries") ?: return null
             for (i in 0 until entries.length()) {
                 val e = entries.optJSONObject(i) ?: continue
                 if (!e.optBoolean("enabled", true)) continue
@@ -247,9 +253,9 @@ class MainActivity : ComponentActivity() {
                 if (e.optString("model").isBlank()) continue
                 if (e.optString("kind") == "SelfHosted" && e.optString("url").isBlank()) continue
                 if (cloudCredentialsMissing(e.optString("kind"), e.optString("url"), e.optString("api_key"))) continue
-                return true
+                return e
             }
-            return false
+            return null
         }
 
         /**
@@ -1060,6 +1066,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Downloads show their progress as a notification: ask once, when the first one starts. */
+    private fun askNotificationsForDownload() {
+        val asked = getSharedPreferences("mw_state", MODE_PRIVATE).getBoolean("notification_requested", false)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !asked) requestNotificationPermission()
+    }
+
     private fun requestNotificationPermission() {
         refreshPermStates()
         if (notificationsAllowed.value) return
@@ -1589,6 +1601,7 @@ class MainActivity : ComponentActivity() {
             val titles = mapOf(
                 0 to getString(R.string.tab_activity), 1 to getString(R.string.nav_providers),
                 2 to getString(R.string.nav_providers), 3 to getString(R.string.tab_dict),
+                4 to getString(R.string.stats_title), 5 to getString(R.string.hist_page),
                 6 to getString(R.string.ux_devices_sync),
                 9 to getString(R.string.setup_float),
                 8 to getString(R.string.new_notifications), 10 to getString(R.string.setup_mic_button),
@@ -1739,11 +1752,14 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             0 -> ActivityHome(s, onNavigate = ::navigate, onOpenProviders = { tab = it })
                             9 -> BubbleScreen(s, onBehavior = { navigate(10) })
-                            16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) }, onLater = { finishOnboarding() })
+                            16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) }, onLater = { finishOnboarding() },
+                                onProviders = { finishOnboarding(); tab = 1 })
                             18 -> SetupScreen(s)
                             1, 2 -> ProvidersScreen(s, tab) { tab = it }
-                            3 -> DictionaryScreen(s, onSync = { navigate(6) })
-                            17 -> SettingsHome(onNavigate = ::navigate)
+                            3 -> DictionaryScreen(onSync = { navigate(6) })
+                            17 -> SettingsHome(s, onNavigate = ::navigate)
+                            4 -> StatsScreen()
+                            5 -> HistorySettings(s)
                             6 -> SyncScreen(s)
                             8 -> NotificationSettings()
                             10 -> MicrophoneSettings(s)
@@ -1763,15 +1779,11 @@ class MainActivity : ComponentActivity() {
 
     // -- shared widgets -------------------------------------------------
 
+    /** A [SettingsGroup] for pages without their own margin, with its content already inset. */
     @Composable
     private fun Section(title: String, body: @Composable () -> Unit) {
-        Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                body()
-            }
+        Column(Modifier.padding(horizontal = PAGE_MARGIN)) {
+            SettingsGroup(title) { SettingsBlock { body() } }
         }
     }
 
@@ -1798,16 +1810,40 @@ class MainActivity : ComponentActivity() {
             expanded = !expanded
             prefs.edit { putBoolean(prefKey, expanded) }
         }
-        // Same card as [Section] so collapsible and fixed sections line up.
-        Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        SettingsCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
             Column(modifier = Modifier.animateContentSize()) {
                 ExpandHeader(title, summary, expanded, { toggle() })
                 if (expanded) {
-                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) { body() }
+                    Column(Modifier.padding(bottom = 4.dp)) { body() }
                 }
             }
         }
+    }
+
+    /** One downloadable model: name, size, Use, and its own details below. */
+    @Composable
+    private fun ModelRow(name: String, size: String, selected: Boolean, onUse: () -> Unit, details: @Composable ColumnScope.() -> Unit) {
+        HorizontalDivider(Modifier.padding(horizontal = PAGE_MARGIN), color = MaterialTheme.colorScheme.outlineVariant)
+        SettingsBlock {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                    if (size.isNotEmpty()) HelpText(size)
+                }
+                OutlinedButton(onClick = onUse, enabled = !selected) {
+                    Text(stringResource(if (selected) R.string.action_using else R.string.action_use))
+                }
+            }
+            details()
+        }
+    }
+
+    /** Red only when something is wrong; a model that isn't downloaded yet is not an error. */
+    @Composable
+    private fun modelStateColor(row: LocalModelDownload.RowState): Color = when (row) {
+        LocalModelDownload.RowState.PRESENT -> MaterialTheme.colorScheme.primary
+        LocalModelDownload.RowState.MISMATCH, LocalModelDownload.RowState.FAILED -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     /** Provider identity edits; enable and overflow are independent 48dp targets. */
@@ -1830,16 +1866,13 @@ class MainActivity : ComponentActivity() {
     ) {
         var menuOpen by remember { mutableStateOf(false) }
         val name = entry.optString("name").ifBlank { entry.optString("kind") }
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(48.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) { handle() }
                 Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = onEdit).heightIn(min = 64.dp)
-                    .padding(horizontal = 8.dp, vertical = 12.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall)
-                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                    HelpText(summary)
                 }
                 FeedbackSwitch(checked = entry.optBoolean("enabled", true), onCheckedChange = onToggle,
                     enabled = toggleEnabled,
@@ -1858,9 +1891,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (status != null || usingModel != null || busy || result != null || disabledReason != null) {
-                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                    status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    usingModel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                // Lined up with the name, past the drag handle.
+                Column(Modifier.fillMaxWidth().padding(start = 60.dp, end = PAGE_MARGIN, bottom = 12.dp)) {
+                    status?.let { HelpText(it) }
+                    usingModel?.let { HelpText(it) }
                     ProviderTestRow(busy, result, testEnabled, onTest, disabledReason, showButton = false)
                 }
             }
@@ -2192,10 +2226,9 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SettingsHome(onNavigate: (Int) -> Unit) {
+    private fun SettingsHome(s: JSONObject, onNavigate: (Int) -> Unit) {
         TaskPage {
-            Spacer(Modifier.height(12.dp))
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            SettingsGroup {
                 DestinationRow(getString(R.string.settings_guide), getString(R.string.settings_guide_sub), { onNavigate(16) })
             }
             SettingsGroup(getString(R.string.setup_float)) {
@@ -2206,11 +2239,12 @@ class MainActivity : ComponentActivity() {
                 DestinationRow(getString(R.string.ux_devices_sync), getString(R.string.task_sync_description), { onNavigate(6) })
             }
             SettingsGroup(getString(R.string.task_app)) {
+                val historyOn = s.optJSONObject("privacy")?.optBoolean("history_enabled", true) ?: true
+                DestinationRow(getString(R.string.hist_page), getString(if (historyOn) R.string.hist_page_on else R.string.hist_page_off), { onNavigate(5) })
                 DestinationRow(getString(R.string.new_notifications), getString(if (notificationsAllowed.value) R.string.new_notifications_enabled else R.string.new_notifications_description), { onNavigate(8) })
                 DestinationRow(getString(R.string.new_appearance), getString(R.string.new_appearance_description), { onNavigate(11) })
                 DestinationRow(getString(R.string.diag_title), getString(R.string.new_diagnostics_description), { onNavigate(13) })
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -2262,12 +2296,12 @@ class MainActivity : ComponentActivity() {
 
     /**
      * First run: welcome, button setup (required: the pager stops there until
-     * microphone, overlay and dictation service are granted), optional
-     * notifications, then practice with the real floating button. Finishing
+     * microphone, overlay and dictation service are granted), where speech is
+     * transcribed (optional), then practice with the real floating button. Finishing
      * lands on the floating button settings.
      */
     @Composable
-    private fun OnboardingScreen(s: JSONObject, onFinish: () -> Unit, onLater: () -> Unit) {
+    private fun OnboardingScreen(s: JSONObject, onFinish: () -> Unit, onLater: () -> Unit, onProviders: () -> Unit) {
         val setup = bubbleSetupState(s)
         val permissionsDone = setup.microphone && setup.overlay && setup.dictationService
         val pages = if (permissionsDone) 4 else 2
@@ -2291,8 +2325,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         1 -> ButtonSetupContent(setup)
-                        2 -> OnboardingNotificationsPage()
-                        else -> OnboardingPracticePage(active = pager.currentPage == 3, s = s)
+                        2 -> OnboardingSpeechPage(s, setup.speech, onProviders)
+                        else -> OnboardingPracticePage(active = pager.currentPage == 3, s = s, speechReady = setup.speech)
                     }
                     Spacer(Modifier.height(24.dp))
                 } }
@@ -2407,13 +2441,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Practice with the real floating button over a real text field. Only
-     * the transcription is fake ([OverlayService.practiceMode]), and only
-     * while this page is visible and the app is in the foreground.
+     * Practice with the real floating button over a real text field. Until
+     * speech is set up the transcription is fake ([OverlayService.practiceMode]),
+     * and only while this page is visible and the app is in the foreground.
      */
     @Composable
-    private fun OnboardingPracticePage(active: Boolean, s: JSONObject) {
+    private fun OnboardingPracticePage(active: Boolean, s: JSONObject, speechReady: Boolean) {
         val floatOn = s.optJSONObject("preferences")?.optBoolean("float_enabled", true) ?: true
+        androidx.compose.runtime.SideEffect { OverlayService.practiceReal = speechReady }
         if (active) {
             androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
                 OverlayService.practiceMode = true
@@ -2449,8 +2484,7 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
-        Text(getString(R.string.onb_try_note), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!speechReady) HelpText(getString(R.string.onb_try_note))
         val shown by OverlayService.practiceButtonShown.collectAsState()
         if (!shown) {
             Text(getString(R.string.onb_try_locked), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
@@ -2458,129 +2492,99 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Where dictations are transcribed. Optional: [onProviders] leaves for the full list, where on-device models are. */
     @Composable
-    private fun OnboardingNotificationsPage() {
-        @Suppress("UNUSED_EXPRESSION") resumeTick.intValue // re-read the channel after returning from Android settings
-        val hidden = statusChannelHidden()
-        OnboardingHeading(getString(R.string.onb_notif_title))
-        Text(getString(R.string.onb_notif_body), style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.height(12.dp))
-        listOf(R.string.onb_notif_point_1, R.string.onb_notif_point_2, R.string.onb_notif_point_3).forEach {
-            Row(Modifier.padding(vertical = 4.dp)) {
-                Text("•", Modifier.width(20.dp), color = MaterialTheme.colorScheme.primary)
-                Text(getString(it), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        if (!notificationsAllowed.value) {
-            Button(onClick = { requestNotificationPermission() }) { Text(getString(R.string.new_enable_notifications)) }
-            Text(getString(R.string.onb_notif_optional), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            Text("✓ " + getString(R.string.new_notifications_enabled), color = MaterialTheme.colorScheme.primary)
-            SettingsGroup(getString(R.string.onb_notif_quiet_title)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(getString(R.string.onb_notif_quiet_body), style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(12.dp))
-                    if (hidden) {
-                        Text("✓ " + getString(R.string.onb_notif_quiet_done), color = MaterialTheme.colorScheme.primary)
-                    } else {
-                        OutlinedButton(onClick = { openSettingsAndReturn(SettingsGuide.Step.STATUS_CHANNEL) }) {
-                            Text(getString(R.string.onb_notif_quiet_action))
-                        }
-                        SettingsHint(R.string.guide_hint_channel)
-                    }
+    private fun OnboardingSpeechPage(s: JSONObject, ready: Boolean, onProviders: () -> Unit) {
+        var form by remember { mutableStateOf<JSONObject?>(null) }
+        OnboardingHeading(getString(R.string.onb_speech_title))
+        Text(getString(R.string.onb_speech_body), style = MaterialTheme.typography.bodyLarge)
+        val current = firstReadyServer(s)
+        when {
+            current != null -> SettingsGroup {
+                SettingsBlock {
+                    // An unnamed server is stored as "Server"; say what it is instead.
+                    val name = current.optString("name").takeUnless { it.isBlank() || it == ProviderJob.SPEECH.autoName(ProviderJob.SPEECH.serverKind, "") }
+                        ?: if (current.optString("kind") == "Cloud") current.optString("provider") else getString(R.string.onb_speech_server)
+                    Text("✓ " + getString(R.string.onb_speech_done, name),
+                        color = MaterialTheme.colorScheme.primary)
                 }
+                DestinationRow(getString(R.string.onb_speech_change), null) { form = current }
+            }
+            ready -> SettingsGroup {
+                SettingsBlock { Text("✓ " + getString(R.string.onb_speech_local), color = MaterialTheme.colorScheme.primary) }
+            }
+            else -> {
+                SettingsGroup {
+                    DestinationRow(getString(R.string.onb_speech_cloud), getString(R.string.onb_speech_cloud_sub)) { form = newProvider("stt") }
+                    DestinationRow(getString(R.string.onb_speech_server), getString(R.string.onb_speech_server_sub)) {
+                        form = newProvider("stt", ProviderJob.SPEECH.serverKind)
+                    }
+                    if (sttRunnerSupported()) DestinationRow(getString(R.string.onb_speech_local), getString(R.string.onb_speech_local_sub), onProviders)
+                }
+                HelpText(getString(R.string.onb_speech_skip), Modifier.padding(PAGE_MARGIN))
             }
         }
+        form?.let { SpeechProviderForm(s, it, onClose = { form = null }) { form = null } }
     }
 
     @Composable
     private fun BubbleScreen(s: JSONObject, onBehavior: () -> Unit) {
         val setupPrefs = getSharedPreferences("mw_state", MODE_PRIVATE)
         val hapticView = LocalView.current
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.setup_float)) {
+        val refresh = { OverlayService.start(this@MainActivity) }
+        // Foldables (#113): optional separate settings per screen. Off = one shared set, as before.
+        val foldable = remember { FoldScreens.supported(setupPrefs) }
+        var split by remember { mutableStateOf(foldable && FoldScreens.split(setupPrefs)) }
+        // Per-screen settings edit the screen in use, so the preview matches the real button.
+        // The activity is recreated on fold/unfold, so this stays current.
+        val screen = remember { FoldScreens.current(this@MainActivity) }
+        val screenKey: (String) -> String = { FoldScreens.key(it, screen, split) }
+        TaskPage {
+            SettingsGroup {
                 val prefs = s.optJSONObject("preferences") ?: JSONObject()
-                val on = prefs.optBoolean("float_enabled", true)
-                Text(
-                    stringResource(R.string.setup_float_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.setup_float), modifier = Modifier.weight(1f))
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float) }, checked = on, onCheckedChange = {
-                        setFloatingEnabled(s, it)
-                    })
-                }
-                TextButton(onClick = onBehavior) { Text(getString(R.string.setup_mic_button)) }
-                // Foldables (#113): optional separate settings per screen. Off = one shared set, as before.
-                val foldable = remember { FoldScreens.supported(setupPrefs) }
-                var split by remember { mutableStateOf(foldable && FoldScreens.split(setupPrefs)) }
-                // Per-screen settings edit the screen in use, so the preview matches the real button.
-                // The activity is recreated on fold/unfold, so this stays current.
-                val screen = remember { FoldScreens.current(this@MainActivity) }
-                val screenKey: (String) -> String = { FoldScreens.key(it, screen, split) }
+                ToggleSetting(stringResource(R.string.setup_float), stringResource(R.string.setup_float_sub),
+                    prefs.optBoolean("float_enabled", true)) { setFloatingEnabled(s, it) }
+                DestinationRow(stringResource(R.string.setup_mic_button), stringResource(R.string.new_behavior_description), onBehavior)
                 if (foldable) {
                     SplitScreensSetting(split) {
                         split = it
                         FoldScreens.setSplit(setupPrefs, it)
-                        OverlayService.start(this@MainActivity)
+                        refresh()
                     }
                 }
-                if (split) {
-                    val inner = screen == FoldScreens.Screen.INNER
-                    Text(stringResource(if (inner) R.string.fold_inner else R.string.fold_cover), style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 8.dp).semantics { heading() })
-                    Text(stringResource(if (inner) R.string.fold_to_cover else R.string.fold_to_inner), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (split) {
+                val inner = screen == FoldScreens.Screen.INNER
+                ScreenHeading(if (inner) R.string.fold_inner else R.string.fold_cover, if (inner) R.string.fold_to_cover else R.string.fold_to_inner)
+            }
+            // Optional grip (default off): the mic drags itself.
+            val grabKey = screenKey("float_grab")
+            var grab by remember(grabKey) {
+                mutableStateOf(setupPrefs.getBoolean(grabKey, false))
+            }
+            // Grab point on the other screen, for the hold-delay hint below.
+            val otherGrab = remember(grab, screen, split) {
+                setupPrefs.getBoolean(FoldScreens.key("float_grab", FoldScreens.other(screen), split), false)
+            }
+            BubbleAppearanceSettings(setupPrefs, grab, split, screenKey, refresh)
+            SettingsGroup(stringResource(R.string.fold_position)) {
+                ToggleSetting(stringResource(R.string.setup_float_grab), stringResource(R.string.setup_float_grab_sub), grab) {
+                    grab = it
+                    // Keep the stored idle choice; dot choices pause while the grip is on and return after.
+                    setupPrefs.edit { putBoolean(grabKey, it) }
+                    // Rebuild the bubble chrome for the new mode.
+                    refresh()
                 }
-                // Optional grip (default off): the mic drags itself.
-                val grabKey = screenKey("float_grab")
-                var grab by remember(grabKey) {
-                    mutableStateOf(setupPrefs.getBoolean(grabKey, false))
-                }
-                // Grab point on the other screen, for the hold-delay hint below.
-                val otherGrab = remember(grab, screen, split) {
-                    setupPrefs.getBoolean(FoldScreens.key("float_grab", FoldScreens.other(screen), split), false)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.setup_float_grab),
-                        modifier = Modifier.weight(1f),
-                    )
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float_grab) }, checked = grab, onCheckedChange = {
-                        grab = it
-                        // Keep the stored idle choice; dot choices pause while the grip is on and return after.
-                        setupPrefs.edit { putBoolean(grabKey, it) }
-                        // Rebuild the bubble chrome for the new mode.
-                        OverlayService.start(this@MainActivity)
-                    })
-                }
-                Text(
-                    stringResource(R.string.setup_float_grab_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                BubbleAppearanceSettings(setupPrefs, grab, screenKey) { OverlayService.start(this@MainActivity) }
-                if (split) {
-                    // Idle delay is per screen, so it leaves Advanced while the screens are separate.
-                    Spacer(Modifier.height(8.dp))
-                    IdleDelaySetting(setupPrefs, grab, screenKey) { OverlayService.start(this@MainActivity) }
-                    Spacer(Modifier.height(8.dp))
-                    PositionSetting(setupPrefs, screenKey) { OverlayService.start(this@MainActivity) }
-                    HorizontalDivider(Modifier.padding(top = 16.dp, bottom = 8.dp))
-                    Text(stringResource(R.string.fold_both), style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-                }
+                if (split) SettingsBlock { PositionSetting(setupPrefs, screenKey, refresh) }
+            }
+            if (split) ScreenHeading(R.string.fold_both)
+            SettingsGroup {
+                if (split) SettingsBlock { OpacitySetting(setupPrefs, refresh) }
                 var upperLock by remember { mutableStateOf(setupPrefs.getBoolean("float_lock_enabled", true)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.float_lock_enabled), modifier = Modifier.weight(1f))
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.float_lock_enabled) }, checked = upperLock, onCheckedChange = {
-                        upperLock = it
-                        setupPrefs.edit { putBoolean("float_lock_enabled", it) }
-                        OverlayService.start(this@MainActivity)
-                    })
+                ToggleSetting(stringResource(R.string.float_lock_enabled), null, upperLock) {
+                    upperLock = it
+                    setupPrefs.edit { putBoolean("float_lock_enabled", it) }
+                    refresh()
                 }
                 var snoozedUntil by remember { mutableStateOf(setupPrefs.getLong("float_snoozed_until", 0)) }
                 androidx.compose.runtime.DisposableEffect(setupPrefs) {
@@ -2598,59 +2602,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Reveal(snoozedUntil > System.currentTimeMillis()) {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.padding(horizontal = 4.dp), onClick = {
                         startService(Intent(this@MainActivity, OverlayService::class.java)
                             .setAction(OverlayService.ACTION_UNSNOOZE))
                     }) { Text(stringResource(R.string.float_resume)) }
                 }
-                var bubbleOpacity by remember { mutableIntStateOf(setupPrefs.getInt("float_opacity", 65).coerceIn(30, 100)) }
-                Text(getString(R.string.setup_float_opacity), style = MaterialTheme.typography.bodyMedium)
-                Text("$bubbleOpacity%", style = MaterialTheme.typography.bodySmall)
-                Slider(
-                    value = bubbleOpacity.toFloat(),
-                    onValueChange = { bubbleOpacity = it.roundToInt() },
-                    valueRange = 30f..100f,
-                    modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float_opacity); stateDescription = "$bubbleOpacity%" },
-                    onValueChangeFinished = {
-                        setupPrefs.edit { putInt("float_opacity", bubbleOpacity) }
-                        OverlayService.start(this@MainActivity)
-                    },
-                )
                 var advanced by rememberSaveable { mutableStateOf(false) }
-                HorizontalDivider(Modifier.padding(top = 8.dp))
                 ExpandHeader(stringResource(R.string.bubble_advanced), stringResource(R.string.bubble_advanced_sub), advanced,
-                    { advanced = !advanced }, Modifier.bleedHorizontal(16.dp))
+                    { advanced = !advanced })
                 Reveal(advanced) {
                     var followKeyboard by remember { mutableStateOf(setupPrefs.getBoolean("float_follow_keyboard", true)) }
-                    ChoiceSetting(getString(R.string.float_visibility),
-                        getString(if (followKeyboard) R.string.float_follow_keyboard else R.string.float_follow_focus),
-                        listOf(getString(R.string.float_follow_keyboard), getString(R.string.float_follow_focus))) { picked ->
-                        followKeyboard = picked == getString(R.string.float_follow_keyboard)
-                        setupPrefs.edit { putBoolean("float_follow_keyboard", followKeyboard) }
-                        OverlayService.start(this@MainActivity)
+                    SettingsBlock {
+                        ChoiceSetting(getString(R.string.float_visibility),
+                            getString(if (followKeyboard) R.string.float_follow_keyboard else R.string.float_follow_focus),
+                            listOf(getString(R.string.float_follow_keyboard), getString(R.string.float_follow_focus)), Modifier) { picked ->
+                            followKeyboard = picked == getString(R.string.float_follow_keyboard)
+                            setupPrefs.edit { putBoolean("float_follow_keyboard", followKeyboard) }
+                            refresh()
+                        }
                     }
                     var resident by remember { mutableStateOf(setupPrefs.getBoolean("float_keep_attached", false)) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.bubble_resident), Modifier.weight(1f))
-                        FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.bubble_resident) }, checked = resident, onCheckedChange = {
-                            resident = it
-                            setupPrefs.edit { putBoolean("float_keep_attached", it) }
-                            OverlayService.start(this@MainActivity)
-                        })
+                    ToggleSetting(stringResource(R.string.bubble_resident), stringResource(R.string.bubble_resident_help), resident) {
+                        resident = it
+                        setupPrefs.edit { putBoolean("float_keep_attached", it) }
+                        refresh()
                     }
-                    Text(stringResource(R.string.bubble_resident_help), style = MaterialTheme.typography.bodySmall)
                     var snoozeMinutes by remember { mutableIntStateOf(setupPrefs.getInt("float_snooze_minutes", 10)) }
                     ChoiceSetting(getString(R.string.float_snooze_duration), "$snoozeMinutes min",
                         listOf("5 min", "10 min", "15 min", "30 min", "60 min")) { picked ->
                         snoozeMinutes = picked.substringBefore(" ").toInt()
                         setupPrefs.edit { putInt("float_snooze_minutes", snoozeMinutes) }
                     }
-                    ButtonShapeSetting(setupPrefs) { OverlayService.start(this@MainActivity) }
-                    if (!split) {
-                        Spacer(Modifier.height(8.dp))
-                        IdleDelaySetting(setupPrefs, grab) { OverlayService.start(this@MainActivity) }
-                    }
-                    run {
+                    SettingsBlock { ButtonShapeSetting(setupPrefs, refresh) }
+                    if (!split) SettingsBlock { IdleDelaySetting(setupPrefs, grab, refresh = refresh) }
+                    SettingsBlock {
                         // No grip: a finger that stays put this long records;
                         // moving sooner means a drag (never a dictation).
                         // With the grip it does not apply: greyed out (value kept) instead of hidden, so nothing jumps.
@@ -2661,7 +2646,6 @@ class MainActivity : ComponentActivity() {
                             (if (grab) FoldScreens.other(screen) else screen) == FoldScreens.Screen.COVER -> R.string.setup_float_delay_cover_only
                             else -> R.string.setup_float_delay_inner_only
                         }
-                        val delayAlpha = if (grabEverywhere) 0.38f else 1f
                         var delayMs by remember {
                             mutableIntStateOf(
                                 FloatState.pressDelayMs(
@@ -2672,12 +2656,8 @@ class MainActivity : ComponentActivity() {
                                 ),
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
                         val delayOptions = FloatState.PRESS_DELAY_OPTIONS_MS
-                        Text(getString(R.string.setup_float_delay), style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = delayAlpha))
-                        Text("$delayMs ms", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = delayAlpha))
+                        SliderLabel(getString(R.string.setup_float_delay), "$delayMs ms", enabled = !grabEverywhere)
                         Slider(
                             value = delayOptions.indexOf(delayMs).coerceAtLeast(0).toFloat(),
                             valueRange = 0f..delayOptions.lastIndex.toFloat(),
@@ -2693,16 +2673,25 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float_delay); stateDescription = "$delayMs ms" },
                             onValueChangeFinished = {
                                 setupPrefs.edit { putInt("float_press_delay", delayMs) }
-                                OverlayService.start(this@MainActivity)
+                                refresh()
                             },
                         )
                         StableText(listOf(stringResource(R.string.setup_float_delay_sub), stringResource(R.string.setup_float_delay_off)) +
                             listOfNotNull(delayHint?.let { stringResource(it) }),
-                            if (delayHint != null) 2 else if (grabEverywhere) 1 else 0, style = MaterialTheme.typography.bodySmall,
+                            if (delayHint != null) 2 else if (grabEverywhere) 1 else 0, style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
+        }
+    }
+
+    /** Foldables with separate settings: which screen the groups below belong to. */
+    @Composable
+    private fun ScreenHeading(title: Int, help: Int? = null) {
+        Column(Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 28.dp)) {
+            Text(stringResource(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            help?.let { HelpText(stringResource(it)) }
         }
     }
 
@@ -2723,12 +2712,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun NotificationSettings() {
         TaskPage {
-            Text(getString(R.string.ux_notifications_intro), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HelpText(getString(R.string.ux_notifications_intro), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 8.dp))
             if (!notificationsAllowed.value) {
                 SettingsGroup(getString(R.string.ux_resume_shortcut_title)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(getString(R.string.ux_resume_shortcut_help), style = MaterialTheme.typography.bodyMedium)
+                    SettingsBlock {
+                        HelpText(getString(R.string.ux_resume_shortcut_help))
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = { requestNotificationPermission() }) {
                             Text(getString(R.string.new_enable_notifications))
@@ -2754,27 +2742,22 @@ class MainActivity : ComponentActivity() {
         val prefs = s.optJSONObject("preferences") ?: JSONObject()
         val hotkeys = s.optJSONObject("hotkeys") ?: JSONObject()
         val stt = s.optJSONObject("stt") ?: JSONObject()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.mic_press_title)) {
+        TaskPage {
+            SettingsGroup(stringResource(R.string.mic_press_title)) { SettingsBlock {
                 val modes = listOf("Smart", "Push", "Tap")
                 val labels = listOf(getString(R.string.control_smart), getString(R.string.mic_mode_hold), getString(R.string.mic_mode_tap))
                 var mode by remember { mutableStateOf(prefs.optString("mic_mode", "Smart").takeIf { it in modes } ?: "Smart") }
-                ChoiceSetting(getString(R.string.setup_behavior_label), labels[modes.indexOf(mode)], labels) { picked ->
+                ChoiceSetting(getString(R.string.setup_behavior_label), labels[modes.indexOf(mode)], labels, Modifier) { picked ->
                     mode = modes[labels.indexOf(picked)]
                     prefs.put("mic_mode", mode)
                     s.put("preferences", prefs)
                     save()
                 }
-                Text(
-                    stringResource(when (mode) {
-                        "Push" -> R.string.setup_mode_push
-                        "Tap" -> R.string.setup_mode_tap
-                        else -> R.string.setup_mode_smart
-                    }),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
+                HelpText(stringResource(when (mode) {
+                    "Push" -> R.string.setup_mode_push
+                    "Tap" -> R.string.setup_mode_tap
+                    else -> R.string.setup_mode_smart
+                }), Modifier.padding(top = 8.dp, bottom = 24.dp))
                 // Always shown so the layout never jumps; greyed out outside Smart.
                 val tapOptions = listOf(100L, 150L, 200L, 250L, 300L, 400L, 500L)
                 val tapMs = hotkeys.optLong("smart_tap_ms", 150L)
@@ -2790,9 +2773,9 @@ class MainActivity : ComponentActivity() {
                     s.put("hotkeys", hotkeys)
                     save()
                 }
-            }
+            } }
             MicPrioritySection(s)
-            Section(stringResource(R.string.mic_recording_title)) {
+            SettingsGroup(stringResource(R.string.mic_recording_title)) { SettingsBlock {
                 val delayOptions = listOf(0L, 100L, 250L, 500L, 1000L)
                 val delayMs = stt.optLong("release_delay_ms", 0L)
                 OptionSlider(
@@ -2806,7 +2789,7 @@ class MainActivity : ComponentActivity() {
                     s.put("stt", stt)
                     save()
                 }
-            }
+            } }
         }
     }
 
@@ -2836,12 +2819,7 @@ class MainActivity : ComponentActivity() {
             s.put("preferences", prefs)
             save()
         }
-        Section(stringResource(R.string.mic_priority_title)) {
-            Text(
-                stringResource(R.string.mic_priority_sub),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        SettingsGroup(stringResource(R.string.mic_priority_title), stringResource(R.string.mic_priority_sub)) {
             order.forEachIndexed { i, kind ->
                 key(kind) {
                     val (title, sub) = labels.getValue(kind)
@@ -2854,7 +2832,8 @@ class MainActivity : ComponentActivity() {
                             .zIndex(if (dragged == kind) 1f else 0f)
                             .graphicsLayer { translationY = if (dragged == kind) dragOffset else 0f }
                             .onSizeChanged { heights[kind] = it.height }
-                            .padding(top = 8.dp)
+                            .heightIn(min = 56.dp)
+                            .padding(start = PAGE_MARGIN, end = 4.dp, top = 8.dp, bottom = 8.dp)
                             .semantics {
                                 customActions = listOfNotNull(
                                     CustomAccessibilityAction(up) { swap(i, i - 1); persist(); true }.takeIf { i > 0 },
@@ -2863,9 +2842,8 @@ class MainActivity : ComponentActivity() {
                             },
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("${i + 1}. $name")
-                            Text(stringResource(sub), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${i + 1}. $name", style = MaterialTheme.typography.bodyLarge)
+                            HelpText(stringResource(sub))
                         }
                         Icon(
                             Icons.Filled.Menu,
@@ -2903,15 +2881,17 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AppearanceSettings(s: JSONObject) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.setup_prefs)) {
+        TaskPage {
+            SettingsGroup {
                 val prefs = s.optJSONObject("preferences") ?: JSONObject()
                 val themes = listOf("System", "Light", "Dark")
                 val labels = listOf(getString(R.string.control_system), getString(R.string.control_light), getString(R.string.control_dark))
-                ChoiceSetting(getString(R.string.setup_theme), labels[themes.indexOf(prefs.optString("theme", "System")).coerceAtLeast(0)], labels) { selected ->
-                    prefs.put("theme", themes[labels.indexOf(selected)])
-                    s.put("preferences", prefs)
-                    save()
+                SettingsBlock {
+                    ChoiceSetting(getString(R.string.setup_theme), labels[themes.indexOf(prefs.optString("theme", "System")).coerceAtLeast(0)], labels, Modifier) { selected ->
+                        prefs.put("theme", themes[labels.indexOf(selected)])
+                        s.put("preferences", prefs)
+                        save()
+                    }
                 }
                 ToggleSetting(getString(R.string.ux_black_background), getString(R.string.ux_black_theme_help),
                     prefs.optBoolean("black_background", false)) {
@@ -2920,8 +2900,8 @@ class MainActivity : ComponentActivity() {
                     save()
                 }
             }
-            Section(stringResource(R.string.icon_style_title)) {
-                LauncherIconSettings()
+            SettingsGroup(stringResource(R.string.icon_style_title)) {
+                SettingsBlock { LauncherIconSettings() }
             }
         }
     }
@@ -2934,9 +2914,8 @@ class MainActivity : ComponentActivity() {
             diag = kotlinx.coroutines.withContext(Dispatchers.IO) { collectDiagnostics() }
         }
         TaskPage {
-            Text(stringResource(R.string.diag_intro), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HelpText(stringResource(R.string.diag_intro), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 8.dp))
+            Row(Modifier.padding(horizontal = PAGE_MARGIN), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { diag?.let { copyText(it) } }, enabled = diag != null) { Text(stringResource(R.string.diag_copy)) }
                 OutlinedButton(onClick = {
                     diag?.let {
@@ -2945,8 +2924,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }, enabled = diag != null) { Text(stringResource(R.string.diag_share)) }
             }
-            Spacer(Modifier.height(12.dp))
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            SettingsGroup {
                 val text = diag
                 if (text == null) {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -2954,7 +2932,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(text, Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodySmall,
+                        Text(text, Modifier.fillMaxWidth().padding(PAGE_MARGIN), style = MaterialTheme.typography.bodySmall,
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
                     }
                 }
@@ -3155,6 +3133,7 @@ class MainActivity : ComponentActivity() {
             // Background path: bytes move in WorkManager (app-open not
             // required, own progress notification + Cancel); the row
             // tracks the unique work below for in-place progress.
+            askNotificationsForDownload()
             ModelDownloadManager.enqueueSttModel(this@MainActivity, m.id)
             trackModelDownload(m, resume = false)
         }
@@ -3244,25 +3223,15 @@ class MainActivity : ComponentActivity() {
                 version++
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Section(stringResource(R.string.providers_language_title)) {
-                Text(stringResource(R.string.providers_language_help), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TaskPage {
+            SettingsGroup(stringResource(R.string.providers_language_title), stringResource(R.string.providers_language_help)) {
                 val language = stt.optString("language", "auto")
                 DropDown(getString(R.string.stt_language), langs.firstOrNull { it.first == language }?.second ?: language,
                     langs.map { it.second }) { label ->
                     stt.put("language", langs.first { it.second == label }.first); save(); version++
                 }
             }
-            Section(stringResource(R.string.stt_chain)) {
-                Text(
-                    stringResource(R.string.stt_chain_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            SettingsGroup(stringResource(R.string.stt_chain), stringResource(R.string.stt_chain_sub)) {
                 val entries = entriesOf(stt, "entries")
                 ReorderableEntries(
                     items = entryList(entries),
@@ -3305,15 +3274,9 @@ class MainActivity : ComponentActivity() {
                         usingModel = if (local && sttRunner) getString(R.string.stt_using_model, selectedModel.name) else null,
                     )
                 }
-                if (entries.length() == 0) Text(stringResource(R.string.ux_provider_empty),
-                    Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = {
-                    dialog = newSttEntry("SelfHosted")
-                }) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.stt_add))
-                }
+                if (entries.length() == 0) HelpText(stringResource(R.string.ux_provider_empty),
+                    Modifier.padding(horizontal = PAGE_MARGIN, vertical = 12.dp))
+                SettingsBlock { AddButton(stringResource(R.string.stt_add)) { dialog = newProvider("stt") } }
             }
             // Collapsed by default (persisted): the model cards stay
             // out of the way until the owner expands them.
@@ -3339,25 +3302,10 @@ class MainActivity : ComponentActivity() {
                 ),
                 prefKey = PREF_STT_LOCAL_EXPANDED,
             ) {
-                Text(
-                    stringResource(R.string.stt_models_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    stringResource(R.string.local_arm64_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!sttRunner) {
-                    Text(
-                        stringResource(localUnavailableRes()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                Column(Modifier.padding(horizontal = PAGE_MARGIN), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HelpText(stringResource(R.string.stt_models_sub))
+                    HelpText(stringResource(R.string.local_arm64_note))
                 }
-                val captureLang = stt.optString("language", "auto").ifBlank { "auto" }
-                val captureLabel = langs.firstOrNull { it.first == captureLang }?.second
-                    ?: captureLang
                 // Device total RAM for the flagship gate note (display only).
                 val deviceRamMb = remember { totalRamMb() }
                 // Provider filter pills (desktop local_provider
@@ -3366,7 +3314,7 @@ class MainActivity : ComponentActivity() {
                 // All) so the value stays saveable.
                 var sttProvider by rememberSaveable { mutableStateOf<String?>(null) }
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PAGE_MARGIN, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
@@ -3391,313 +3339,261 @@ class MainActivity : ComponentActivity() {
                     val row = rowOf(m)
                     val isSelected = m.id == selectedModel.id
                     val prog = dlProg[m.id]
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = if (isSelected) CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        ) else CardDefaults.cardColors(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(m.name, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        m.sizeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (isSelected) {
-                                    OutlinedButton(onClick = {}, enabled = false) {
-                                        Text(stringResource(R.string.action_using))
-                                    }
-                                } else {
-                                    OutlinedButton(onClick = {
-                                        LocalStt.setSelectedEntry(statePrefs, m.id)
-                                        version++
-                                        // Packs coexist: selecting never
-                                        // removes others. A missing pack
-                                        // just needs Download — the server
-                                        // chain covers it until verified.
-                                        if (LocalModelDownload.selectNeedsDownload(row)) {
-                                            toast(
-                                                getString(
-                                                    R.string.local_selected_needs_download,
-                                                    m.name,
-                                                ),
-                                            )
-                                        }
-                                    }) {
-                                        Text(stringResource(R.string.action_use))
-                                    }
-                                }
-                            }
-                            // Badges: languages + dictionary (prominent) —
-                            // no streaming claims (owner-waived).
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    when (m.langMode) {
-                                        LocalSttModels.LangMode.AUTO ->
-                                            stringResource(
-                                                R.string.stt_langs_auto,
-                                                m.languages.size,
-                                            )
-                                        LocalSttModels.LangMode.MANUAL ->
-                                            stringResource(
-                                                R.string.stt_lang_single,
-                                                langs.firstOrNull {
-                                                    it.first == m.languages.first()
-                                                }?.second ?: m.languages.first(),
-                                            )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (m.dictionary) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        stringResource(R.string.stt_dict_badge),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            if (m.freeRamMb > 0) {
-                                Text(
-                                    stringResource(
-                                        R.string.stt_needs_free_ram,
-                                        android.text.format.Formatter.formatShortFileSize(this@MainActivity, m.freeRamMb * 1_000_000L),
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // Measured speed: last-decode ×realtime on
-                            // THIS phone (per-model float in mw_state),
-                            // else the neutral pre-first-run copy. No
-                            // absolute speed adjectives anywhere
-                            // (owner phone-tested). Display only.
-                            run {
-                                val stored = try {
-                                    val key = LocalSttModels.speedPrefKey(m.id)
-                                    if (statePrefs.contains(key)) {
-                                        statePrefs.getFloat(key, Float.NaN)
-                                    } else {
-                                        Float.NaN
-                                    }
-                                } catch (_: Exception) {
-                                    Float.NaN
-                                }
-                                Text(
-                                    LocalSttModels.storedSpeedFactor(stored)?.let { factor ->
-                                        getString(R.string.stt_speed_measured, factor)
-                                    } ?: stringResource(R.string.stt_speed_unmeasured),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // Flagship RAM gate note (medium tier only):
-                            // requires-flagship copy with this phone's
-                            // total RAM. Display only; enablement stays
-                            // fail-closed on the verified pack.
-                            if (m.minTotalRamMb > 0) {
-                                Text(
-                                    if (deviceRamMb > 0) {
-                                        getString(
-                                            R.string.stt_ram_gate,
-                                            m.minTotalRamMb,
-                                            deviceRamMb,
-                                        )
-                                    } else {
-                                        getString(
-                                            R.string.stt_ram_gate_unknown,
-                                            m.minTotalRamMb,
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                    ModelRow(m.name, m.sizeLabel, isSelected, onUse = {
+                        LocalStt.setSelectedEntry(statePrefs, m.id)
+                        version++
+                        // Packs coexist: selecting never
+                        // removes others. A missing pack
+                        // just needs Download — the server
+                        // chain covers it until verified.
+                        if (LocalModelDownload.selectNeedsDownload(row)) {
+                            toast(
+                                getString(
+                                    R.string.local_selected_needs_download,
+                                    m.name,
+                                ),
+                            )
+                        }
+                    }) {
+                        // Badges: languages + dictionary (prominent) —
+                        // no streaming claims (owner-waived).
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 when (m.langMode) {
                                     LocalSttModels.LangMode.AUTO ->
-                                        stringResource(R.string.stt_lang_follows, captureLabel)
+                                        stringResource(
+                                            R.string.stt_langs_auto,
+                                            m.languages.size,
+                                        )
                                     LocalSttModels.LangMode.MANUAL ->
                                         stringResource(
-                                            R.string.stt_lang_fixed,
+                                            R.string.stt_lang_single,
                                             langs.firstOrNull {
                                                 it.first == m.languages.first()
                                             }?.second ?: m.languages.first(),
                                         )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(
-                                when (row) {
-                                    LocalModelDownload.RowState.PRESENT ->
-                                        stringResource(R.string.local_pack_present)
-                                    LocalModelDownload.RowState.MISMATCH ->
-                                        stringResource(R.string.local_pack_mismatch)
-                                    LocalModelDownload.RowState.CHECKING ->
-                                        stringResource(R.string.local_checking)
-                                    LocalModelDownload.RowState.DOWNLOADING,
-                                    LocalModelDownload.RowState.INCOMPLETE,
-                                    -> {
-                                        // DOWNLOADING = live worker progress;
-                                        // INCOMPLETE = interrupted set, resume from
-                                        // verified bytes already on disk.
-                                        val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                            prog?.second ?: 0L
-                                        } else {
-                                            LocalSttModels.totalBytes(m)
-                                        }
-                                        val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                            prog?.first ?: 0L
-                                        } else {
-                                            bytesOf(m.id)
-                                        }
-                                        if (total > 0) {
-                                            stringResource(
-                                                R.string.local_downloading_mb,
-                                                m.name,
-                                                received / 1_000_000,
-                                                total / 1_000_000,
-                                            )
-                                        } else {
-                                            stringResource(R.string.local_downloading, m.name)
-                                        }
-                                    }
-                                    LocalModelDownload.RowState.FAILED ->
-                                        stringResource(
-                                            R.string.local_download_failed,
-                                            dlErr[m.id] ?: "failed",
-                                        )
-                                    LocalModelDownload.RowState.MISSING ->
-                                        stringResource(R.string.local_pack_missing)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (row == LocalModelDownload.RowState.PRESENT) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
-                            )
+                            if (m.dictionary) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(R.string.stt_dict_badge),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        if (m.freeRamMb > 0) {
                             Text(
                                 stringResource(
-                                    R.string.stt_pack_dest,
-                                    LocalSttModels.dirFor(filesDir, m).absolutePath,
+                                    R.string.stt_needs_free_ram,
+                                    android.text.format.Formatter.formatShortFileSize(this@MainActivity, m.freeRamMb * 1_000_000L),
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            // Keep-warm policy (per-model resident slot).
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        // Measured speed: last-decode ×realtime on
+                        // THIS phone (per-model float in mw_state),
+                        // else the neutral pre-first-run copy. No
+                        // absolute speed adjectives anywhere
+                        // (owner phone-tested). Display only.
+                        run {
+                            val stored = try {
+                                val key = LocalSttModels.speedPrefKey(m.id)
+                                if (statePrefs.contains(key)) {
+                                    statePrefs.getFloat(key, Float.NaN)
+                                } else {
+                                    Float.NaN
+                                }
+                            } catch (_: Exception) {
+                                Float.NaN
+                            }
+                            LocalSttModels.storedSpeedFactor(stored)?.let { factor ->
                                 Text(
-                                    stringResource(R.string.keep_label),
+                                    getString(R.string.stt_speed_measured, factor),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                KeepDropdown(
-                                    LocalKeepWarm.readKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_STT,
-                                        m.id,
-                                        LocalKeepWarm.INDEFINITE,
-                                    ),
-                                ) { picked ->
-                                    LocalKeepWarm.writeKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_STT,
-                                        m.id,
-                                        picked,
-                                    )
-                                    if (picked == LocalKeepWarm.IMMEDIATE) {
-                                        try {
-                                            LocalStt.unload()
-                                        } catch (_: Throwable) {
-                                        }
-                                    }
-                                    version++
-                                }
                             }
-                            if (row == LocalModelDownload.RowState.DOWNLOADING ||
-                                row == LocalModelDownload.RowState.INCOMPLETE ||
-                                row == LocalModelDownload.RowState.CHECKING
-                            ) {
-                                Spacer(Modifier.height(4.dp))
-                                val frac = if (row == LocalModelDownload.RowState.CHECKING) {
-                                    null
-                                } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                    LocalModelDownload.progressFraction(
-                                        prog?.first ?: 0L,
-                                        prog?.second?.takeIf { it > 0 },
+                        }
+                        // Flagship RAM gate note (medium tier only):
+                        // requires-flagship copy with this phone's
+                        // total RAM. Display only; enablement stays
+                        // fail-closed on the verified pack.
+                        if (m.minTotalRamMb > 0) {
+                            Text(
+                                if (deviceRamMb > 0) {
+                                    getString(
+                                        R.string.stt_ram_gate,
+                                        m.minTotalRamMb,
+                                        deviceRamMb,
                                     )
                                 } else {
-                                    LocalModelDownload.progressFraction(
-                                        bytesOf(m.id),
-                                        LocalSttModels.totalBytes(m).takeIf { it > 0 },
+                                    getString(
+                                        R.string.stt_ram_gate_unknown,
+                                        m.minTotalRamMb,
                                     )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            when (row) {
+                                LocalModelDownload.RowState.PRESENT ->
+                                    stringResource(R.string.local_pack_present)
+                                LocalModelDownload.RowState.MISMATCH ->
+                                    stringResource(R.string.local_pack_mismatch)
+                                LocalModelDownload.RowState.CHECKING ->
+                                    stringResource(R.string.local_checking)
+                                LocalModelDownload.RowState.DOWNLOADING,
+                                LocalModelDownload.RowState.INCOMPLETE,
+                                -> {
+                                    // DOWNLOADING = live worker progress;
+                                    // INCOMPLETE = interrupted set, resume from
+                                    // verified bytes already on disk.
+                                    val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                        prog?.second ?: 0L
+                                    } else {
+                                        LocalSttModels.totalBytes(m)
+                                    }
+                                    val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                        prog?.first ?: 0L
+                                    } else {
+                                        bytesOf(m.id)
+                                    }
+                                    if (total > 0) {
+                                        stringResource(
+                                            R.string.local_downloading_mb,
+                                            m.name,
+                                            received / 1_000_000,
+                                            total / 1_000_000,
+                                        )
+                                    } else {
+                                        stringResource(R.string.local_downloading, m.name)
+                                    }
                                 }
-                                if (frac != null) {
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier.fillMaxWidth(),
+                                LocalModelDownload.RowState.FAILED ->
+                                    stringResource(
+                                        R.string.local_download_failed,
+                                        dlErr[m.id] ?: "failed",
                                     )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                LocalModelDownload.RowState.MISSING ->
+                                    stringResource(R.string.local_pack_missing)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = modelStateColor(row),
+                        )
+                        // Keep-warm policy (per-model resident slot).
+                        if (row == LocalModelDownload.RowState.PRESENT) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.keep_label),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            KeepDropdown(
+                                LocalKeepWarm.readKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_STT,
+                                    m.id,
+                                    LocalKeepWarm.INDEFINITE,
+                                ),
+                            ) { picked ->
+                                LocalKeepWarm.writeKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_STT,
+                                    m.id,
+                                    picked,
+                                )
+                                if (picked == LocalKeepWarm.IMMEDIATE) {
+                                    try {
+                                        LocalStt.unload()
+                                    } catch (_: Throwable) {
+                                    }
                                 }
+                                version++
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!sttRunner) {
-                                    // No runtime: no Download offered (could
-                                    // never run) — full-APK pointer instead.
-                                    Text(
-                                        stringResource(localUnavailableRes()),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else when (row) {
-                                    LocalModelDownload.RowState.DOWNLOADING -> {}
-                                    LocalModelDownload.RowState.CHECKING -> {}
-                                    LocalModelDownload.RowState.FAILED -> {
-                                        OutlinedButton(onClick = { startModelDownload(m) }) {
-                                            Text(stringResource(R.string.action_retry))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { deleteConfirm = m.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                        }
+                        if (row == LocalModelDownload.RowState.DOWNLOADING ||
+                            row == LocalModelDownload.RowState.INCOMPLETE ||
+                            row == LocalModelDownload.RowState.CHECKING
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            val frac = if (row == LocalModelDownload.RowState.CHECKING) {
+                                null
+                            } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                LocalModelDownload.progressFraction(
+                                    prog?.first ?: 0L,
+                                    prog?.second?.takeIf { it > 0 },
+                                )
+                            } else {
+                                LocalModelDownload.progressFraction(
+                                    bytesOf(m.id),
+                                    LocalSttModels.totalBytes(m).takeIf { it > 0 },
+                                )
+                            }
+                            if (frac != null) {
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!sttRunner) {
+                                // No runtime: no Download offered (could
+                                // never run) — full-APK pointer instead.
+                                Text(
+                                    stringResource(localUnavailableRes()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            } else when (row) {
+                                LocalModelDownload.RowState.DOWNLOADING -> {}
+                                LocalModelDownload.RowState.CHECKING -> {}
+                                LocalModelDownload.RowState.FAILED -> {
+                                    OutlinedButton(onClick = { startModelDownload(m) }) {
+                                        Text(stringResource(R.string.action_retry))
                                     }
-                                    LocalModelDownload.RowState.INCOMPLETE -> {
-                                        // Interrupted set: Resume picks up where
-                                        // the bytes stopped (verified files are
-                                        // skipped, never re-downloaded).
-                                        OutlinedButton(onClick = { startModelDownload(m) }) {
-                                            Text(stringResource(R.string.local_resume))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { deleteConfirm = m.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { deleteConfirm = m.id }) {
+                                        Text(stringResource(R.string.action_delete))
                                     }
-                                    LocalModelDownload.RowState.PRESENT,
-                                    LocalModelDownload.RowState.MISMATCH,
-                                    -> {
-                                        if (row == LocalModelDownload.RowState.MISMATCH) {
-                                            OutlinedButton(onClick = { startModelDownload(m) }) {
-                                                Text(stringResource(R.string.local_download))
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        TextButton(onClick = { deleteConfirm = m.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                }
+                                LocalModelDownload.RowState.INCOMPLETE -> {
+                                    // Interrupted set: Resume picks up where
+                                    // the bytes stopped (verified files are
+                                    // skipped, never re-downloaded).
+                                    OutlinedButton(onClick = { startModelDownload(m) }) {
+                                        Text(stringResource(R.string.local_resume))
                                     }
-                                    LocalModelDownload.RowState.MISSING -> {
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { deleteConfirm = m.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.PRESENT,
+                                LocalModelDownload.RowState.MISMATCH,
+                                -> {
+                                    if (row == LocalModelDownload.RowState.MISMATCH) {
                                         OutlinedButton(onClick = { startModelDownload(m) }) {
                                             Text(stringResource(R.string.local_download))
                                         }
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    TextButton(onClick = { deleteConfirm = m.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.MISSING -> {
+                                    OutlinedButton(onClick = { startModelDownload(m) }) {
+                                        Text(stringResource(R.string.local_download))
                                     }
                                 }
                             }
@@ -3708,26 +3604,24 @@ class MainActivity : ComponentActivity() {
             // Language lives at the top; the rarely touched capture tuning stays folded away.
             CollapsibleModelsSection(stringResource(R.string.bubble_advanced), stringResource(R.string.stt_advanced_sub), "stt_advanced_expanded") {
                 val vad = stt.optBoolean("vad_enabled", false)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.stt_vad))
-                        Text(stringResource(R.string.stt_vad_help), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_vad) }, checked = vad, onCheckedChange = {
-                        stt.put("vad_enabled", it); save(); version++
-                    })
+                ToggleSetting(stringResource(R.string.stt_vad), stringResource(R.string.stt_vad_help), vad) {
+                    stt.put("vad_enabled", it); save(); version++
                 }
-                Spacer(Modifier.height(12.dp))
                 var gate by remember { mutableStateOf(stt.optDouble("vad_threshold", 0.1).toFloat()) }
-                Text(stringResource(R.string.stt_vad_gate, gate), style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = gate, onValueChange = { gate = it },
-                    onValueChangeFinished = {
-                        stt.put("vad_threshold", gate.toDouble()); save()
-                    },
-                    valueRange = 0f..0.5f,
-                )
+                val gateLabel = stringResource(R.string.stt_vad_gate_label)
+                val gateValue = "%.2f".format(gate)
+                SettingsBlock {
+                    SliderLabel(gateLabel, gateValue)
+                    Slider(
+                        value = gate, onValueChange = { gate = it },
+                        onValueChangeFinished = {
+                            stt.put("vad_threshold", gate.toDouble()); save()
+                        },
+                        valueRange = 0f..0.5f,
+                        modifier = Modifier.semantics { contentDescription = gateLabel; stateDescription = gateValue },
+                    )
+                    HelpText(stringResource(R.string.stt_vad_gate_help))
+                }
             }
         }
         if (localInfo) {
@@ -3833,42 +3727,47 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
-        dialog?.let {
-            EntryDialog(
-                getString(R.string.stt_dialog_title),
-                it,
-                onClose = { dialog = null },
-                onSave = { edited ->
-                    upsertEntry(stt, "entries", edited)
-                    save(); version++; dialog = null
-                },
-                hasOtherLocal = run {
-                    val arr = entriesOf(stt, "entries")
-                    val id = it.optString("id")
-                    var found = false
-                    for (i in 0 until arr.length()) {
-                        val en = arr.optJSONObject(i) ?: continue
-                        if (en.optString("kind") == "Local" && en.optString("id") != id) {
-                            found = true
-                            break
-                        }
-                    }
-                    found
-                },
-            )
-        }
+        dialog?.let { SpeechProviderForm(s, it, onClose = { dialog = null }) { version++; dialog = null } }
     }
 
-    private fun newSttEntry(kind: String): JSONObject = JSONObject()
-        .put("id", "stt-${UUID.randomUUID()}")
-        .put("name", when (kind) { "Cloud" -> "Cloud"; "Local" -> "Local"; else -> "Server" })
+    /** Adds or edits [entry] in the speech list; saving it is done when [onSaved] runs. */
+    @Composable
+    private fun SpeechProviderForm(s: JSONObject, entry: JSONObject, onClose: () -> Unit, onSaved: () -> Unit) {
+        val stt = sttObj(s)
+        ProviderForm(
+            ProviderJob.SPEECH, entry, isNew = hasNoEntry(stt, entry), localSupported = sttRunnerSupported(),
+            testAllowed = ::sttServerTestAllowed,
+            test = { draft, done -> testDraft("stt", draft, done) },
+            testRow = { kind, url, model, busy, result, enabled, onTest ->
+                ProviderTestRow(busy, result, enabled, onTest, sttTestDisabledReason(kind, url, model))
+            },
+            onClose = onClose,
+            onSave = { edited ->
+                upsertEntry(stt, "entries", edited)
+                save(); onSaved()
+            },
+            hasOtherLocal = entryList(entriesOf(stt, "entries")).any { other ->
+                other.optString("kind") == "Local" && other.optString("id") != entry.optString("id")
+            },
+        )
+    }
+
+    /** A blank provider; the form fills in the rest. */
+    private fun newProvider(prefix: String, kind: String = "Cloud"): JSONObject = JSONObject()
+        .put("id", "$prefix-${UUID.randomUUID()}")
         .put("kind", kind)
         .put("enabled", true)
-        .put("provider", "OpenAI")
-        .put("url", "")
-        .put("model", "")
-        .put("api_key", "")
-        .put("streaming", true)
+
+    private fun hasNoEntry(parent: JSONObject, entry: JSONObject): Boolean =
+        entryList(entriesOf(parent, "entries")).none { it.optString("id") == entry.optString("id") }
+
+    /** Tries an unsaved provider with a real request. */
+    private fun testDraft(kind: String, draft: JSONObject, done: (ProviderTest.Result) -> Unit) {
+        workers.execute {
+            val result = probeProvider(kind, draft)
+            runOnUiThread { done(result) }
+        }
+    }
 
     private fun upsertEntry(parent: JSONObject, key: String, edited: JSONObject) {
         val arr = entriesOf(parent, key)
@@ -3885,188 +3784,6 @@ class MainActivity : ComponentActivity() {
         }
         if (!replaced) next.put(edited)
         parent.put(key, next)
-    }
-
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun EntryDialog(
-        title: String,
-        e: JSONObject,
-        onClose: () -> Unit,
-        onSave: (JSONObject) -> Unit,
-        hasOtherLocal: Boolean = false,
-    ) {
-        val originalKind = remember { e.optString("kind", "SelfHosted") }
-        val isLocalEdit = remember { localEditHidesKindPicker(originalKind) }
-        var name by remember { mutableStateOf(e.optString("name")) }
-        var kind by remember {
-            mutableStateOf(
-                e.optString("kind", "SelfHosted").takeIf {
-                    it == "Cloud" || it == "Local"
-                } ?: "SelfHosted",
-            )
-        }
-        val isLocalKind = kind == "Local"
-        val nameLocked = localNameLocked(kind)
-        val singletonBlocked = hasOtherLocal && isLocalKind && !isLocalEdit
-        var url by remember { mutableStateOf(e.optString("url")) }
-        var model by remember { mutableStateOf(e.optString("model")) }
-        var provider by remember { mutableStateOf(e.optString("provider", "OpenAI")) }
-        var key by remember { mutableStateOf(e.optString("api_key")) }
-        var streaming by remember { mutableStateOf(e.optBoolean("streaming", true)) }
-        var enabled by remember { mutableStateOf(e.optBoolean("enabled", true)) }
-        // Draft test: same ONE ProviderTestRow pattern as the chain
-        // rows (same button + latency/excerpt inline), run against the
-        // unsaved draft values. Draft edits clear the stale result.
-        var draftBusy by remember { mutableStateOf(false) }
-        var draftResult by remember { mutableStateOf<ProviderTest.Result?>(null) }
-        val urlRequired = kind == "SelfHosted"
-        val urlBlank = url.isBlank() && urlRequired
-        val modelBlank = model.isBlank() && !isLocalKind
-        val keyMissing = enabled && cloudCredentialsMissing(kind, url, key)
-        val canSave = !urlBlank && !modelBlank && !singletonBlocked && !keyMissing && providerKindAvailable(kind, sttRunnerSupported())
-        /** Writes the form into [target]. New Local entries always start off: the list toggle enables them only with a verified pack. */
-        fun putDraft(target: JSONObject): JSONObject =
-            // Local-kind rows always persist as "Local" (rename-migrate).
-            target.put("name", normalizedEntryName(kind, name)).put("kind", kind).put("url", url.trim())
-                .put("model", model.trim()).put("provider", provider)
-                .put("api_key", key).put("streaming", streaming)
-                .put("enabled", enabled && !isLocalKind)
-        fun startDraftTest() {
-            if (!sttServerTestAllowed(kind, url, model) || draftBusy) return
-            draftBusy = true
-            draftResult = null
-            val draft = putDraft(JSONObject(e.toString()))
-            workers.execute {
-                val result = probeProvider("stt", draft)
-                runOnUiThread {
-                    draftBusy = false
-                    draftResult = result
-                }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text("${stringResource(R.string.stt_dialog_title)} · $kind") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(
-                        value = if (nameLocked) LOCAL_ENTRY_NAME else name,
-                        onValueChange = { if (!nameLocked) name = it },
-                        enabled = !nameLocked,
-                        label = { Text(stringResource(R.string.stt_name)) },
-                        supportingText = {
-                            if (nameLocked) Text(stringResource(R.string.local_name_locked))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!isLocalEdit) {
-                        ChoiceSetting(getString(R.string.llm_kind), kind, availableProviderKinds(listOf("SelfHosted", "Cloud", "Local"), sttRunnerSupported())) {
-                            kind = it
-                            if (it == "Local") name = LOCAL_ENTRY_NAME
-                            draftResult = null
-                        }
-                    }
-                    if (singletonBlocked) {
-                        Text(
-                            stringResource(R.string.local_singleton_blocked),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        OutlinedButton(onClick = onClose) {
-                            Text(stringResource(R.string.local_show_existing))
-                        }
-                    }
-                    if (isLocalKind) {
-                        Text(
-                            stringResource(if (sttRunnerSupported()) R.string.stt_local_note else localUnavailableRes()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (kind == "Cloud") {
-                        DropDown(getString(R.string.stt_provider), provider,
-                            listOf("OpenAI", "Groq", "Mistral", "Deepgram", "Gemini")) {
-                            provider = it
-                        }
-                    }
-                    if (!isLocalKind) {
-                        OutlinedTextField(value = url, onValueChange = { url = it; draftResult = null },
-                            label = {
-                                Text(
-                                    if (kind == "Cloud") stringResource(R.string.stt_url_cloud)
-                                    else stringResource(R.string.stt_url_server),
-                                )
-                            },
-                            isError = urlBlank,
-                            supportingText = {
-                                if (urlBlank) Text(stringResource(R.string.provider_test_server_url_required))
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    if (kind == "SelfHosted") {
-                        Text(
-                            stringResource(R.string.stt_selfhosted_compat),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (!isLocalKind) {
-                        OutlinedTextField(value = model, onValueChange = { model = it; draftResult = null },
-                            label = { Text(stringResource(R.string.stt_model)) },
-                            isError = modelBlank,
-                            supportingText = {
-                                if (modelBlank) Text(stringResource(R.string.provider_test_model_required))
-                            },
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    if (!isLocalKind) {
-                        ApiKeyField(key, { key = it; draftResult = null },
-                            isError = keyMissing, errorText = stringResource(R.string.task_api_key_required))
-                    }
-                    if (kind == "SelfHosted") {
-                        Text(
-                            stringResource(R.string.stt_apikey_note),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (kind == "SelfHosted") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.stt_streaming), modifier = Modifier.weight(1f))
-                            FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_streaming) }, checked = streaming, onCheckedChange = { streaming = it })
-                        }
-                        Text(
-                            stringResource(R.string.stt_streaming_note),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.stt_enabled), modifier = Modifier.weight(1f))
-                        FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_enabled) }, checked = enabled, onCheckedChange = { enabled = it })
-                    }
-                    if (!isLocalKind) {
-                        // Draft probe: same ONE row pattern (button +
-                        // latency/excerpt), same gate as the saved rows.
-                        ProviderTestRow(
-                            busy = draftBusy,
-                            result = draftResult,
-                            enabled = sttServerTestAllowed(kind, url, model),
-                            onTest = { startDraftTest() },
-                            disabledReason = sttTestDisabledReason(kind, url, model),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = canSave,
-                    onClick = {
-                        onSave(putDraft(e))
-                    },
-                ) { Text(stringResource(R.string.action_save)) }
-            },
-            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.action_cancel)) } },
-        )
     }
 
     // -- Text Cleanup ---------------------------------------------------
@@ -4203,6 +3920,7 @@ class MainActivity : ComponentActivity() {
             // Background path: bytes move in WorkManager (app-open not
             // required, own progress notification + Cancel); the row
             // tracks the unique work below for in-place progress.
+            askNotificationsForDownload()
             ModelDownloadManager.enqueueLlmAsset(this@MainActivity, a)
             trackLlmDownload(a, resume = false)
         }
@@ -4308,18 +4026,11 @@ class MainActivity : ComponentActivity() {
                 version++
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Section(stringResource(R.string.cleanup_title)) {
-                val on = lm.optBoolean("cleanup_enabled", true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.cleanup_enable), modifier = Modifier.weight(1f))
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.cleanup_enable) }, checked = on, onCheckedChange = {
-                        lm.put("cleanup_enabled", it); save(); version++
-                    })
+        TaskPage {
+            SettingsGroup {
+                ToggleSetting(stringResource(R.string.cleanup_enable), stringResource(R.string.cleanup_enable_help),
+                    lm.optBoolean("cleanup_enabled", true)) {
+                    lm.put("cleanup_enabled", it); save(); version++
                 }
                 // Effective prompt state: blank stored = built-in default.
                 var defaultText by remember { mutableStateOf<String?>(null) }
@@ -4345,15 +4056,12 @@ class MainActivity : ComponentActivity() {
                 val stored = lm.optString("cleanup_prompt", "")
                 val isDefault = stored.isBlank()
                 val effective = if (isDefault) (defaultText ?: "") else stored
-                var expanded by remember { mutableStateOf(false) }
                 var editor by remember { mutableStateOf(false) }
-                Text(
-                    stringResource(if (isDefault) R.string.cleanup_default_state else R.string.cleanup_custom_state),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                DestinationRow(stringResource(R.string.cleanup_instructions),
+                    stringResource(if (isDefault) R.string.cleanup_default_state else R.string.cleanup_custom_state)) { editor = true }
                 if (promptFailed) {
                     // Explicit recovery UI for the async prompt job.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = PAGE_MARGIN, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stringResource(R.string.cleanup_prompt_load_failed),
                             color = MaterialTheme.colorScheme.error,
@@ -4364,41 +4072,6 @@ class MainActivity : ComponentActivity() {
                             defaultText = null
                             promptFailed = false
                         }) { Text(stringResource(R.string.action_refresh)) }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        var overflows by remember(effective) { mutableStateOf(false) }
-                        Text(
-                            effective.ifEmpty { "…" },
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = if (expanded) Int.MAX_VALUE else 3,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
-                        )
-                        if (expanded || overflows) {
-                            TextButton(onClick = { expanded = !expanded }) {
-                                Text(stringResource(if (expanded) R.string.action_show_less else R.string.ux_read_prompt))
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row {
-                    TextButton(onClick = { editor = true }) {
-                        Text(if (isDefault) stringResource(R.string.cleanup_customize) else stringResource(R.string.cleanup_edit))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    if (!isDefault) TextButton(
-                        onClick = { lm.put("cleanup_prompt", ""); save(); version++ },
-                    ) {
-                        Text(stringResource(R.string.cleanup_reset))
                     }
                 }
                 if (editor) {
@@ -4438,16 +4111,17 @@ class MainActivity : ComponentActivity() {
                             }) { Text(stringResource(R.string.action_save)) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { editor = false }) { Text(stringResource(R.string.action_cancel)) }
+                            Row {
+                                if (!isDefault) TextButton(onClick = {
+                                    lm.put("cleanup_prompt", ""); save(); version++; editor = false
+                                }) { Text(stringResource(R.string.cleanup_reset)) }
+                                TextButton(onClick = { editor = false }) { Text(stringResource(R.string.action_cancel)) }
+                            }
                         },
                     )
                 }
             }
-            Section(stringResource(R.string.cleanup_models)) {
-                Text(
-                    stringResource(R.string.cleanup_models_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            SettingsGroup(stringResource(R.string.cleanup_models), stringResource(R.string.cleanup_models_sub)) {
                 val entries = entriesOf(lm, "entries")
                 ReorderableEntries(
                     items = entryList(entries),
@@ -4490,24 +4164,11 @@ class MainActivity : ComponentActivity() {
                         usingModel = if (local && llmRunner) getString(R.string.stt_using_model, llmSelId ?: "") else null,
                     )
                 }
-                if (entries.length() == 0) Text(stringResource(R.string.ux_provider_empty),
-                    Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = {
-                    dialog = JSONObject()
-                        .put("id", "llm-${UUID.randomUUID()}")
-                        .put("name", "Ollama")
-                        .put("kind", "Ollama")
-                        .put("enabled", true)
-                        .put("url", "http://127.0.0.1:11434")
-                        .put("model", "")
-                        .put("provider", "OpenAI")
-                        .put("api_key", "")
-                        .put("keep_alive", "")
-                }) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.cleanup_add))
-                }
+                if (entries.length() == 0) HelpText(stringResource(R.string.ux_provider_empty),
+                    Modifier.padding(horizontal = PAGE_MARGIN, vertical = 12.dp))
+                SettingsBlock { AddButton(stringResource(R.string.cleanup_add)) {
+                    dialog = newProvider("llm")
+                } }
             }
             // On-device model file (collapsible, collapsed by
             // default): same card-block order as the STT model cards
@@ -4536,21 +4197,9 @@ class MainActivity : ComponentActivity() {
                 ),
                 prefKey = PREF_LLM_LOCAL_EXPANDED,
             ) {
-                Text(
-                    stringResource(R.string.llm_local_models_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    stringResource(R.string.local_arm64_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!llmRunner) {
-                    Text(
-                        stringResource(localUnavailableRes()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                Column(Modifier.padding(horizontal = PAGE_MARGIN), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HelpText(stringResource(R.string.llm_local_models_sub))
+                    HelpText(stringResource(R.string.local_arm64_note))
                 }
                 // Device total RAM for the per-model warning (display only).
                 val llmRamMb = remember { totalRamMb() }
@@ -4559,312 +4208,271 @@ class MainActivity : ComponentActivity() {
                     val isSelected = a.id == llmSelId
                     val prog = llmDlProg[a.id]
                     val noPin = isPlaceholderSha(a.sha256)
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = if (isSelected) CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        ) else CardDefaults.cardColors(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(a.id, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        if (a.sizeBytes > 0) {
-                                            "≈${a.sizeBytes / 1_000_000}MB"
-                                        } else {
-                                            ""
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (isSelected) {
-                                    OutlinedButton(onClick = {}, enabled = false) {
-                                        Text(stringResource(R.string.action_using))
-                                    }
-                                } else {
-                                    OutlinedButton(onClick = { selectLlm(a) }) {
-                                        Text(stringResource(R.string.action_use))
-                                    }
-                                }
-                            }
-                            if (noPin && row != LocalModelDownload.RowState.PRESENT) {
+                    ModelRow(a.id, if (a.sizeBytes > 0) "≈${a.sizeBytes / 1_000_000} MB" else "", isSelected,
+                        onUse = { selectLlm(a) }) {
+                        if (noPin && row != LocalModelDownload.RowState.PRESENT) {
+                            Text(
+                                stringResource(R.string.llm_no_pin),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (a.minRamMb > 0) {
+                            Text(
+                                stringResource(R.string.llm_ram_need, a.minRamMb),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (llmRamMb > 0 && llmRamMb < a.minRamMb &&
+                                row != LocalModelDownload.RowState.PRESENT
+                            ) {
                                 Text(
-                                    stringResource(R.string.llm_no_pin),
+                                    stringResource(R.string.llm_ram_warn),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
                                 )
                             }
-                            if (a.minRamMb > 0) {
-                                Text(
-                                    stringResource(R.string.llm_ram_need, a.minRamMb),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (llmRamMb > 0 && llmRamMb < a.minRamMb &&
-                                    row != LocalModelDownload.RowState.PRESENT
-                                ) {
-                                    Text(
-                                        stringResource(R.string.llm_ram_warn),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                            if (llmRunner) {
-                                Text(
-                                    when (row) {
-                                        LocalModelDownload.RowState.PRESENT ->
-                                            stringResource(R.string.local_pack_present)
-                                        LocalModelDownload.RowState.MISMATCH ->
-                                            stringResource(R.string.local_pack_mismatch)
-                                        LocalModelDownload.RowState.CHECKING ->
-                                            stringResource(R.string.local_checking)
-                                        LocalModelDownload.RowState.DOWNLOADING,
-                                        LocalModelDownload.RowState.INCOMPLETE,
-                                        -> {
-                                            // DOWNLOADING = live worker progress;
-                                            // INCOMPLETE = interrupted file, resume
-                                            // from verified bytes on disk.
-                                            // Constraint-blocked (metered/offline,
-                                            // zero bytes): say "waiting" instead of
-                                            // a dead 0-byte bar — the unmetered
-                                            // WorkManager constraint holds ENQUEUED
-                                            // with no progress events at all.
-                                            val waiting = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                                netState?.takeIf {
-                                                    LocalModelDownload.needsWaiting(prog?.first, it)
-                                                }
-                                            } else {
-                                                null
+                        }
+                        if (llmRunner) {
+                            Text(
+                                when (row) {
+                                    LocalModelDownload.RowState.PRESENT ->
+                                        stringResource(R.string.local_pack_present)
+                                    LocalModelDownload.RowState.MISMATCH ->
+                                        stringResource(R.string.local_pack_mismatch)
+                                    LocalModelDownload.RowState.CHECKING ->
+                                        stringResource(R.string.local_checking)
+                                    LocalModelDownload.RowState.DOWNLOADING,
+                                    LocalModelDownload.RowState.INCOMPLETE,
+                                    -> {
+                                        // DOWNLOADING = live worker progress;
+                                        // INCOMPLETE = interrupted file, resume
+                                        // from verified bytes on disk.
+                                        // Constraint-blocked (metered/offline,
+                                        // zero bytes): say "waiting" instead of
+                                        // a dead 0-byte bar — the unmetered
+                                        // WorkManager constraint holds ENQUEUED
+                                        // with no progress events at all.
+                                        val waiting = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                            netState?.takeIf {
+                                                LocalModelDownload.needsWaiting(prog?.first, it)
                                             }
-                                            if (waiting != null) {
+                                        } else {
+                                            null
+                                        }
+                                        if (waiting != null) {
+                                            stringResource(
+                                                if (waiting == LocalModelDownload.NetState.METERED) {
+                                                    R.string.llm_wait_wifi
+                                                } else {
+                                                    R.string.llm_wait_offline
+                                                },
+                                            )
+                                        } else {
+                                            val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                                prog?.second
+                                            } else {
+                                                a.sizeBytes.takeIf { it > 0 }
+                                            }
+                                            val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                                prog?.first ?: 0L
+                                            } else {
+                                                llmBytesOf(a.id)
+                                            }
+                                            if (total != null && total > 0) {
                                                 stringResource(
-                                                    if (waiting == LocalModelDownload.NetState.METERED) {
-                                                        R.string.llm_wait_wifi
-                                                    } else {
-                                                        R.string.llm_wait_offline
-                                                    },
+                                                    R.string.local_downloading_mb,
+                                                    a.id,
+                                                    received / 1_000_000,
+                                                    total / 1_000_000,
                                                 )
                                             } else {
-                                                val total = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                                    prog?.second
-                                                } else {
-                                                    a.sizeBytes.takeIf { it > 0 }
-                                                }
-                                                val received = if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                                    prog?.first ?: 0L
-                                                } else {
-                                                    llmBytesOf(a.id)
-                                                }
-                                                if (total != null && total > 0) {
-                                                    stringResource(
-                                                        R.string.local_downloading_mb,
-                                                        a.id,
-                                                        received / 1_000_000,
-                                                        total / 1_000_000,
-                                                    )
-                                                } else {
-                                                    stringResource(
-                                                        R.string.local_downloading,
-                                                        a.id,
-                                                    )
-                                                }
+                                                stringResource(
+                                                    R.string.local_downloading,
+                                                    a.id,
+                                                )
                                             }
                                         }
-                                        LocalModelDownload.RowState.FAILED ->
-                                            stringResource(
-                                                R.string.local_download_failed,
-                                                llmDlErr[a.id] ?: "failed",
-                                            )
-                                        LocalModelDownload.RowState.MISSING ->
-                                            stringResource(R.string.local_pack_missing)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (row == LocalModelDownload.RowState.PRESENT) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                                )
-                            }
+                                    }
+                                    LocalModelDownload.RowState.FAILED ->
+                                        stringResource(
+                                            R.string.local_download_failed,
+                                            llmDlErr[a.id] ?: "failed",
+                                        )
+                                    LocalModelDownload.RowState.MISSING ->
+                                        stringResource(R.string.local_pack_missing)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = modelStateColor(row),
+                            )
+                        }
+                        // Keep-warm policy (per-asset resident engine slot).
+                        if (row == LocalModelDownload.RowState.PRESENT) Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                stringResource(
-                                    R.string.llm_pack_dest,
-                                    llmTaskFileFor(filesDir, a).absolutePath,
-                                ),
+                                stringResource(R.string.keep_label),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            // Keep-warm policy (per-asset resident engine slot).
+                            Spacer(Modifier.width(8.dp))
+                            KeepDropdown(
+                                LocalKeepWarm.readKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_LLM,
+                                    a.id,
+                                    LocalKeepWarm.LLM_DEFAULT,
+                                ),
+                            ) { picked ->
+                                LocalKeepWarm.writeKeepSecs(
+                                    statePrefs,
+                                    LocalKeepWarm.KIND_LLM,
+                                    a.id,
+                                    picked,
+                                )
+                                if (picked == LocalKeepWarm.IMMEDIATE) {
+                                    try {
+                                        LocalLlmManager.dropCachedLlm(
+                                            llmTaskFileFor(filesDir, a),
+                                        )
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                version++
+                            }
+                        }
+                        // Thinking switch (models with a thinking mode).
+                        if (a.thinking && row == LocalModelDownload.RowState.PRESENT) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    stringResource(R.string.keep_label),
+                                    stringResource(R.string.think_label),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                KeepDropdown(
-                                    LocalKeepWarm.readKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_LLM,
-                                        a.id,
-                                        LocalKeepWarm.LLM_DEFAULT,
-                                    ),
+                                ThinkDropdown(
+                                    LocalKeepWarm.readThinkBudget(statePrefs, a.id),
                                 ) { picked ->
-                                    LocalKeepWarm.writeKeepSecs(
-                                        statePrefs,
-                                        LocalKeepWarm.KIND_LLM,
-                                        a.id,
-                                        picked,
-                                    )
-                                    if (picked == LocalKeepWarm.IMMEDIATE) {
-                                        try {
-                                            LocalLlmManager.dropCachedLlm(
-                                                llmTaskFileFor(filesDir, a),
-                                            )
-                                        } catch (_: Exception) {
-                                        }
-                                    }
+                                    LocalKeepWarm.writeThinkBudget(statePrefs, a.id, picked)
                                     version++
                                 }
                             }
-                            // Thinking switch (models with a thinking mode).
-                            if (a.thinking) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        stringResource(R.string.think_label),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    ThinkDropdown(
-                                        LocalKeepWarm.readThinkBudget(statePrefs, a.id),
-                                    ) { picked ->
-                                        LocalKeepWarm.writeThinkBudget(statePrefs, a.id, picked)
-                                        version++
+                        }
+                        if (row == LocalModelDownload.RowState.DOWNLOADING ||
+                            row == LocalModelDownload.RowState.INCOMPLETE ||
+                            row == LocalModelDownload.RowState.CHECKING
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            val frac = if (row == LocalModelDownload.RowState.CHECKING) {
+                                null
+                            } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
+                                LocalModelDownload.progressFraction(
+                                    prog?.first ?: 0L, prog?.second,
+                                )
+                            } else {
+                                LocalModelDownload.progressFraction(
+                                    llmBytesOf(a.id),
+                                    a.sizeBytes.takeIf { it > 0 },
+                                )
+                            }
+                            if (frac != null) {
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!llmRunner) {
+                                // No runtime: no Download offered (could never
+                                // run) — full-APK pointer instead.
+                                Text(
+                                    stringResource(localUnavailableRes()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            } else when (row) {
+                                LocalModelDownload.RowState.DOWNLOADING -> {
+                                    // Constraint-blocked with zero bytes:
+                                    // offer explicit metered consent + a
+                                    // visible Cancel (the row otherwise
+                                    // has neither while stalled).
+                                    val waiting = netState?.takeIf {
+                                        LocalModelDownload.needsWaiting(prog?.first, it)
                                     }
-                                }
-                            }
-                            if (row == LocalModelDownload.RowState.DOWNLOADING ||
-                                row == LocalModelDownload.RowState.INCOMPLETE ||
-                                row == LocalModelDownload.RowState.CHECKING
-                            ) {
-                                Spacer(Modifier.height(4.dp))
-                                val frac = if (row == LocalModelDownload.RowState.CHECKING) {
-                                    null
-                                } else if (row == LocalModelDownload.RowState.DOWNLOADING) {
-                                    LocalModelDownload.progressFraction(
-                                        prog?.first ?: 0L, prog?.second,
-                                    )
-                                } else {
-                                    LocalModelDownload.progressFraction(
-                                        llmBytesOf(a.id),
-                                        a.sizeBytes.takeIf { it > 0 },
-                                    )
-                                }
-                                if (frac != null) {
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!llmRunner) {
-                                    // No runtime: no Download offered (could never
-                                    // run) — full-APK pointer instead.
-                                    Text(
-                                        stringResource(localUnavailableRes()),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else when (row) {
-                                    LocalModelDownload.RowState.DOWNLOADING -> {
-                                        // Constraint-blocked with zero bytes:
-                                        // offer explicit metered consent + a
-                                        // visible Cancel (the row otherwise
-                                        // has neither while stalled).
-                                        val waiting = netState?.takeIf {
-                                            LocalModelDownload.needsWaiting(prog?.first, it)
-                                        }
-                                        if (waiting == LocalModelDownload.NetState.METERED) {
-                                            OutlinedButton(
-                                                enabled = !noPin,
-                                                onClick = { startLlmDownloadMetered(a) },
-                                            ) {
-                                                Text(
-                                                    stringResource(
-                                                        R.string.llm_use_metered,
-                                                        (a.sizeBytes / 1_000_000).toString(),
-                                                    ),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        TextButton(onClick = {
-                                            ModelDownloadManager.cancel(
-                                                this@MainActivity,
-                                                ModelDownloadSchedule.KIND_LLM,
-                                                a.id,
+                                    if (waiting == LocalModelDownload.NetState.METERED) {
+                                        OutlinedButton(
+                                            enabled = !noPin,
+                                            onClick = { startLlmDownloadMetered(a) },
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    R.string.llm_use_metered,
+                                                    (a.sizeBytes / 1_000_000).toString(),
+                                                ),
                                             )
-                                        }) {
-                                            Text(stringResource(R.string.action_cancel))
-                                        }
-                                    }
-                                    LocalModelDownload.RowState.CHECKING -> {}
-                                    LocalModelDownload.RowState.FAILED -> {
-                                        OutlinedButton(
-                                            enabled = !noPin,
-                                            onClick = { startLlmDownload(a) },
-                                        ) {
-                                            Text(stringResource(R.string.action_retry))
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { llmDeleteConfirm = a.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
                                     }
-                                    LocalModelDownload.RowState.INCOMPLETE -> {
-                                        // Interrupted file: Resume re-downloads
-                                        // (verified bytes are skipped).
-                                        OutlinedButton(
-                                            enabled = !noPin,
-                                            onClick = { startLlmDownload(a) },
-                                        ) {
-                                            Text(stringResource(R.string.local_resume))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        TextButton(onClick = { llmDeleteConfirm = a.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                    TextButton(onClick = {
+                                        ModelDownloadManager.cancel(
+                                            this@MainActivity,
+                                            ModelDownloadSchedule.KIND_LLM,
+                                            a.id,
+                                        )
+                                    }) {
+                                        Text(stringResource(R.string.action_cancel))
                                     }
-                                    LocalModelDownload.RowState.PRESENT,
-                                    LocalModelDownload.RowState.MISMATCH,
-                                    -> {
-                                        if (row == LocalModelDownload.RowState.MISMATCH) {
-                                            OutlinedButton(
-                                                enabled = !noPin,
-                                                onClick = { startLlmDownload(a) },
-                                            ) {
-                                                Text(stringResource(R.string.local_download))
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        TextButton(onClick = { llmDeleteConfirm = a.id }) {
-                                            Text(stringResource(R.string.action_delete))
-                                        }
+                                }
+                                LocalModelDownload.RowState.CHECKING -> {}
+                                LocalModelDownload.RowState.FAILED -> {
+                                    OutlinedButton(
+                                        enabled = !noPin,
+                                        onClick = { startLlmDownload(a) },
+                                    ) {
+                                        Text(stringResource(R.string.action_retry))
                                     }
-                                    LocalModelDownload.RowState.MISSING -> {
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { llmDeleteConfirm = a.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.INCOMPLETE -> {
+                                    // Interrupted file: Resume re-downloads
+                                    // (verified bytes are skipped).
+                                    OutlinedButton(
+                                        enabled = !noPin,
+                                        onClick = { startLlmDownload(a) },
+                                    ) {
+                                        Text(stringResource(R.string.local_resume))
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = { llmDeleteConfirm = a.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.PRESENT,
+                                LocalModelDownload.RowState.MISMATCH,
+                                -> {
+                                    if (row == LocalModelDownload.RowState.MISMATCH) {
                                         OutlinedButton(
                                             enabled = !noPin,
                                             onClick = { startLlmDownload(a) },
                                         ) {
                                             Text(stringResource(R.string.local_download))
                                         }
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    TextButton(onClick = { llmDeleteConfirm = a.id }) {
+                                        Text(stringResource(R.string.action_delete))
+                                    }
+                                }
+                                LocalModelDownload.RowState.MISSING -> {
+                                    OutlinedButton(
+                                        enabled = !noPin,
+                                        onClick = { startLlmDownload(a) },
+                                    ) {
+                                        Text(stringResource(R.string.local_download))
                                     }
                                 }
                             }
@@ -5008,225 +4616,55 @@ class MainActivity : ComponentActivity() {
             )
         }
         dialog?.let { d ->
-            LlmDialog(
-                d,
+            ProviderForm(
+                ProviderJob.CLEANUP, d, isNew = hasNoEntry(lm, d), localSupported = llmRunnerSupported(),
+                testAllowed = ::llmRemoteTestAllowed,
+                test = { draft, done -> testDraft("llm", draft, done) },
+                testRow = { kind, url, model, busy, result, enabled, onTest ->
+                    ProviderTestRow(busy, result, enabled, onTest, llmTestDisabledReason(kind, url, model))
+                },
                 onClose = { dialog = null },
                 onSave = { edited ->
                     upsertEntry(lm, "entries", edited)
                     save(); version++; dialog = null
                 },
-                hasOtherLocal = run {
-                    val arr = entriesOf(lm, "entries")
-                    val id = d.optString("id")
-                    var found = false
-                    for (i in 0 until arr.length()) {
-                        val en = arr.optJSONObject(i) ?: continue
-                        if (en.optString("kind") == "Local" && en.optString("id") != id) {
-                            found = true
-                            break
-                        }
-                    }
-                    found
+                hasOtherLocal = entryList(entriesOf(lm, "entries")).any { other ->
+                    other.optString("kind") == "Local" && other.optString("id") != d.optString("id")
                 },
             )
         }
-    }
-
-    @Composable
-    private fun LlmDialog(
-        e: JSONObject,
-        onClose: () -> Unit,
-        onSave: (JSONObject) -> Unit,
-        hasOtherLocal: Boolean = false,
-    ) {
-        val originalKind = remember { e.optString("kind", "Ollama") }
-        val isLocalEdit = remember { localEditHidesKindPicker(originalKind) }
-        var name by remember { mutableStateOf(e.optString("name")) }
-        var kind by remember { mutableStateOf(e.optString("kind", "Ollama")) }
-        val isLocalKind = kind == "Local"
-        val nameLocked = localNameLocked(kind)
-        val singletonBlocked = hasOtherLocal && isLocalKind && !isLocalEdit
-        var url by remember { mutableStateOf(e.optString("url")) }
-        var model by remember { mutableStateOf(e.optString("model")) }
-        var provider by remember { mutableStateOf(e.optString("provider", "OpenAI")) }
-        var key by remember { mutableStateOf(e.optString("api_key")) }
-        var keepAlive by remember { mutableStateOf(e.optString("keep_alive", "")) }
-        // Internal values stay English (persisted); display is localized.
-        val thinkLabels = mapOf(
-            "Default" to getString(R.string.llm_thinking_default),
-            "On" to getString(R.string.llm_thinking_on),
-            "Off" to getString(R.string.llm_thinking_off),
-        )
-        var thinking by remember {
-            mutableStateOf(
-                when {
-                    e.isNull("thinking") -> "Default"
-                    e.optBoolean("thinking") -> "On"
-                    else -> "Off"
-                },
-            )
-        }
-        var enabled by remember { mutableStateOf(e.optBoolean("enabled", true)) }
-        val urlMissing = kind == "Ollama" && url.isBlank()
-        val modelMissing = !isLocalKind && model.isBlank()
-        val keyMissing = enabled && cloudCredentialsMissing(kind, url, key)
-        val canSave = !singletonBlocked && providerKindAvailable(kind, llmRunnerSupported()) && !urlMissing && !modelMissing && !keyMissing
-        // Draft test: same ONE ProviderTestRow pattern as the chain
-        // rows (same button + latency/excerpt inline), run against the
-        // unsaved draft values. Local-kind rows have no endpoint to
-        // probe — the on-device test lives on the chain row instead.
-        var draftBusy by remember { mutableStateOf(false) }
-        var draftResult by remember { mutableStateOf<ProviderTest.Result?>(null) }
-        /** Writes the form into [target]. New Local entries always start off: the list toggle enables them only with a verified pack. */
-        fun putDraft(target: JSONObject): JSONObject {
-            // Local-kind rows always persist as "Local" (rename-migrate).
-            target.put("name", normalizedEntryName(kind, name)).put("kind", kind)
-                .put("url", url.trim()).put("model", model.trim())
-                .put("provider", provider).put("api_key", key)
-                .put("keep_alive", keepAlive.trim())
-                .put("enabled", enabled && !isLocalKind)
-            when (thinking) {
-                "On" -> target.put("thinking", true)
-                "Off" -> target.put("thinking", false)
-                else -> target.remove("thinking")
-            }
-            return target
-        }
-        fun startDraftTest() {
-            if (isLocalKind || !llmRemoteTestAllowed(kind, url, model) || draftBusy) return
-            draftBusy = true
-            draftResult = null
-            val draft = putDraft(JSONObject(e.toString()))
-            workers.execute {
-                val result = probeProvider("llm", draft)
-                runOnUiThread {
-                    draftBusy = false
-                    draftResult = result
-                }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text(kind) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(
-                        value = if (nameLocked) LOCAL_ENTRY_NAME else name,
-                        onValueChange = { if (!nameLocked) name = it },
-                        enabled = !nameLocked,
-                        label = { Text(stringResource(R.string.stt_name)) },
-                        supportingText = {
-                            if (nameLocked) Text(stringResource(R.string.local_name_locked))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!isLocalEdit) {
-                        ChoiceSetting(getString(R.string.llm_kind), kind, availableProviderKinds(listOf("Ollama", "Cloud", "Local"), llmRunnerSupported())) {
-                            kind = it
-                            if (it == "Local") name = LOCAL_ENTRY_NAME
-                            draftResult = null
-                        }
-                    }
-                    if (singletonBlocked) {
-                        Text(
-                            stringResource(R.string.local_singleton_blocked),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        OutlinedButton(onClick = onClose) {
-                            Text(stringResource(R.string.local_show_existing))
-                        }
-                    }
-                    if (kind == "Local") {
-                        Text(
-                            stringResource(if (llmRunnerSupported()) R.string.llm_local_note else localUnavailableRes()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (kind == "Cloud") {
-                        DropDown(getString(R.string.stt_provider), provider,
-                            listOf("Groq", "OpenRouter", "OpenAI", "Claude", "Google")) {
-                            provider = it
-                        }
-                    }
-                    if (kind != "Local") {
-                        OutlinedTextField(value = url, onValueChange = { url = it; draftResult = null },
-                            label = { Text(if (kind == "Cloud") stringResource(R.string.llm_url_cloud) else stringResource(R.string.llm_url)) },
-                            isError = urlMissing,
-                            supportingText = { if (urlMissing) Text(stringResource(R.string.provider_test_server_url_required)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = model, onValueChange = { model = it; draftResult = null },
-                            label = { Text(stringResource(R.string.stt_model)) },
-                            isError = modelMissing,
-                            supportingText = { if (modelMissing) Text(stringResource(R.string.provider_test_model_required)) },
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    if (kind == "Cloud") {
-                        ApiKeyField(key, { key = it; draftResult = null },
-                            isError = keyMissing, errorText = stringResource(R.string.task_api_key_required))
-                    }
-                    if (kind == "Ollama") {
-                        ApiKeyField(key, { key = it; draftResult = null })
-                        Text(
-                            stringResource(R.string.stt_apikey_note),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (kind == "Ollama") {
-                        OutlinedTextField(value = keepAlive, onValueChange = { keepAlive = it },
-                            label = { Text(stringResource(R.string.llm_keepalive)) },
-                            modifier = Modifier.fillMaxWidth())
-                        ChoiceSetting(getString(R.string.llm_thinking), thinkLabels[thinking] ?: thinking, thinkLabels.values.toList()) { picked ->
-                            thinking = thinkLabels.entries.firstOrNull { e -> e.value == picked }?.key ?: thinking
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.stt_enabled), modifier = Modifier.weight(1f))
-                        FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.stt_enabled) }, checked = enabled, onCheckedChange = { enabled = it })
-                    }
-                    if (!isLocalKind) {
-                        // Draft probe: same ONE row pattern (button +
-                        // latency/excerpt), same gate as the saved rows.
-                        ProviderTestRow(
-                            busy = draftBusy,
-                            result = draftResult,
-                            enabled = llmRemoteTestAllowed(kind, url, model),
-                            onTest = { startDraftTest() },
-                            disabledReason = llmTestDisabledReason(kind, url, model),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = canSave,
-                    onClick = {
-                    onSave(putDraft(e))
-                }) { Text(stringResource(R.string.action_save)) }
-            },
-            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.action_cancel)) } },
-        )
     }
 
     // -- Dictionary (searchable lazy lists: scales to big dicts) ----
 
-    @Composable
-    private fun DictionaryScreen(s: JSONObject, onSync: () -> Unit) {
-        val dict = s.optJSONObject("dictionary") ?: JSONObject().also {
-            s.put("dictionary", it)
+    /** Adds a word, or corrects [replacing]. The new spelling is stored first, so a failure never loses the old one. */
+    private fun saveWord(word: String, replacing: String? = null): Boolean = try {
+        if (word != replacing) {
+            CoreBridge.addWord(word).getOrThrow()
+            if (replacing != null) CoreBridge.deleteWord(replacing).getOrThrow()
+            kickSync()
         }
+        true
+    } catch (e: Exception) {
+        toast(e.message ?: "failed")
+        false
+    }
+
+    @Composable
+    private fun DictionaryScreen(onSync: () -> Unit) {
         var version by remember { mutableIntStateOf(0) }
         @Suppress("UNUSED_EXPRESSION") version
         var snipDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
         var snipOld by remember { mutableStateOf<String?>(null) }
+        var editWord by rememberSaveable { mutableStateOf<String?>(null) }
         var pendingDeleteWord by remember { mutableStateOf<String?>(null) }
         var pendingDeleteSnippet by remember { mutableStateOf<String?>(null) }
-        var words by remember { mutableStateOf(CoreBridge.getWords()) }
+        // Alphabetical for people: "niri" and "Ángel" among the others, not after Z.
+        fun sortedWords() = CoreBridge.getWords().sortedWith(java.text.Collator.getInstance())
+        var words by remember { mutableStateOf(sortedWords()) }
         var snippets by remember { mutableStateOf(CoreBridge.getSnippets()) }
         fun reloadDict() {
-            words = CoreBridge.getWords()
+            words = sortedWords()
             snippets = CoreBridge.getSnippets()
         }
         // Words / Snippets segments (desktop Dictionary tabs): one list
@@ -5245,16 +4683,9 @@ class MainActivity : ComponentActivity() {
                 dup = true
                 return
             }
-            try {
-                CoreBridge.addWord(w).getOrThrow()
-                next = ""
-            } catch (e: Exception) {
-                toast(e.message ?: "failed")
-            }
+            if (saveWord(w)) next = ""
             reloadDict(); version++
-            kickSync()
         }
-        val fieldShape = MaterialTheme.shapes.extraLarge
         Column(modifier = Modifier.fillMaxSize()) {
             Centered { TabRow(selectedTabIndex = dictTab, containerColor = MaterialTheme.colorScheme.background) {
                 Tab(selected = dictTab == 0, onClick = { dictScope.launch { dictPager.animateScrollToPage(0) } },
@@ -5269,25 +4700,23 @@ class MainActivity : ComponentActivity() {
                 Centered(Modifier.fillMaxHeight()) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp, bottom = 24.dp),
                 ) {
                     item(key = "sync") {
-                        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        SettingsCard {
                             DestinationRow(stringResource(R.string.ux_devices_sync), stringResource(R.string.dict_sync_hint), onSync)
                         }
                     }
                     if (page == 0) {
                         item(key = "wordsIntro") {
-                            Text(stringResource(R.string.dict_words_sub), Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HelpText(stringResource(R.string.dict_words_sub), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 16.dp))
                         }
                         item(key = "addWord") {
                             OutlinedTextField(
                                 value = next, onValueChange = { next = it; dup = false },
                                 placeholder = { Text(stringResource(R.string.dict_new_word)) },
                                 singleLine = true,
-                                shape = fieldShape,
+                                shape = MaterialTheme.shapes.large,
                                 isError = dup,
                                 supportingText = if (dup) { { Text(stringResource(R.string.dict_dup)) } } else null,
                                 keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
@@ -5297,16 +4726,13 @@ class MainActivity : ComponentActivity() {
                                         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add))
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                             )
                         }
                         if (words.size > 8) item(key = "searchWords") {
-                            OutlinedTextField(
-                                value = wordQuery, onValueChange = { wordQuery = it },
-                                placeholder = { Text(stringResource(R.string.dict_search_words)) },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                shape = fieldShape, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(Modifier.padding(bottom = 12.dp)) {
+                                SearchField(wordQuery, stringResource(R.string.dict_search_words)) { wordQuery = it }
+                            }
                         }
                         val shown = words.filter { wordQuery.isBlank() || it.contains(wordQuery, ignoreCase = true) }
                         if (shown.isEmpty()) item(key = "wordsEmpty") {
@@ -5314,39 +4740,28 @@ class MainActivity : ComponentActivity() {
                                 Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        items(shown, key = { "w-$it" }) { w ->
-                            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(w, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                    IconButton(onClick = { pendingDeleteWord = w }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, w),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                        itemsIndexed(shown, key = { _, w -> "w-$w" }) { i, w ->
+                            ListCardRow(i, shown.size, onClick = { editWord = w }) {
+                                Text(w, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                IconButton(onClick = { pendingDeleteWord = w }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, w),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     } else {
                         item(key = "snippetsIntro") {
-                            Text(stringResource(R.string.dict_snippets_sub), Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HelpText(stringResource(R.string.dict_snippets_sub), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 16.dp))
                         }
                         item(key = "addSnippet") {
-                            androidx.compose.material3.FilledTonalButton(
-                                onClick = { snipOld = null; snipDialog = "" to "" },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.dict_add_snippet))
+                            Box(Modifier.padding(bottom = 16.dp)) {
+                                AddButton(stringResource(R.string.dict_add_snippet)) { snipOld = null; snipDialog = "" to "" }
                             }
                         }
                         if (snippets.size > 5) item(key = "searchSnippets") {
-                            OutlinedTextField(
-                                value = snippetQuery, onValueChange = { snippetQuery = it },
-                                placeholder = { Text(stringResource(R.string.dict_search_snippets)) },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                shape = fieldShape, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(Modifier.padding(bottom = 12.dp)) {
+                                SearchField(snippetQuery, stringResource(R.string.dict_search_snippets)) { snippetQuery = it }
+                            }
                         }
                         val shown = snippets.filter { (trig, repl) ->
                             snippetQuery.isBlank() || trig.contains(snippetQuery, ignoreCase = true) ||
@@ -5357,29 +4772,30 @@ class MainActivity : ComponentActivity() {
                                 Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        items(shown, key = { (trig, repl) -> "s-$trig\u0000$repl" }) { (trig, repl) ->
-                            Surface(
-                                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                onClick = { snipOld = trig; snipDialog = trig to repl },
-                            ) {
-                                Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(stringResource(R.string.dict_snippet_say, trig), style = MaterialTheme.typography.titleSmall)
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(repl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    }
-                                    IconButton(onClick = { pendingDeleteSnippet = trig }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, trig),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                        itemsIndexed(shown, key = { _, (trig, repl) -> "s-$trig\u0000$repl" }) { i, (trig, repl) ->
+                            ListCardRow(i, shown.size, onClick = { snipOld = trig; snipDialog = trig to repl }) {
+                                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                    Text(stringResource(R.string.dict_snippet_say, trig), style = MaterialTheme.typography.bodyLarge)
+                                    Text(repl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { pendingDeleteSnippet = trig }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, trig),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                 }
                 }
+            }
+        }
+        editWord?.let { old ->
+            WordDialog(stringResource(R.string.dict_edit_word), old, emptyList(),
+                taken = { w -> !w.equals(old, ignoreCase = true) && words.any { it.equals(w, ignoreCase = true) } },
+                onDismiss = { editWord = null }) { w ->
+                if (saveWord(w, replacing = old)) editWord = null
+                reloadDict(); version++
             }
         }
         snipDialog?.let { (initTrig, initRepl) ->
@@ -5393,29 +4809,26 @@ class MainActivity : ComponentActivity() {
                     Column {
                         OutlinedTextField(value = trig, onValueChange = { trig = it },
                             label = { Text(stringResource(R.string.dict_trigger)) },
+                            supportingText = { Text(stringResource(R.string.dict_trigger_help)) },
                             modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(value = repl, onValueChange = { repl = it },
                             label = { Text(stringResource(R.string.dict_replacement)) },
                             modifier = Modifier.fillMaxWidth())
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (trig.isNotBlank() && repl.isNotBlank()) {
-                            try {
-                                // Trigger rename = tombstone old + insert new.
-                                val old = snipOld
-                                if (old != null && old != trig.trim()) {
-                                    CoreBridge.deleteSnippet(old).getOrThrow()
-                                }
-                                CoreBridge.putSnippet(trig, repl).getOrThrow()
-                                reloadDict(); version++
-                                kickSync()
-                            } catch (e: Exception) {
-                                toast(e.message ?: "failed")
-                            }
+                    TextButton(enabled = trig.isNotBlank() && repl.isNotBlank(), onClick = {
+                        try {
+                            CoreBridge.putSnippet(trig, repl).getOrThrow()
+                            // A new trigger is a new snippet; drop the old one only once that is stored.
+                            snipOld?.takeIf { it != trig.trim() }?.let { CoreBridge.deleteSnippet(it).getOrThrow() }
+                            snipDialog = null
+                        } catch (e: Exception) {
+                            toast(e.message ?: "failed")
                         }
-                        snipDialog = null
+                        reloadDict(); version++
+                        kickSync()
                     }) { Text(stringResource(R.string.action_save)) }
                 },
                 dismissButton = { TextButton(onClick = { snipDialog = null }) { Text(stringResource(R.string.action_cancel)) } },
@@ -5477,8 +4890,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun StatCard(label: String, value: String?, caption: String, modifier: Modifier = Modifier) {
-        Surface(modifier = modifier, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(modifier = Modifier.padding(14.dp)) {
+        Surface(modifier = modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(modifier = Modifier.padding(PAGE_MARGIN)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 // null: still loading. A pulsing bar at the number's height, not a misleading 0.
                 if (value == null) LoadingBar(Modifier.padding(vertical = 6.dp).width(56.dp).height(20.dp))
@@ -5661,33 +5074,14 @@ class MainActivity : ComponentActivity() {
         val words: Int,
     )
 
-    /**
-     * Default tab: floating button quick toggle, last-dictation problems,
-     * usage stats, then searchable history grouped by day. Reloads on every
-     * resume / focus regain ([resumeTick]) instead of a refresh button.
-     */
-    @OptIn(ExperimentalLayoutApi::class)
+    /** Totals and daily counts of the saved history; [stats] is null until the first load lands. */
+    private class Usage(val stats: JSONObject?, val days: List<Day>, val error: String)
+
+    /** Reloads whenever a key changes. */
     @Composable
-    private fun ActivityHome(s: JSONObject, onNavigate: (Int) -> Unit, onOpenProviders: (Int) -> Unit) {
-        var stats by remember { mutableStateOf<JSONObject?>(null) }
-        var days by remember { mutableStateOf<List<Day>>(emptyList()) }
-        var statsErr by remember { mutableStateOf("") }
-        var statsVersion by remember { mutableIntStateOf(0) }
-        var items by remember { mutableStateOf(emptyList<Hist>()) }
-        // False until the first history load lands: an empty list means "loading", not "no history".
-        var histLoaded by remember { mutableStateOf(false) }
-        var hasMore by remember { mutableStateOf(false) }
-        var loadingMore by remember { mutableStateOf(false) }
-        // Advances whenever a page load or reload ends, success or not (the fast scroller waits on it).
-        var pagingDone by remember { mutableIntStateOf(0) }
-        var confirmClear by remember { mutableStateOf(false) }
-        var privOpen by rememberSaveable { mutableStateOf(false) }
-        var expanded by rememberSaveable { mutableStateOf<String?>(null) }
-        var histQuery by rememberSaveable { mutableStateOf("") }
-        // Resume / focus regain, or a dictation saved while the app is open.
-        val saved by OverlayService.historyChanged.collectAsState()
-        val tick = resumeTick.intValue + saved
-        LaunchedEffect(tick, statsVersion) {
+    private fun rememberUsage(vararg keys: Any?): Usage {
+        var usage by remember { mutableStateOf(Usage(null, emptyList(), "")) }
+        LaunchedEffect(*keys) {
             val gen = CoreBridge.SettingsJobs.nextJobGen(activityGen.get()).also { activityGen.set(it) }
             workers.execute {
                 try {
@@ -5699,18 +5093,217 @@ class MainActivity : ComponentActivity() {
                     }
                     runOnUiThread {
                         if (!jobApplies(activityGen.get(), gen)) return@runOnUiThread
-                        stats = st
-                        days = d
-                        statsErr = ""
+                        usage = Usage(st, d, "")
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
                         if (!jobApplies(activityGen.get(), gen)) return@runOnUiThread
-                        statsErr = e.message ?: "failed"
+                        usage = Usage(usage.stats, usage.days, e.message ?: "failed")
                     }
                 }
             }
         }
+        return usage
+    }
+
+    /** The four totals and the activity chart. */
+    @Composable
+    private fun StatsContent(usage: Usage) {
+        val stats = usage.stats
+        val days = usage.days
+        val statsErr = usage.error
+        val statsLoading = stats == null && statsErr.isEmpty()
+        val u = stats?.optLong("dictations", 0L) ?: 0L
+        val w = stats?.optLong("wordsSpoken", 0L) ?: 0L
+        val wpm = stats?.optDouble("wordsPerMinute", 0.0) ?: 0.0
+        val streak = stats?.optInt("streakDays", 0) ?: 0
+        fun <T> shown(v: T): T? = if (statsLoading) null else v
+        val cards: List<@Composable (Modifier) -> Unit> = listOf(
+            { m -> StatCard(stringResource(R.string.act_words), shown(compactWords(w)), stringResource(R.string.act_saved), m) },
+            { m -> StatCard(stringResource(R.string.act_wpm), shown(if (wpm > 0) "${wpm.toInt()}" else stringResource(R.string.act_wpm_none)),
+                stringResource(R.string.act_wpm_cap), m) },
+            { m -> StatCard(stringResource(R.string.act_dictations), shown("$u"), stringResource(R.string.act_saved), m) },
+            { m -> StatCard(stringResource(R.string.act_streak),
+                shown(if (streak == 1) stringResource(R.string.act_streak_one) else stringResource(R.string.act_streak_n, streak)),
+                stringResource(R.string.act_streak_cap), m) },
+        )
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Four across when there is room, else two rows of two. Intrinsic
+            // height: cards in a row match the tallest one.
+            val perRow = if (maxWidth >= 560.dp) 4 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                cards.chunked(perRow).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { card -> card(Modifier.weight(1f).fillMaxHeight()) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.act_chart), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    if (days.isNotEmpty()) HeatmapLegend()
+                }
+                Spacer(Modifier.height(8.dp))
+                if (statsErr.isNotEmpty()) {
+                    Text(statsErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (statsLoading) {
+                    LoadingBar(Modifier.fillMaxWidth().height(96.dp))
+                } else if (days.isEmpty()) {
+                    Text(stringResource(R.string.act_empty), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    var tapped by remember { mutableStateOf<Day?>(null) }
+                    Heatmap(days, onDayTap = { tapped = it })
+                    tapped?.let { d ->
+                        val date = try {
+                            java.time.LocalDate.ofEpochDay(d.dayStart / 86400)
+                                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        AlertDialog(
+                            onDismissRequest = { tapped = null },
+                            title = { Text(date.ifEmpty { "·" }) },
+                            text = {
+                                Text(stringResource(R.string.act_day_body,
+                                    d.words,
+                                    if (d.words == 1) getString(R.string.act_word_one) else getString(R.string.act_word_many),
+                                    d.utterances,
+                                    if (d.utterances == 1) getString(R.string.act_dict_one) else getString(R.string.act_dict_many),
+                                ))
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { tapped = null }) { Text(stringResource(R.string.action_close)) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun StatsScreen() {
+        val saved by OverlayService.historyChanged.collectAsState()
+        val usage = rememberUsage(resumeTick.intValue, saved)
+        TaskPage {
+            HelpText(stringResource(R.string.act_sub), Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 4.dp, bottom = 16.dp))
+            StatsContent(usage)
+        }
+    }
+
+    /** "1.2K words · 56 dictations · 3-day streak" */
+    private fun statsLine(stats: JSONObject): String {
+        val dictations = stats.optInt("dictations")
+        if (dictations == 0) return getString(R.string.stats_empty)
+        val words = stats.optLong("wordsSpoken")
+        val streak = stats.optInt("streakDays")
+        return listOfNotNull(
+            resources.getQuantityString(R.plurals.stats_words, words.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), compactWords(words)),
+            resources.getQuantityString(R.plurals.stats_dictations, dictations, dictations),
+            if (streak > 0) resources.getQuantityString(R.plurals.stats_streak, streak, streak) else null,
+        ).joinToString(" · ")
+    }
+
+    /** What is saved, for how long, and clearing it. */
+    @Composable
+    private fun HistorySettings(s: JSONObject) {
+        val priv = s.optJSONObject("privacy") ?: JSONObject().also { s.put("privacy", it) }
+        // Settings are edited in place; this redraws before the committed reload lands.
+        var version by remember { mutableIntStateOf(0) }
+        fun set(key: String, value: Any) { priv.put(key, value); save(); version++ }
+        var confirmDays by remember { mutableStateOf<Int?>(null) }
+        var confirmClear by remember { mutableStateOf(false) }
+        fun change(failed: Int, work: () -> Int, done: (Int) -> Unit) = workers.execute {
+            try {
+                val removed = work()
+                kickSync()
+                runOnUiThread { done(removed) }
+            } catch (e: Exception) {
+                runOnUiThread { toast(getString(failed, e.message ?: "failed")) }
+            }
+        }
+        fun daysLabel(days: Int) = if (days == 0) getString(R.string.hist_auto_never)
+            else resources.getQuantityString(R.plurals.hist_auto_days, days, days)
+        TaskPage {
+            @Suppress("UNUSED_EXPRESSION") version
+            SettingsGroup {
+                ToggleSetting(stringResource(R.string.hist_keep), stringResource(R.string.hist_keep_sub),
+                    priv.optBoolean("history_enabled", true)) { set("history_enabled", it) }
+                ToggleSetting(stringResource(R.string.hist_cancelled), stringResource(R.string.hist_cancelled_sub),
+                    priv.optBoolean("save_discarded_transcriptions", false)) { set("save_discarded_transcriptions", it) }
+                val days = priv.optInt("transcript_auto_delete_days", 0)
+                val choices = retentionChoices(days)
+                ChoiceSetting(stringResource(R.string.hist_auto), daysLabel(days), choices.map(::daysLabel)) { picked ->
+                    val next = choices.first { daysLabel(it) == picked }
+                    // Keeping less deletes right away, so that needs a yes; keeping more doesn't.
+                    if (next != 0 && (days == 0 || next < days)) confirmDays = next else set("transcript_auto_delete_days", next)
+                }
+            }
+            TextButton(onClick = { confirmClear = true }, modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text(stringResource(R.string.home_clear_all))
+            }
+        }
+        confirmDays?.let { days ->
+            ConfirmDialog(R.string.hist_auto_title, resources.getQuantityString(R.plurals.hist_auto_body, days, days),
+                R.string.action_delete, onDismiss = { confirmDays = null }) {
+                set("transcript_auto_delete_days", days)
+                // Queued behind the save on the same worker, so it applies whatever was committed.
+                change(R.string.hist_purge_failed, {
+                    val committed = CoreBridge.getSettings().getOrThrow().optJSONObject("privacy")?.optInt("transcript_auto_delete_days", 0) ?: 0
+                    if (committed > 0) CoreBridge.purgeHistory(committed).getOrThrow() else 0
+                }) { if (it > 0) toast(resources.getQuantityString(R.plurals.hist_purged, it, it)) }
+            }
+        }
+        if (confirmClear) ConfirmDialog(R.string.home_clear_title, stringResource(R.string.home_clear_body),
+            R.string.action_clear, onDismiss = { confirmClear = false }) {
+            change(R.string.hist_clear_failed, { CoreBridge.dataOf(CoreBridge.nativeClearHistory()); 0 }) { toast(getString(R.string.hist_cleared)) }
+        }
+    }
+
+    @Composable
+    private fun ConfirmDialog(title: Int, body: String, confirm: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(title)) },
+            text = { Text(body) },
+            confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(stringResource(confirm)) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+
+    /**
+     * Default tab: floating button quick toggle, last-dictation problems,
+     * one line of stats, then searchable history grouped by day. Reloads on every
+     * resume / focus regain ([resumeTick]) instead of a refresh button.
+     */
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ActivityHome(s: JSONObject, onNavigate: (Int) -> Unit, onOpenProviders: (Int) -> Unit) {
+        var statsVersion by remember { mutableIntStateOf(0) }
+        var items by remember { mutableStateOf(emptyList<Hist>()) }
+        // False until the first history load lands: an empty list means "loading", not "no history".
+        var histLoaded by remember { mutableStateOf(false) }
+        var hasMore by remember { mutableStateOf(false) }
+        var loadingMore by remember { mutableStateOf(false) }
+        // Advances whenever a page load or reload ends, success or not (the fast scroller waits on it).
+        var pagingDone by remember { mutableIntStateOf(0) }
+        var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+        var histQuery by rememberSaveable { mutableStateOf("") }
+        // The dictation whose words are offered for the dictionary.
+        var fixText by rememberSaveable { mutableStateOf<String?>(null) }
+        // Resume / focus regain, or a dictation saved while the app is open.
+        val saved by OverlayService.historyChanged.collectAsState()
+        val tick = resumeTick.intValue + saved
+        val usage = rememberUsage(tick, statsVersion)
+        val stats = usage.stats
+        val days = usage.days
         // Generation-aware history jobs (desktop reset parity): each op
         // runs off-thread, then reflects the committed store state; stale
         // generations drop, failures keep an explicit retryable error.
@@ -5767,12 +5360,6 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        fun purgeHist(n: Int) {
-            var purged = 0
-            histJob({ purged = CoreBridge.purgeHistory(n).getOrThrow(); kickSync() },
-                onOk = { statsVersion++; bgToast(resources.getQuantityString(R.plurals.hist_purged, purged, purged)) },
-                onFail = { bgToast(getString(R.string.hist_purge_failed, it)) })
-        }
         // The engine purges only on open and after a dictation, so History applies the
         // committed auto-delete setting itself (0 = keep). Read on the worker: after any queued save.
         fun applyRetention() = histJob({
@@ -5784,9 +5371,6 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { statsVersion++ }
             }
         })
-        fun clearHist() = histJob({ CoreBridge.dataOf(CoreBridge.nativeClearHistory()); kickSync() },
-            onOk = { statsVersion++; toast(getString(R.string.hist_cleared)) },
-            onFail = { toast(getString(R.string.hist_clear_failed, it)) })
         fun deleteHist(uuid: String) = histJob({ CoreBridge.dataOf(CoreBridge.nativeDeleteHistory(uuid)); kickSync() },
             onOk = { statsVersion++; if (expanded == uuid) expanded = null },
             onFail = { toast(getString(R.string.hist_delete_failed, it)) })
@@ -5800,6 +5384,13 @@ class MainActivity : ComponentActivity() {
             histJob({}, reset = true)
         }
 
+        fixText?.let { text ->
+            val known = remember(text) { CoreBridge.getWords() }
+            WordDialog(stringResource(R.string.dict_add_from_history), "", remember(text) { wordsIn(text) },
+                taken = { w -> known.any { it.equals(w, ignoreCase = true) } }, onDismiss = { fixText = null }) { w ->
+                if (saveWord(w)) { fixText = null; toast(getString(R.string.dict_added, w)) }
+            }
+        }
         val statePrefs = getSharedPreferences("mw_state", MODE_PRIVATE)
         var issueKind by remember { mutableStateOf(DictationIssue.storedKind(statePrefs)) }
         var issueDetail by remember { mutableStateOf(statePrefs.getString(DictationIssue.PREF_DETAIL, null)) }
@@ -5825,13 +5416,10 @@ class MainActivity : ComponentActivity() {
         val grouped = remember(items, today) {
             items.groupBy { historyDayLabel(it.recordedAt, today, zone, todayWord, yesterdayWord) }
         }
-        val priv = s.optJSONObject("privacy") ?: JSONObject().also { s.put("privacy", it) }
-        // Toggles write into [priv] before the committed reload lands; this re-reads them now.
-        var privVersion by remember { mutableIntStateOf(0) }
+        val historyOn = s.optJSONObject("privacy")?.optBoolean("history_enabled", true) ?: true
         // Overview (button, problems, stats) and history: one list on narrow
         // windows, two independently scrolling panes on wide ones.
-        val statsLoading = stats == null && statsErr.isEmpty()
-        val overview: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+        val overview: androidx.compose.foundation.lazy.LazyListScope.(Boolean) -> Unit = { wide ->
             item(key = "float") { FloatingButtonQuick(s, setup, onNavigate, onOpenProviders) }
             val kind = issueKind
             if (kind != null) item(key = "issue") {
@@ -5857,96 +5445,21 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
-            item(key = "activityHeader") {
-                Column(Modifier.padding(top = 16.dp, start = 4.dp)) {
-                    Text(stringResource(R.string.tab_activity), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(R.string.act_sub), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
             item(key = "stats") {
-                val u = stats?.optLong("dictations", 0L) ?: 0L
-                val w = stats?.optLong("wordsSpoken", 0L) ?: 0L
-                val wpm = stats?.optDouble("wordsPerMinute", 0.0) ?: 0.0
-                val streak = stats?.optInt("streakDays", 0) ?: 0
-                fun <T> shown(v: T): T? = if (statsLoading) null else v
-                val cards: List<@Composable (Modifier) -> Unit> = listOf(
-                    { m -> StatCard(stringResource(R.string.act_words), shown(compactWords(w)), stringResource(R.string.act_saved), m) },
-                    { m -> StatCard(stringResource(R.string.act_wpm), shown(if (wpm > 0) "${wpm.toInt()}" else stringResource(R.string.act_wpm_none)),
-                        stringResource(R.string.act_wpm_cap), m) },
-                    { m -> StatCard(stringResource(R.string.act_dictations), shown("$u"), stringResource(R.string.act_saved), m) },
-                    { m -> StatCard(stringResource(R.string.act_streak),
-                        shown(if (streak == 1) stringResource(R.string.act_streak_one) else stringResource(R.string.act_streak_n, streak)),
-                        stringResource(R.string.act_streak_cap), m) },
-                )
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    // Four across when there is room, else two rows of two. Intrinsic
-                    // height: cards in a row match the tallest one.
-                    val perRow = if (maxWidth >= 560.dp) 4 else 2
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        cards.chunked(perRow).forEach { row ->
-                            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { card -> card(Modifier.weight(1f).fillMaxHeight()) }
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "heatmap") {
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.act_chart), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            if (days.isNotEmpty()) HeatmapLegend()
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        if (statsErr.isNotEmpty()) {
-                            Text(statsErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (statsLoading) {
-                            LoadingBar(Modifier.fillMaxWidth().height(96.dp))
-                        } else if (days.isEmpty()) {
-                            Text(stringResource(R.string.act_empty), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            var tapped by remember { mutableStateOf<Day?>(null) }
-                            Heatmap(days, onDayTap = { tapped = it })
-                            tapped?.let { d ->
-                                val date = try {
-                                    java.time.LocalDate.ofEpochDay(d.dayStart / 86400)
-                                        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
-                                } catch (_: Exception) {
-                                    ""
-                                }
-                                AlertDialog(
-                                    onDismissRequest = { tapped = null },
-                                    title = { Text(date.ifEmpty { "·" }) },
-                                    text = {
-                                        Text(stringResource(R.string.act_day_body,
-                                            d.words,
-                                            if (d.words == 1) getString(R.string.act_word_one) else getString(R.string.act_word_many),
-                                            d.utterances,
-                                            if (d.utterances == 1) getString(R.string.act_dict_one) else getString(R.string.act_dict_many),
-                                        ))
-                                    },
-                                    confirmButton = {
-                                        TextButton(onClick = { tapped = null }) { Text(stringResource(R.string.action_close)) }
-                                    },
-                                )
-                            }
-                        }
-                    }
+                if (wide) StatsContent(usage)
+                else SettingsCard {
+                    DestinationRow(stringResource(R.string.stats_title),
+                        stats?.let(::statsLine) ?: usage.error, { onNavigate(4) })
                 }
             }
         }
         val history: androidx.compose.foundation.lazy.LazyListScope.(Boolean) -> Unit = { paned ->
             item(key = "historyHeader") {
-                Row(Modifier.fillMaxWidth().padding(top = if (paned) 0.dp else 16.dp, start = 4.dp), verticalAlignment = Alignment.Bottom) {
+                Row(Modifier.fillMaxWidth().padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = if (paned) 0.dp else 16.dp),
+                    verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.tab_history), style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(R.string.home_history_hint), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.tab_history), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                        HelpText(stringResource(if (historyOn) R.string.home_history_hint else R.string.hist_page_off))
                     }
                     // Total from stats: the list only holds the pages loaded so far.
                     val total = stats?.optLong("dictations", -1L)?.takeIf { it >= 0 && histQuery.isBlank() }?.toInt()
@@ -5955,60 +5468,8 @@ class MainActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            item(key = "privacy") {
-                CollapsibleCard(
-                    title = stringResource(R.string.hist_privacy),
-                    summary = stringResource(if (priv.optBoolean("history_enabled", true)) R.string.home_privacy_on else R.string.home_privacy_off),
-                    open = privOpen, onToggle = { privOpen = !privOpen },
-                ) {
-                    @Suppress("UNUSED_EXPRESSION") privVersion
-                    ToggleSetting(stringResource(R.string.hist_keep), stringResource(R.string.hist_keep_sub),
-                        priv.optBoolean("history_enabled", true)) { priv.put("history_enabled", it); save(); privVersion++ }
-                    ToggleSetting(stringResource(R.string.hist_cancelled), stringResource(R.string.hist_cancelled_sub),
-                        priv.optBoolean("save_discarded_transcriptions", false)) { priv.put("save_discarded_transcriptions", it); save(); privVersion++ }
-                    Column(Modifier.padding(horizontal = 16.dp)) {
-                        var daysStr by remember { mutableStateOf(priv.optInt("transcript_auto_delete_days", 0).toString()) }
-                        OutlinedTextField(
-                            value = daysStr,
-                            onValueChange = { daysStr = it.filter(Char::isDigit).take(4) },
-                            label = { Text(stringResource(R.string.hist_days)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                priv.put("transcript_auto_delete_days", daysStr.toIntOrNull() ?: 0)
-                                save()
-                                // Queued behind the save on the same worker; applies whatever committed.
-                                applyRetention()
-                            }) { Text(stringResource(R.string.action_save)) }
-                            TextButton(onClick = {
-                                val n = daysStr.toIntOrNull() ?: 0
-                                if (n > 0) purgeHist(n) else toast(getString(R.string.hist_set_days))
-                            }) { Text(stringResource(R.string.hist_delete_older)) }
-                            TextButton(
-                                enabled = items.isNotEmpty() && !histBusy.value,
-                                onClick = { confirmClear = true },
-                                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            ) { Text(stringResource(R.string.home_clear_all)) }
-                        }
-                    }
-                }
-            }
             item(key = "search") {
-                OutlinedTextField(
-                    value = histQuery, onValueChange = { histQuery = it },
-                    placeholder = { Text(stringResource(R.string.hist_search)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (histQuery.isNotEmpty()) IconButton(onClick = { histQuery = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_clear))
-                        }
-                    },
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+                SearchField(histQuery, stringResource(R.string.hist_search)) { histQuery = it }
             }
             if (histError.value.isNotEmpty()) item(key = "histError") {
                 // The next resume / focus regain retries the load.
@@ -6038,6 +5499,7 @@ class MainActivity : ComponentActivity() {
                         onCopy = { copyText(h.text, getString(R.string.home_copied)) },
                         onToggleExpanded = { expanded = if (expanded == h.uuid) null else h.uuid },
                         onCopyOriginal = { copyText(h.rawText, getString(R.string.home_copied_original)) },
+                        onAddWord = { fixText = h.text },
                         onDelete = { deleteHist(h.uuid) },
                     )
                 }
@@ -6050,7 +5512,7 @@ class MainActivity : ComponentActivity() {
         }
         // Fast scroller rows: each day header plus its entries, in list order. The
         // history section starts after the overview items (single list only), then
-        // historyHeader, privacy, search and the optional error / empty rows.
+        // historyHeader, search and the optional error / empty rows.
         val rowLabels = remember(grouped) { grouped.flatMap { (label, group) -> List(group.size + 1) { label } } }
         // Plus the unloaded rest from per-day counts, so the thumb holds still as pages
         // load. Search results have no per-day counts: those map loaded rows only.
@@ -6068,8 +5530,8 @@ class MainActivity : ComponentActivity() {
             // Live counter, not the composed one: a page may have ended since this frame.
             if (loadMore((historyReloadCount(historyEntriesThrough(scrollerRows, row)) - items.size).coerceAtLeast(HISTORY_PAGE))) pagingDone else null
         }
-        val historyLead = 3 + (if (histError.value.isNotEmpty()) 1 else 0) + (if (items.isEmpty()) 1 else 0)
-        val overviewCount = 4 + (if (issueKind != null) 1 else 0)
+        val historyLead = 2 + (if (histError.value.isNotEmpty()) 1 else 0) + (if (items.isEmpty()) 1 else 0)
+        val overviewCount = 2 + (if (issueKind != null) 1 else 0)
         val scrollerPadding = Modifier.padding(top = 8.dp, bottom = 72.dp)
         val listPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
         val singleState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -6107,7 +5569,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Row(Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.weight(0.42f).fillMaxHeight(), state = overviewState, contentPadding = listPadding,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) { overview() }
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) { overview(true) }
                     Box(Modifier.weight(0.58f).fillMaxHeight()) {
                         LazyColumn(Modifier.fillMaxSize(), state = historyState, contentPadding = listPadding,
                             verticalArrangement = Arrangement.spacedBy(8.dp)) { history(true) }
@@ -6125,7 +5587,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { activityScrollTop.collect { launch { singleState.scrollToTopTimed() } } }
                 LazyColumn(Modifier.fillMaxSize(), state = singleState, contentPadding = listPadding,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    overview()
+                    overview(false)
                     history(false)
                 }
                 androidx.compose.runtime.key(histQuery.trim()) {
@@ -6135,19 +5597,6 @@ class MainActivity : ComponentActivity() {
                 BackToTopButton(showTop, { scope.launch { singleState.scrollToTopTimed() } },
                     Modifier.align(Alignment.BottomEnd).padding(16.dp))
             }
-        }
-        if (confirmClear) {
-            AlertDialog(
-                onDismissRequest = { confirmClear = false },
-                title = { Text(stringResource(R.string.home_clear_title)) },
-                text = { Text(stringResource(R.string.home_clear_body)) },
-                confirmButton = {
-                    TextButton(onClick = { confirmClear = false; clearHist() }) { Text(stringResource(R.string.action_clear)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.action_cancel)) }
-                },
-            )
         }
     }
 

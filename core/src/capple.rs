@@ -765,7 +765,6 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static CAPPLE_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-    static CAPPLE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn tmp_dir() -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -797,7 +796,7 @@ mod tests {
 
     #[test]
     fn start_says_whether_a_server_can_transcribe() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         open_test_engine();
         let entry = |kind: &str, enabled: bool| {
             serde_json::json!({"id": kind, "name": kind, "kind": kind, "enabled": enabled,
@@ -827,7 +826,7 @@ mod tests {
 
     #[test]
     fn open_get_put_roundtrip_is_byte_identical() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         open_test_engine();
         // Seed schema parity: the same `AppSettings` struct the JNI
         // bridge serializes, so these bytes match Android's
@@ -854,7 +853,7 @@ mod tests {
 
     #[test]
     fn settings_mutation_persists() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         open_test_engine();
         let mut v: serde_json::Value = serde_json::from_str(&settings_get_rs()).unwrap();
         v["privacy"]["history_enabled"] = serde_json::Value::Bool(false);
@@ -866,7 +865,7 @@ mod tests {
 
     #[test]
     fn stats_prompt_purge_and_name_on_a_fresh_engine() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         open_test_engine();
         let stats = data_of(&usage_stats_rs());
         assert_eq!(stats["dictations"], 0);
@@ -894,7 +893,7 @@ mod tests {
 
     #[test]
     fn open_rejects_bad_key() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         let dir = tmp_dir();
         let out = engine_open_rs(dir.to_str().unwrap(), "short");
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -903,7 +902,7 @@ mod tests {
 
     #[test]
     fn history_words_snippets_passthrough() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         open_test_engine();
         assert_eq!(history_get_rs(10), "[]");
         assert_eq!(words_get_rs(), "[]");
@@ -937,7 +936,7 @@ mod tests {
 
     #[test]
     fn c_abi_open_get_put_roundtrip() {
-        let _guard = CAPPLE_TEST_LOCK.lock().unwrap();
+        let _guard = crate::server_stt::status_test_lock();
         let dir = tmp_dir();
         let cdir = CString::new(dir.to_str().unwrap()).unwrap();
         let ckey = CString::new("ab".repeat(32)).unwrap();

@@ -1,6 +1,7 @@
 <div align="center">
   <img src="assets/icons/app-icon.svg" alt="" width="96" />
   <h1>MyWhisper</h1>
+  <p><a href="https://aaronroquefonseca.github.io/MyWhisper/">Website</a> · <a href="#install">Install</a></p>
 </div>
 
 MyWhisper types what you say wherever your cursor is, in any app on Linux,

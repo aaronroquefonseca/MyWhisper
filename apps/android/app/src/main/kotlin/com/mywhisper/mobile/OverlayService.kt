@@ -58,6 +58,10 @@ class OverlayService : Service(), Dictation.Listener {
          */
         @Volatile
         var practiceMode = false
+
+        /** Speech is already set up, so the practice page types what is really said. */
+        @Volatile
+        var practiceReal = false
         private var practiceIndex = 0
 
         /** The button has appeared at least once during practice (unlocks finishing onboarding). */
@@ -728,7 +732,7 @@ class OverlayService : Service(), Dictation.Listener {
             releaseDelayMs = { readLong("stt", "release_delay_ms", 0L) },
             startCapture = { onPcm, onError, onLevel ->
                 hideNotice()
-                if (!practiceMode && !anySttProvider()) {
+                if ((!practiceMode || practiceReal) && !anySttProvider()) {
                     // Say it before the user talks, not after.
                     showNotice(appString(R.string.err_configure_stt), appString(R.string.float_set_up)) { openProviders() }
                     return@Dictation null
@@ -741,7 +745,7 @@ class OverlayService : Service(), Dictation.Listener {
                 }
                 // Bind the utterance to the field it was started in; delivery prefers it.
                 boundEditor = MyWhisperAccessibility.focusedEditor()
-                practiceTake = practiceMode
+                practiceTake = practiceMode && !practiceReal
                 copyResult = false
                 mainHandler.post { endRetry() }
                 try {

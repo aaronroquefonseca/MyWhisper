@@ -1,7 +1,7 @@
 //! Words bias supported engines; spoken snippets replace transcript phrases.
 //! CRUD persists to versioned tables. Editing survives background refreshes.
-use crate::app::{AppState, confirm, page_heading, toast};
-use crate::i18n::tr;
+use crate::app::{AppState, page_heading, toast, undo_toast};
+use crate::i18n::{tr, trf};
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Entry, Label, Notebook, Orientation, TextView};
 use std::cell::Cell;
@@ -45,6 +45,33 @@ fn changed(state: &Rc<AppState>) {
     settings.dictionary.snippets = state.store.load_snippets().unwrap_or_default();
     drop(settings);
     crate::net::sync_after_change(state.db_path.clone(), state.creds.clone());
+}
+
+type Fill = fn(&GtkBox, &Rc<AppState>);
+type UndoDelete = Box<dyn Fn(&AppState) -> rusqlite::Result<()>>;
+
+/// Take a row out of its list. A draft open in another row stays, and the
+/// background refresh catches up when it is closed.
+fn removed(card: &GtkBox, state: &Rc<AppState>, message: &str, fill: Fill, undo: UndoDelete) {
+    let Some(list) = card.parent().and_downcast::<GtkBox>() else {
+        return;
+    };
+    let refill = move |list: &GtkBox, state: &Rc<AppState>| {
+        changed(state);
+        if !editing(list) {
+            fill(list, state);
+        }
+    };
+    card.set_visible(false);
+    refill(&list, state);
+    let state = state.clone();
+    undo_toast(&list.clone(), message, move || {
+        if undo(&state).is_err() {
+            crate::app::notify(tr("feedback.undofailed"));
+            return;
+        }
+        refill(&list, &state);
+    });
 }
 
 fn invalid(entry: &Entry, message: &str) {
@@ -99,6 +126,100 @@ fn duplicate_snippet(state: &AppState, value: &str, original: Option<&str>) -> b
         })
 }
 
+/// The words of a dictation, once each, without the punctuation around them.
+fn words_in(text: &str) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    text.split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty() && seen.insert(crate::textnorm::dict_key(word)))
+        .collect()
+}
+
+/// Correct a word of a dictation and add it to the dictionary.
+pub(crate) fn add_word_dialog(
+    from: &impl IsA<gtk4::Widget>,
+    state: &Rc<AppState>,
+    text: &str,
+    selected: &str,
+) {
+    use libadwaita::prelude::*;
+    let dialog = libadwaita::AlertDialog::builder()
+        .heading(tr("home.addword"))
+        .body(tr("home.addword.help"))
+        .build();
+    dialog.add_responses(&[
+        ("cancel", tr("action.cancel")),
+        ("add", tr("dict.words.create")),
+    ]);
+    dialog.set_close_response("cancel");
+    dialog.set_default_response(Some("add"));
+    dialog.set_response_appearance("add", libadwaita::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("add", false);
+
+    let content = GtkBox::new(Orientation::Vertical, 12);
+    let entry = labeled_entry("", tr("dict.words.label"));
+    entry.set_widget_name("history-word");
+    entry.set_activates_default(true);
+    let words = gtk4::FlowBox::new();
+    words.set_selection_mode(gtk4::SelectionMode::None);
+    words.set_max_children_per_line(20);
+    words.set_column_spacing(4);
+    words.set_row_spacing(4);
+    for word in words_in(text) {
+        let button = action(word, false);
+        let entry = entry.clone();
+        button.connect_clicked(move |button| {
+            entry.set_text(&button.label().unwrap_or_default());
+            entry.grab_focus();
+        });
+        words.append(&button);
+    }
+    let scroll = gtk4::ScrolledWindow::new();
+    scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(200);
+    scroll.set_child(Some(&words));
+    content.append(&scroll);
+    content.append(&entry);
+    let duplicate = Label::new(Some(tr("dict.duplicate")));
+    duplicate.add_css_class("warn");
+    duplicate.set_wrap(true);
+    duplicate.set_xalign(0.0);
+    duplicate.set_visible(false);
+    content.append(&duplicate);
+    dialog.set_extra_child(Some(&content));
+    {
+        let state = state.clone();
+        let dialog = dialog.downgrade();
+        entry.connect_changed(move |entry| {
+            let Some(dialog) = dialog.upgrade() else {
+                return;
+            };
+            let value = entry.text().trim().to_string();
+            let known = duplicate_word(&state, &value, None);
+            duplicate.set_visible(known);
+            dialog.set_response_enabled("add", !value.is_empty() && !known);
+        });
+    }
+    entry.set_text(selected.trim());
+    {
+        let state = state.clone();
+        let from = from.as_ref().clone();
+        let entry = entry.clone();
+        dialog.connect_response(Some("add"), move |_, _| {
+            let value = entry.text().trim().to_string();
+            if state.store.upsert_word(&value, &state.node_id).is_err() {
+                toast(&from, tr("feedback.savefailed"));
+                return;
+            }
+            changed(&state);
+            crate::app::notify(&trf("home.addword.done", &[("word", &value)]));
+        });
+    }
+    dialog.present(Some(from));
+    entry.grab_focus();
+}
+
 fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
     clear_box(card);
     if editing {
@@ -128,24 +249,18 @@ fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
             let card = card.clone();
             let word = word.to_string();
             delete.connect_clicked(move |button| {
-                let state = state.clone();
-                let card = card.clone();
+                if state.store.delete_word(&word, &state.node_id).is_err() {
+                    toast(button, tr("feedback.deletefailed"));
+                    return;
+                }
+                let message = trf("dict.word.deleted", &[("word", &word)]);
                 let word = word.clone();
-                let button = button.clone();
-                confirm(
-                    &button.clone(),
-                    tr("confirm.delete.title"),
-                    tr("confirm.delete.body"),
-                    tr("action.delete"),
-                    move || {
-                        if state.store.delete_word(&word, &state.node_id).is_err() {
-                            toast(&button, tr("feedback.deletefailed"));
-                            return;
-                        }
-                        toast(&button, tr("feedback.deleted"));
-                        card.set_visible(false);
-                        changed(&state);
-                    },
+                removed(
+                    &card,
+                    &state,
+                    &message,
+                    fill_words,
+                    Box::new(move |state| state.store.upsert_word(&word, &state.node_id)),
                 );
             });
         }
@@ -202,24 +317,26 @@ fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
     }
 }
 
+const ROWS: &[&str] = &["card", "settings-rows"];
+
 fn fill_words(list: &GtkBox, state: &Rc<AppState>) {
     clear_box(list);
     let words = state.store.load_words().unwrap_or_default();
+    list.set_css_classes(if words.is_empty() { &[] } else { ROWS });
     if words.is_empty() {
         hint(list, tr("dict.words.empty"));
     }
     for word in words {
         let card = GtkBox::new(Orientation::Horizontal, 8);
-        card.add_css_class("card");
+        card.add_css_class("setting-row");
         word_card(state, &card, &word, false);
         list.append(&card);
     }
 }
 
 fn words_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
-    let root = GtkBox::new(Orientation::Vertical, 14);
+    let root = GtkBox::new(Orientation::Vertical, 12);
     hint(&root, tr("dict.words.hint"));
-    field_label(&root, tr("dict.words.label"));
     let row = GtkBox::new(Orientation::Horizontal, 8);
     let entry = labeled_entry("", tr("dict.words.label"));
     entry.set_widget_name("new-word");
@@ -228,7 +345,7 @@ fn words_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
     let add = action(tr("dict.words.create"), true);
     row.append(&add);
     root.append(&row);
-    let list = GtkBox::new(Orientation::Vertical, 8);
+    let list = GtkBox::new(Orientation::Vertical, 0);
     root.append(&list);
     fill_words(&list, state);
     let commit: Rc<dyn Fn()> = Rc::new({
@@ -318,29 +435,27 @@ fn snippet_card(
             let state = state.clone();
             let card = card.clone();
             let trigger = trigger.to_string();
+            let replacement = replacement.to_string();
             delete.connect_clicked(move |button| {
-                let state = state.clone();
-                let card = card.clone();
-                let trigger = trigger.clone();
-                let button = button.clone();
-                confirm(
-                    &button.clone(),
-                    tr("confirm.delete.title"),
-                    tr("confirm.delete.body"),
-                    tr("action.delete"),
-                    move || {
-                        if state
+                if state
+                    .store
+                    .delete_snippet(&trigger, &state.node_id)
+                    .is_err()
+                {
+                    toast(button, tr("feedback.deletefailed"));
+                    return;
+                }
+                let (trigger, replacement) = (trigger.clone(), replacement.clone());
+                removed(
+                    &card,
+                    &state,
+                    tr("dict.snippet.deleted"),
+                    fill_snippets,
+                    Box::new(move |state| {
+                        state
                             .store
-                            .delete_snippet(&trigger, &state.node_id)
-                            .is_err()
-                        {
-                            toast(&button, tr("feedback.deletefailed"));
-                            return;
-                        }
-                        toast(&button, tr("feedback.deleted"));
-                        card.set_visible(false);
-                        changed(&state);
-                    },
+                            .upsert_snippet(&trigger, &replacement, &state.node_id)
+                    }),
                 );
             });
         }
@@ -417,12 +532,13 @@ fn snippet_card(
 fn fill_snippets(list: &GtkBox, state: &Rc<AppState>) {
     clear_box(list);
     let snippets = state.store.load_snippets().unwrap_or_default();
+    list.set_css_classes(if snippets.is_empty() { &[] } else { ROWS });
     if snippets.is_empty() {
         hint(list, tr("dict.snippets.empty"));
     }
     for snippet in snippets {
-        let card = GtkBox::new(Orientation::Vertical, 10);
-        card.add_css_class("card");
+        let card = GtkBox::new(Orientation::Vertical, 4);
+        card.add_css_class("setting-row");
         snippet_card(state, &card, &snippet.trigger, &snippet.replacement, false);
         list.append(&card);
     }
@@ -446,7 +562,7 @@ fn snippets_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
     create.set_halign(gtk4::Align::End);
     form.append(&create);
     root.append(&form);
-    let list = GtkBox::new(Orientation::Vertical, 8);
+    let list = GtkBox::new(Orientation::Vertical, 0);
     root.append(&list);
     fill_snippets(&list, state);
     {
@@ -502,8 +618,8 @@ fn scrolled_tab(content: &GtkBox) -> gtk4::ScrolledWindow {
 
 pub fn page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 16);
-    root.add_css_class("page");
-    let col = super::app::centered_column(&root, 860);
+    let col = super::app::centered_column(&root, super::app::COLUMN_WIDTH);
+    col.add_css_class("page");
     page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
     let devices = super::app::destination_list();
     devices.append(&super::app::devices_destination());
@@ -555,6 +671,14 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dictation_offers_each_word_once_without_punctuation() {
+        assert_eq!(
+            words_in("«Hola», dijo O'Brien. ¿Hola? It's v2.0 - ok!"),
+            ["Hola", "dijo", "O'Brien", "It's", "v2.0", "ok"]
+        );
+    }
 
     #[test]
     fn duplicate_validation_respects_aliases_case_and_the_edited_record() {
