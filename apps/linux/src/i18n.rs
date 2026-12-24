@@ -224,8 +224,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "settings.cleanup" => ("Text cleanup", "Limpieza de texto"),
         "settings.cleanup.sub" => (
-            "Polish dictations after transcription.",
-            "Mejora los dictados después de transcribirlos.",
+            "After each dictation, the first model below to respond corrects punctuation and grammar. If none responds, you get the original text.",
+            "Tras cada dictado, el primer modelo de la lista que responda corrige la puntuación y la gramática. Si ninguno responde, se mantiene el texto original.",
         ),
         "settings.privacy" => ("Privacy & storage", "Privacidad y almacenamiento"),
         "settings.privacy.sub" => (
@@ -254,7 +254,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.vad" => ("Voice activity", "Actividad de voz"),
         "group.provider" => ("Provider", "Proveedor"),
         "group.cloudfallback" => ("Cloud fallback (BYOK)", "Respaldo en la nube (BYOK)"),
-        "group.cleanup" => ("Dictation cleanup", "Limpieza de dictados"),
         "group.audioret" => ("Audio retention", "Retención de audio"),
         "group.transcripts" => ("Transcripts", "Transcripciones"),
         "group.version" => ("Version", "Versión"),
@@ -333,11 +332,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.dl.failed" => ("Failed: {err}", "Falló: {err}"),
         "stt.sherpa.installed" => ("Installed", "Instalado"),
         "stt.gpu.title" => ("Engines", "Motores"),
-        "stt.gpu.sherpa" => (
-            "These models run on the integrated sherpa runtime — server packs above do not apply.",
-            "Estos modelos usan el runtime sherpa integrado — los paquetes de servidor no aplican.",
-        ),
-        "stt.gpu.backend" => ("Backend", "Backend"),
+        "stt.gpu.backend" => ("Engine", "Motor"),
         "stt.gpu.cpu" => ("CPU", "CPU"),
         "stt.gpu.cuda" => ("CUDA (NVIDIA)", "CUDA (NVIDIA)"),
         "stt.gpu.vulkan" => ("Vulkan (AMD/Intel)", "Vulkan (AMD/Intel)"),
@@ -372,15 +367,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "group.sttchain" => ("Transcription priority", "Prioridad de transcripción"),
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
-        "stt.models.compatnote" => (
-            "Not all models support dictionary hinting and live streaming (lower latency).",
-            "No todos los modelos admiten sugerencias del diccionario ni streaming en directo (menor latencia).",
-        ),
         "stt.models.full" => ("Fully supported", "Totalmente compatible"),
-        "stt.models.nostream" => ("No live streaming", "Sin streaming en directo"),
+        "stt.models.nostream" => (
+            "Text appears when you finish speaking.",
+            "El texto aparece cuando terminas de hablar.",
+        ),
         "stt.models.neither" => (
-            "No live streaming nor dictionary hinting",
-            "Ni streaming en directo ni sugerencias del diccionario",
+            "Text appears when you finish speaking. This model doesn't use the dictionary.",
+            "El texto aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
         ),
         "stt.models.nodict" => ("No dictionary hinting", "Sin sugerencias del diccionario"),
         "stt.needle.engine" => ("Needle engine", "Motor Needle"),
@@ -395,7 +389,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.serverurl" => ("Server URL", "URL del servidor"),
         "row.language" => ("Language", "Idioma"),
         "row.vad" => ("Voice activity detection", "Detección de actividad de voz"),
-        "row.vadthreshold" => ("VAD threshold", "Umbral VAD"),
+        "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
         "group.spec" => (
             "Speculative streaming for whisper",
             "Streaming especulativo para whisper",
@@ -429,8 +423,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.lmmodels" => ("Configured models", "Modelos configurados"),
         "group.lmchain" => ("Models", "Modelos"),
         "cleanup.priority.note" => (
-            "Try enabled models in order. If none succeeds, keep the original text. Cloud models receive your text.",
-            "Prueba los modelos activos en orden. Si ninguno funciona, conserva el texto original. Los modelos en la nube reciben tu texto.",
+            "Cloud models receive your text.",
+            "Los modelos en la nube reciben tu texto.",
         ),
         "cleanup.models.empty" => (
             "Add a language model to use text cleanup.",
@@ -464,7 +458,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.usedefault" => ("Use default", "Usar predeterminado"),
         "action.fullscreen" => ("Full screen", "Pantalla completa"),
         "action.exitfullscreen" => ("Exit full screen", "Salir de pantalla completa"),
-        "row.cleanup" => ("Clean up transcriptions", "Limpiar transcripciones"),
+        "row.cleanup" => ("Text cleanup", "Limpieza de texto"),
         "row.keepaudio" => ("Keep audio recordings", "Conservar grabaciones de audio"),
         "row.storedaudio" => ("Stored audio", "Audio guardado"),
         "row.storedtranscripts" => ("Stored transcripts", "Transcripciones guardadas"),
@@ -589,8 +583,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Guardar entradas de grabaciones canceladas",
         ),
         "row.appversion" => ("Application version", "Versión de la aplicación"),
-        "row.cachepath" => ("Cache path", "Ruta de caché"),
-        "row.cacheactions" => ("Cache actions", "Acciones de caché"),
+        "row.cachepath" => ("Downloaded models folder", "Carpeta de modelos descargados"),
+        "row.cacheactions" => ("Downloaded models", "Modelos descargados"),
         "row.resetall" => ("Reset all application data", "Restablecer todos los datos"),
         "row.animation" => ("Animation", "Animación"),
         "row.bars" => ("Bars", "Barras"),
@@ -1041,7 +1035,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "No se pudo eliminar. Inténtalo de nuevo.",
         ),
         "feedback.downloadbusy" => (
-            "Models or runtimes are being changed. Wait for the operation to finish, then try again.",
+            "Models or engines are being changed. Wait for the operation to finish, then try again.",
             "Hay cambios en curso en los modelos o motores. Espera a que termine la operación e inténtalo de nuevo.",
         ),
         "feedback.reset_running" => ("Resetting…", "Restableciendo…"),
@@ -1111,6 +1105,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Falta descargar el motor del modelo elegido.",
         ),
         "home.viewengines" => ("View engines", "Ver motores"),
+        "stt.local.using" => ("Using {model}", "Modelo en uso: {model}"),
+        "cleanup.needstest" => (
+            "Test a model before turning this on.",
+            "Prueba un modelo antes de activar la limpieza de texto.",
+        ),
         "action.undo" => ("Undo", "Deshacer"),
         "feedback.undofailed" => (
             "Couldn't undo the deletion.",
@@ -1199,7 +1198,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "¿Eliminar los modelos descargados?",
         ),
         "confirm.cache.body" => (
-            "Downloaded models and runtimes will be removed. Download them again before using on-device transcription.",
+            "Downloaded models and engines will be removed. Download them again before using on-device transcription.",
             "Se borrarán los modelos y motores descargados. Descárgalos de nuevo para transcribir en este dispositivo.",
         ),
         "confirm.reset.title" => (
@@ -1270,10 +1269,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "overlay.dismiss" => ("Dismiss", "Cerrar"),
         "overlay.processing" => ("Transcribing…", "Transcribiendo…"),
-        "stt.local.current" => (
-            "Uses your local model settings below",
-            "Usa los ajustes del modelo local de abajo",
-        ),
         "confirm.engine.title" => ("Remove this configuration?", "¿Quitar esta configuración?"),
         "confirm.engine.body" => (
             "Its saved connection settings will be removed from the priority list. Downloaded models and dictation history stay on this device.",
@@ -1291,22 +1286,25 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "backend.caption.4" => ("Best quality, slowest", "Máxima calidad, más lento"),
         "backend.caption.5" => ("Fast with good quality", "Rápido y de buena calidad"),
         "backend.caption.6" => (
-            "16.9 MB STT, 7 languages, own CPU engine",
-            "16,9 MB, 7 idiomas, motor propio para CPU",
+            "Small · 7 languages · Dedicated engine for the processor (16.9 MB)",
+            "Pequeño · 7 idiomas · Motor propio para el procesador (16,9 MB)",
         ),
         "backend.caption.7" => (
-            "Fast multilingual ASR with auto language detection",
-            "Reconocimiento multilingüe rápido con detección automática del idioma",
+            "Fast · Many languages · Automatic language detection",
+            "Rápido · Muchos idiomas · Detecta el idioma automáticamente",
         ),
         "backend.caption.8" => ("English-only, fast", "Rápido, solo en inglés"),
-        "backend.caption.9" => ("English streaming", "Streaming en inglés"),
+        "backend.caption.9" => (
+            "English · Text appears as you speak",
+            "Inglés · El texto aparece mientras hablas",
+        ),
         "backend.caption.10" => (
-            "Multilingual streaming, 15 languages",
-            "Streaming multilingüe, 15 idiomas",
+            "15 languages · Text appears as you speak",
+            "15 idiomas · El texto aparece mientras hablas",
         ),
         "backend.caption.11" => (
-            "14 languages, no auto-detect (single-language server)",
-            "14 idiomas, sin detección automática (un idioma por servidor)",
+            "14 languages · You must choose the language",
+            "14 idiomas · Tienes que elegir el idioma",
         ),
         "backend.caption.12" => (
             "Multilingual Parakeet fine-tune (CC-BY-SA-4.0)",
@@ -1342,27 +1340,27 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Modelo de Conway Research ({source}), con licencia {license}. Conversión ONNX no oficial con cuantización int8 de velddev ({converter}); pesos sin otros cambios. Se ofrece tal cual, sin garantías. NOTICE, LICENSE y las notas de conversión se instalan con el modelo.",
         ),
         "backend.caption.23" => (
-            "English dictation ASR, drops ums and uhs (CC-BY-4.0)",
-            "ASR inglés para dictado, omite ums y uhs (CC-BY-4.0)",
+            "English · Omits “um” and “uh” (CC-BY-4.0)",
+            "Inglés · Omite las muletillas «um» y «uh» (CC-BY-4.0)",
         ),
         "backend.caption.24" => (
-            "English verbatim ASR, SOTA at its size (CC-BY-4.0)",
-            "ASR inglés literal, SOTA en su tamaño (CC-BY-4.0)",
+            "English · Word for word · Very accurate for its size (CC-BY-4.0)",
+            "Inglés · Palabra por palabra · Muy preciso para su tamaño (CC-BY-4.0)",
         ),
         "backend.caption.25" => (
-            "English verbatim ASR, larger sibling (CC-BY-4.0)",
-            "ASR inglés literal, hermano mayor (CC-BY-4.0)",
+            "English · Word for word · Larger and more accurate (CC-BY-4.0)",
+            "Inglés · Palabra por palabra · Más grande y preciso (CC-BY-4.0)",
         ),
         "backend.caption.26" => (
-            "LLM-based multilingual ASR, 30 languages + dialects",
-            "ASR multilingüe basado en LLM, 30 idiomas + dialectos",
+            "30 languages and dialects · Larger model",
+            "30 idiomas y dialectos · Modelo más grande",
         ),
         "backend.caption.27" => (
-            "Lightweight LLM-based ASR, 30 languages + dialects",
-            "ASR ligero basado en LLM, 30 idiomas + dialectos",
+            "30 languages and dialects · Lightweight model",
+            "30 idiomas y dialectos · Modelo ligero",
         ),
-        "backend.caption.28" => ("Qwen transformers runtime", "Runtime Qwen transformers"),
-        "backend.caption.29" => ("Qwen vLLM runtime", "Runtime Qwen vLLM"),
+        "backend.caption.28" => ("Qwen engine (transformers)", "Motor de Qwen (transformers)"),
+        "backend.caption.29" => ("Qwen engine (vLLM)", "Motor de Qwen (vLLM)"),
         "backend.caption.30" => (
             "CPU or NVIDIA GPU, offline decode (no live streaming); self-contained Python 3.12",
             "CPU o GPU NVIDIA, decodificación offline (sin streaming); Python 3.12 incluido",
@@ -1376,7 +1374,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Recomendado para este equipo: Vulkan",
         ),
         "backend.caption.34" => (
-            "No GPU runtimes detected: CPU is the safe choice",
+            "No compatible GPU detected: CPU is the safe choice",
             "No se ha detectado una GPU compatible: la CPU es la opción segura",
         ),
         "backend.caption.31" => (

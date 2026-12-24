@@ -119,6 +119,22 @@ fn row(label: &str) -> (GtkBox, Label) {
     (b, l)
 }
 
+/// A list inside a card. Its entries are rows of that card, not cards of their own.
+fn row_list() -> GtkBox {
+    let list = GtkBox::new(Orientation::Vertical, 0);
+    list.add_css_class("settings-rows");
+    list
+}
+
+/// Buttons keep their own height next to a text of several lines.
+fn center_controls(row: &GtkBox) {
+    let mut control = row.first_child().and_then(|text| text.next_sibling());
+    while let Some(widget) = control {
+        widget.set_valign(gtk4::Align::Center);
+        control = widget.next_sibling();
+    }
+}
+
 /// Several controls at the end of a row. They stack instead of overflowing when
 /// the window is narrow.
 fn row_actions(row: &GtkBox, controls: &[&gtk4::Widget]) {
@@ -210,9 +226,8 @@ struct TestRow {
 }
 
 impl TestRow {
-    fn new(a11y_label: &str) -> (GtkBox, Button, Self) {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.set_margin_start(4);
+    /// The status takes no space while it has nothing to say.
+    fn new(a11y_label: &str) -> (Label, Button, Self) {
         let button = Button::with_label(tr("action.test"));
         button.set_valign(gtk4::Align::Center);
         button.update_property(&[gtk4::accessible::Property::Label(a11y_label)]);
@@ -220,15 +235,18 @@ impl TestRow {
         status.add_css_class("dim");
         status.set_xalign(0.0);
         status.set_wrap(true);
-        status.set_hexpand(true);
-        row.append(&button);
-        row.append(&status);
+        status.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        status
+            .bind_property("label", &status, "visible")
+            .transform_to(|_, text: String| Some(!text.is_empty()))
+            .sync_create()
+            .build();
         let this = Self {
             button: button.downgrade(),
             status: status.downgrade(),
             generation: Rc::default(),
         };
-        (row, button, this)
+        (status, button, this)
     }
 
     /// Configuration changed: forget any running or shown result and
@@ -1882,9 +1900,9 @@ fn fill_stt_models(
 
     for m in &entries {
         let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("card");
-        // Tooltip keys the row to its model id for progress updates.
-        card.set_tooltip_text(Some(m.id));
+        card.add_css_class("setting-row");
+        // The name ties the row to its model for progress updates.
+        card.set_widget_name(m.id);
         let info = GtkBox::new(Orientation::Vertical, 2);
         info.set_hexpand(true);
         let title = format!("{}{}", m.name, if m.recommended { " ★" } else { "" });
@@ -1901,8 +1919,7 @@ fn fill_stt_models(
         sub.set_xalign(0.0);
         sub.set_wrap(true);
         info.append(&sub);
-        // Capability badge: green when fully supported, red naming
-        // exactly what's missing.
+        // What the model can't do is a trait, not an error.
         let (streaming, dict) = stt::capabilities(m);
         let (badge, ok) = match (streaming, dict) {
             (true, true) => (tr("stt.models.full"), true),
@@ -1911,8 +1928,9 @@ fn fill_stt_models(
             (false, false) => (tr("stt.models.neither"), false),
         };
         let cap = Label::new(Some(badge));
-        cap.add_css_class(if ok { "cap-ok" } else { "cap-no" });
+        cap.add_css_class(if ok { "cap-ok" } else { "dim" });
         cap.set_xalign(0.0);
+        cap.set_wrap(true);
         info.append(&cap);
         // CC BY 4.0 attribution: source + revision, license, the
         // converter's modification note and the warranty disclaimer.
@@ -2062,6 +2080,7 @@ fn fill_stt_models(
                 card.append(&model_delete_button(state, m.id));
             }
         }
+        center_controls(&card);
         container.append(&card);
     }
 }
@@ -2110,10 +2129,7 @@ fn update_stt_progress(container: &GtkBox) {
         let Ok(card) = c.downcast::<GtkBox>() else {
             continue;
         };
-        let Some(id) = card.tooltip_text().map(|t| t.to_string()) else {
-            continue;
-        };
-        let Some(dl) = stt::download_state(&id) else {
+        let Some(dl) = stt::download_state(&card.widget_name()) else {
             continue;
         };
         let mut inner = card.first_child();
@@ -2172,8 +2188,8 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
 
     for pack in stt::SHERPA_PACKS {
         let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("card");
-        card.set_tooltip_text(Some(pack.id));
+        card.add_css_class("setting-row");
+        card.set_widget_name(pack.id);
         let info = GtkBox::new(Orientation::Vertical, 2);
         info.set_hexpand(true);
         let name = Label::new(Some(crate::i18n::backend_text(pack.name)));
@@ -2263,6 +2279,7 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
             }
             card.append(&dl_btn);
         }
+        center_controls(&card);
         container.append(&card);
     }
 }
@@ -2307,8 +2324,8 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
 
     for pack in stt::QWEN_PACKS {
         let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("card");
-        card.set_tooltip_text(Some(pack.id));
+        card.add_css_class("setting-row");
+        card.set_widget_name(pack.id);
         let info = GtkBox::new(Orientation::Vertical, 2);
         info.set_hexpand(true);
         let name = Label::new(Some(crate::i18n::backend_text(pack.name)));
@@ -2442,6 +2459,7 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
             }
             card.append(&dl_btn);
         }
+        center_controls(&card);
         container.append(&card);
     }
 }
@@ -2482,8 +2500,8 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
 
     for pack in stt::GPU_PACKS {
         let card = GtkBox::new(Orientation::Horizontal, 12);
-        card.add_css_class("card");
-        card.set_tooltip_text(Some(pack.id));
+        card.add_css_class("setting-row");
+        card.set_widget_name(pack.id);
         let info = GtkBox::new(Orientation::Vertical, 2);
         info.set_hexpand(true);
         let name = Label::new(Some(crate::i18n::backend_text(pack.name)));
@@ -2577,6 +2595,7 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
             }
             card.append(&dl_btn);
         }
+        center_controls(&card);
         container.append(&card);
     }
 }
@@ -2665,10 +2684,7 @@ fn update_gpu_progress(container: &GtkBox) {
         let Ok(card) = c.downcast::<GtkBox>() else {
             continue;
         };
-        let Some(id) = card.tooltip_text().map(|t| t.to_string()) else {
-            continue;
-        };
-        let Some(dl) = stt::download_state(&id) else {
+        let Some(dl) = stt::download_state(&card.widget_name()) else {
             continue;
         };
         let mut inner = card.first_child();
@@ -2791,6 +2807,17 @@ struct SttForm {
     bound: Rc<RefCell<Option<String>>>,
 }
 
+/// The model on-device speech uses, or that it still has to be downloaded.
+fn local_model_line(state: &AppState) -> String {
+    let id = crate::provider_test::local_model_id(&state.settings.borrow().stt);
+    match crate::stt::find_model(&id) {
+        Some(model) if crate::stt::is_installed(&data_dir(state), model) => {
+            trf("stt.local.using", &[("model", model.name)])
+        }
+        _ => tr("home.svc.nomodel").to_string(),
+    }
+}
+
 /// STT chain list. Local rows toggle only (configuration lives in
 /// the pills/models below); remote rows edit/remove/move.
 fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local: &Button) {
@@ -2819,8 +2846,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
     }
     for (pos, entry) in entries.iter().enumerate() {
         let card = GtkBox::new(Orientation::Vertical, 8);
-        card.add_css_class("card");
-        card.add_css_class("speech-engine");
+        card.add_css_class("setting-row");
         let header = GtkBox::new(Orientation::Horizontal, 8);
         card.append(&header);
         let info = GtkBox::new(Orientation::Vertical, 2);
@@ -2832,7 +2858,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
         name.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         info.append(&name);
         let summary = if matches!(entry.kind, SttEntryKind::Local) {
-            tr("stt.local.current").to_string()
+            local_model_line(state)
         } else {
             entry.summary()
         };
@@ -2868,6 +2894,9 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
         header.append(&sw);
         let actions = GtkBox::new(Orientation::Horizontal, 6);
         card.append(&actions);
+        let (test_status, test_btn, test_row) =
+            TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
+        actions.append(&test_btn);
         for (label, delta) in [("↑", -1isize), ("↓", 1isize)] {
             let btn = Button::with_label(label);
             btn.set_tooltip_text(Some(tr(if delta < 0 {
@@ -2990,10 +3019,8 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
             );
         }
         actions.append(&del);
-        // Test row under every entry, routed like dictation. Local
+        // Every entry is tested through dictation's routing. Local
         // entries read the live local configuration at click time.
-        let (test_box, test_btn, test_row) =
-            TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
         test_row.reset(crate::provider_test::stt_blocker(entry));
         // Local configuration the shown/running result belongs to.
         let seen = Rc::new(RefCell::new(crate::provider_test::local_config(
@@ -3003,14 +3030,16 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
             // The local configuration lives in the pills, model list and
             // runtime pickers below: any change there drops a shown or
             // running result. Polled like the model list; ends with the row.
+            // The poll also keeps the name of the model in use current.
             let state = state.clone();
             let row = test_row.clone();
-            let alive = test_box.downgrade();
+            let sub = sub.downgrade();
             let seen = seen.clone();
             gtk4::glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-                if alive.upgrade().is_none() {
+                let Some(sub) = sub.upgrade() else {
                     return gtk4::glib::ControlFlow::Break;
-                }
+                };
+                sub.set_text(&local_model_line(&state));
                 let now = crate::provider_test::local_config(&state.settings.borrow().stt);
                 if now != *seen.borrow() {
                     *seen.borrow_mut() = now;
@@ -3033,8 +3062,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     .start(move || crate::provider_test::probe_stt(&entry, &settings, &data_dir));
             });
         }
-        test_box.set_margin_start(0);
-        card.append(&test_box);
+        card.append(&test_status);
         list.append(&card);
     }
 }
@@ -3107,7 +3135,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     note.set_wrap(true);
     note.add_css_class("dim");
     rows.append(&note);
-    let chain_list = GtkBox::new(Orientation::Vertical, 8);
+    let chain_list = row_list();
     rows.append(&chain_list);
     // Add row: local button (iff absent) + remote form.
     let add_local_btn = Button::with_label(tr("stt.local.add"));
@@ -3204,8 +3232,9 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     }
     remote_rows.append(&url_box);
     // Draft Test above Add/Save: verify before committing.
-    let (stt_draft_box, stt_draft_btn, stt_draft_row) = TestRow::new(tr("action.test.draft.stt"));
-    remote_rows.append(&stt_draft_box);
+    let (stt_draft_status, stt_draft_btn, stt_draft_row) =
+        TestRow::new(tr("action.test.draft.stt"));
+    remote_rows.append(&stt_draft_status);
     let add_btn = Button::with_label(tr("stt.remote.add"));
     add_btn.add_css_class("suggested-action");
     let cancel_btn = Button::with_label(tr("action.cancel"));
@@ -3213,6 +3242,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     {
         let brow = GtkBox::new(Orientation::Horizontal, 8);
         brow.set_halign(gtk4::Align::End);
+        brow.append(&stt_draft_btn);
         brow.append(&cancel_btn);
         brow.append(&add_btn);
         remote_rows.append(&brow);
@@ -3496,13 +3526,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
             }
         }
     }
-    let list = GtkBox::new(Orientation::Vertical, 8);
-    // Capability overview; per-model badges below name the gaps.
-    let dict_note = Label::new(Some(tr("stt.models.compatnote")));
-    dict_note.add_css_class("dim");
-    dict_note.set_xalign(0.0);
-    dict_note.set_wrap(true);
-    rows.append(&dict_note);
+    let list = row_list();
     rows.append(&list);
     let local_models = append_collapsible(&root, &card, tr("stt.models.title"));
     local_models.set_widget_name("speech-models");
@@ -3614,7 +3638,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         b.append(&l);
         rows.append(&b);
     }
-    let gpu_list = GtkBox::new(Orientation::Vertical, 8);
+    let gpu_list = row_list();
     rows.append(&gpu_list);
     {
         // Sherpa runtime backend: CPU everywhere, CUDA where the box
@@ -3648,7 +3672,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         b.append(&backend);
         sherpa_box.append(&b);
     }
-    let sherpa_list = GtkBox::new(Orientation::Vertical, 8);
+    let sherpa_list = row_list();
     sherpa_box.append(&sherpa_list);
     // Qwen brings a Python sidecar, not a native server: one managed
     // Python 3.12 env per backend (transformers / vLLM), provisioned
@@ -3726,7 +3750,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
         b.append(&vram);
         qwen_box.append(&b);
     }
-    let qwen_list = GtkBox::new(Orientation::Vertical, 8);
+    let qwen_list = row_list();
     qwen_box.append(&qwen_list);
     let gpu_card = append_collapsible(&root, &card, tr("stt.gpu.title"));
     gpu_card.set_widget_name("speech-engines");
@@ -4251,7 +4275,7 @@ struct LmForm {
 
 fn lm_model_row(entry: &crate::settings::LlmEntry) -> GtkBox {
     let card = GtkBox::new(Orientation::Horizontal, 8);
-    card.add_css_class("card");
+    card.add_css_class("setting-row");
     let info = GtkBox::new(Orientation::Vertical, 2);
     info.set_hexpand(true);
     let name = Label::new(Some(&entry.name));
@@ -4371,7 +4395,16 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
         return;
     }
     for entry in &entries {
-        let card = lm_model_row(entry);
+        let line = lm_model_row(entry);
+        line.remove_css_class("setting-row");
+        let row = GtkBox::new(Orientation::Vertical, 8);
+        row.add_css_class("setting-row");
+        row.append(&line);
+        let actions = GtkBox::new(Orientation::Horizontal, 6);
+        row.append(&actions);
+        let (test_status, test_btn, test_row) =
+            TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
+        actions.append(&test_btn);
         // (refills below use the outer form handle)
         let edit = Button::with_label(tr("action.edit"));
         edit.set_valign(gtk4::Align::Center);
@@ -4444,7 +4477,7 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
                 *form.bound.borrow_mut() = Some(crate::provider_test::llm_destination(&e));
             });
         }
-        card.append(&edit);
+        actions.append(&edit);
         // Remove.
         let del = Button::with_label(tr("action.remove"));
         del.set_visible(entries.len() > 1);
@@ -4470,12 +4503,7 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
                 },
             );
         }
-        card.append(&del);
-        // Test row under every configured model.
-        let wrap = GtkBox::new(Orientation::Vertical, 2);
-        wrap.append(&card);
-        let (test_box, test_btn, test_row) =
-            TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
+        actions.append(&del);
         test_row.reset(crate::provider_test::llm_blocker(entry));
         {
             let entry = entry.clone();
@@ -4484,8 +4512,8 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
                 test_row.start(move || crate::provider_test::probe_llm(&entry));
             });
         }
-        wrap.append(&test_box);
-        list.append(&wrap);
+        row.append(&test_status);
+        list.append(&row);
     }
 }
 
@@ -4731,8 +4759,8 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     cloud_box.set_visible(false);
     local_box.set_visible(false);
     // Draft Test above Add/Save: verify before committing.
-    let (lm_draft_box, lm_draft_btn, lm_draft_row) = TestRow::new(tr("action.test.draft.lm"));
-    rows.append(&lm_draft_box);
+    let (lm_draft_status, lm_draft_btn, lm_draft_row) = TestRow::new(tr("action.test.draft.lm"));
+    rows.append(&lm_draft_status);
     // Show the form for the picked kind.
     let add_btn = Button::with_label(tr("action.add"));
     add_btn.add_css_class("suggested-action");
@@ -4741,6 +4769,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     {
         let brow = GtkBox::new(Orientation::Horizontal, 8);
         brow.set_halign(gtk4::Align::End);
+        brow.append(&lm_draft_btn);
         brow.append(&cancel_btn);
         brow.append(&add_btn);
         rows.append(&brow);
@@ -4775,7 +4804,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
         cloud_model_e.set_text(CloudLlm::OpenAI.default_model());
     }
     let (card, model_rows) = group(tr("group.lmmodels"));
-    let list = GtkBox::new(Orientation::Vertical, 8);
+    let list = row_list();
     model_rows.append(&list);
     let cleanup_link = Button::with_label(tr("action.cleanupsettings"));
     cleanup_link.add_css_class("text-link");
@@ -5203,7 +5232,11 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 12);
     root.add_css_class("page");
     root.add_css_class("provider-page");
-    let (card, rows) = group(tr("group.cleanup"));
+    let (card, rows) = group("");
+    // The tab above and the first row already say "Text cleanup".
+    if let Some(heading) = card.first_child() {
+        card.remove(&heading);
+    }
     {
         let description = Label::new(Some(tr("settings.cleanup.sub")));
         description.set_xalign(0.0);
@@ -5225,8 +5258,17 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
             });
         }
         b.append(&sw);
+        let untested = Label::new(Some(tr("cleanup.needstest")));
+        untested.set_xalign(0.0);
+        untested.set_wrap(true);
+        untested.add_css_class("dim");
+        sw.bind_property("active", &untested, "visible")
+            .sync_create()
+            .invert_boolean()
+            .build();
         rows.append(&b);
         rows.append(&description);
+        rows.append(&untested);
         let instructions = GtkBox::new(Orientation::Horizontal, 16);
         let info = GtkBox::new(Orientation::Vertical, 4);
         info.set_hexpand(true);
@@ -5266,7 +5308,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
     note.set_xalign(0.0);
     note.set_wrap(true);
     rows.append(&note);
-    let list = GtkBox::new(Orientation::Vertical, 8);
+    let list = row_list();
     list.set_widget_name("cleanup-models");
     rows.append(&list);
     fill_cleanup_chain(&list, state);
