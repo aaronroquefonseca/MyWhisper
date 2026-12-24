@@ -48,6 +48,17 @@ final class KeyboardEmojiPicker: UIView {
     ]
 
     private static let recentCategory = "Recent"
+    private static let spanishTitles = [
+        "Smileys & Emotion": "Caras y emociones", "People & Body": "Personas y cuerpo",
+        "Animals & Nature": "Animales y naturaleza", "Food & Drink": "Comida y bebida",
+        "Travel & Places": "Viajes y lugares", "Activities": "Actividades", "Objects": "Objetos",
+        "Symbols": "Símbolos", "Flags": "Banderas",
+    ]
+
+    private static func title(of category: String) -> String {
+        if category == recentCategory { return keyboardText("Recently used", "Recientes") }
+        return keyboardText(category, spanishTitles[category] ?? category)
+    }
 
     private let tabs = UIScrollView()
     private let heading = UILabel()
@@ -92,13 +103,13 @@ final class KeyboardEmojiPicker: UIView {
         searchStyle.image = UIImage(systemName: "magnifyingglass")
         searchStyle.imagePadding = 9
         searchStyle.contentInsets = .init(top: 0, leading: 12, bottom: 0, trailing: 42)
-        searchStyle.title = "Search Emoji"
+        searchStyle.title = keyboardText("Search Emoji", "Buscar emoji")
         searchStyle.baseForegroundColor = ink.withAlphaComponent(0.75)
         searchBar.configuration = searchStyle
         searchBar.contentHorizontalAlignment = .leading
         searchBar.backgroundColor = ink.withAlphaComponent(0.12)
         searchBar.layer.cornerCurve = .continuous
-        searchBar.accessibilityLabel = "Search Emoji"
+        searchBar.accessibilityLabel = keyboardText("Search Emoji", "Buscar emoji")
         searchBar.addAction(UIAction { [weak self] _ in self?.onSearch() }, for: .touchUpInside)
         addSubview(searchBar)
 
@@ -113,7 +124,7 @@ final class KeyboardEmojiPicker: UIView {
         grid.backgroundColor = .clear
         grid.showsHorizontalScrollIndicator = false
         grid.contentInsetAdjustmentBehavior = .never
-        grid.accessibilityLabel = "Emoji picker"
+        grid.accessibilityLabel = keyboardText("Emoji picker", "Selector de emojis")
         addSubview(grid)
 
         tabs.showsHorizontalScrollIndicator = false
@@ -128,7 +139,7 @@ final class KeyboardEmojiPicker: UIView {
             let symbol = Self.categoryIcons[category] ?? "circle"
             button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)), for: .normal)
             button.tintColor = ink
-            button.accessibilityLabel = category == Self.recentCategory ? "Recently used" : category
+            button.accessibilityLabel = Self.title(of: category)
             button.addAction(UIAction { [weak self] _ in self?.jumpToSection(section) }, for: .touchUpInside)
             button.layer.cornerRadius = 10
             tabs.addSubview(button)
@@ -398,7 +409,7 @@ final class KeyboardEmojiSearchBar: UIView {
         field.layer.cornerCurve = .continuous
         field.isAccessibilityElement = true
         field.accessibilityTraits = .searchField
-        field.accessibilityLabel = "Search Emoji"
+        field.accessibilityLabel = keyboardText("Search Emoji", "Buscar emoji")
         addSubview(field)
         icon.tintColor = ink.withAlphaComponent(0.6)
         icon.contentMode = .scaleAspectFit
@@ -418,13 +429,13 @@ final class KeyboardEmojiSearchBar: UIView {
         if !UIAccessibility.isReduceMotionEnabled { caret.layer.add(blink, forKey: "blink") }
         clear.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
         clear.tintColor = ink.withAlphaComponent(0.5)
-        clear.accessibilityLabel = "Clear emoji search"
+        clear.accessibilityLabel = keyboardText("Clear emoji search", "Borrar búsqueda de emojis")
         clear.addAction(UIAction { [weak self] _ in self?.onClear() }, for: .touchUpInside)
         field.addSubview(clear)
 
         results.showsHorizontalScrollIndicator = false
         results.contentInsetAdjustmentBehavior = .never
-        results.accessibilityLabel = "Emoji results"
+        results.accessibilityLabel = keyboardText("Emoji results", "Emojis encontrados")
         addSubview(results)
         empty.text = keyboardText("No emoji found", "No se ha encontrado ningún emoji")
         empty.font = .systemFont(ofSize: 14)
@@ -436,7 +447,7 @@ final class KeyboardEmojiSearchBar: UIView {
     required init?(coder: NSCoder) { nil }
 
     func show(query: String, matches: [String]) {
-        text.text = query.isEmpty ? "Search Emoji" : query
+        text.text = query.isEmpty ? keyboardText("Search Emoji", "Buscar emoji") : query
         text.textColor = query.isEmpty ? ink.withAlphaComponent(0.5) : ink
         field.accessibilityValue = query
         clear.isHidden = query.isEmpty

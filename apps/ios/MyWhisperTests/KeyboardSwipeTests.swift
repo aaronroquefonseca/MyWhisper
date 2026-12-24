@@ -349,7 +349,7 @@ final class KeyboardSwipeTests: XCTestCase {
         XCTAssertTrue(controller.hasDictationKey)
         let area = try XCTUnwrap(input.subviews.first { $0 is KeyboardKeyArea })
         let preview = try XCTUnwrap(area.subviews.first { $0 is KeyboardMicPreview })
-        let mic = try XCTUnwrap(preview.subviews.first { $0.accessibilityLabel == "MyWhisper dictation preview" })
+        let mic = try XCTUnwrap(preview.subviews.first { $0.accessibilityLabel == "MyWhisper dictation" })
         // Without Full Access keyboards get no microphone: the mic says why instead of recording.
         _ = mic.accessibilityActivate()
         XCTAssertEqual(mic.accessibilityValue, "Ready")
@@ -391,7 +391,7 @@ final class KeyboardSwipeTests: XCTestCase {
         }
 
         let mic = try preview()
-        let button = try XCTUnwrap(mic.subviews.first { $0.accessibilityLabel == "MyWhisper dictation preview" })
+        let button = try XCTUnwrap(mic.subviews.first { $0.accessibilityLabel == "MyWhisper dictation" })
         _ = button.accessibilityActivate()
         XCTAssertTrue(mic.isRecording)
         try tap("a")
