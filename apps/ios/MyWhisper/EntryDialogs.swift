@@ -9,6 +9,85 @@ import SwiftUI
 /// `LlmEntry.provider` is `CloudLlm::name` (`Groq | OpenRouter | OpenAI |
 /// Claude | Google`).
 
+/// What the form fills in for the user, the same as on Android.
+enum ProviderDefaults {
+    static func speechModel(_ provider: String) -> String {
+        switch provider {
+        case "Deepgram": return "nova-3"
+        case "Gemini": return "gemini-3.8-flash"
+        case "Mistral": return "voxtral-mini-latest"
+        case "Groq": return "whisper-large-v3-turbo"
+        default: return "whisper-1"
+        }
+    }
+
+    static func cleanupModel(_ provider: String) -> String {
+        switch provider {
+        case "Groq": return "llama-3.3-70b-versatile"
+        case "OpenRouter": return "moonshotai/kimi-k2"
+        case "Claude": return "claude-haiku-5-5"
+        case "Google": return "gemini-3.8-flash"
+        default: return "gpt-6-luna"
+        }
+    }
+
+    /// A model the user typed stays; a suggested one follows the provider.
+    static func model(_ current: String, from old: String, to new: String, suggested: (String) -> String) -> String {
+        let current = current.trimmingCharacters(in: .whitespaces)
+        return current.isEmpty || current == suggested(old) ? suggested(new) : current
+    }
+
+    static func keyPage(_ provider: String) -> URL {
+        let page: String
+        switch provider {
+        case "Groq": page = "https://console.groq.com/keys"
+        case "Mistral": page = "https://console.mistral.ai/api-keys"
+        case "Deepgram": page = "https://console.deepgram.com"
+        case "Gemini", "Google": page = "https://aistudio.google.com/apikey"
+        case "OpenRouter": page = "https://openrouter.ai/settings/keys"
+        case "Claude": page = "https://platform.claude.com/settings/keys"
+        default: page = "https://platform.openai.com/api-keys"
+        }
+        return URL(string: page)!
+    }
+}
+
+/// Provider, key and model of a cloud provider: all most people need.
+private struct CloudFields: View {
+    let providers: [String]
+    let suggested: (String) -> String
+    @Binding var provider: String
+    @Binding var apiKey: String
+    @Binding var model: String
+    @Binding var url: String
+
+    var body: some View {
+        Section {
+            Picker("Provider", selection: Binding(get: { provider }, set: { new in
+                guard new != provider else { return }
+                model = ProviderDefaults.model(model, from: provider, to: new, suggested: suggested)
+                // Never send one company's key to another, or a key to the old address.
+                apiKey = ""
+                url = ""
+                provider = new
+            })) {
+                ForEach(providers, id: \.self) { Text($0) }
+            }
+            LabeledField(label: "API key", text: $apiKey, prompt: "Required", isSecure: true)
+            Link("Create API key on \(provider)", destination: ProviderDefaults.keyPage(provider))
+        }
+        Section {
+            LabeledField(label: "Model", text: $model, prompt: "Required")
+        } footer: {
+            if model == suggested(provider) {
+                Text("The suggested model is already filled in. Change it if you prefer another one.")
+            } else {
+                Text("Enter the model name exactly as the provider writes it.")
+            }
+        }
+    }
+}
+
 // MARK: - STT entry form
 
 /// Add/edit sheet for one `SttChainEntry`. `entry == nil` means add with
@@ -48,8 +127,8 @@ struct SttEntryForm: View {
         self.kind = kind
         self.onSave = onSave
         _name = State(initialValue: "")
-        _url = State(initialValue: kind == .selfHosted ? "http://localhost:8000" : "")
-        _model = State(initialValue: "")
+        _url = State(initialValue: "")
+        _model = State(initialValue: kind == .cloud ? ProviderDefaults.speechModel("OpenAI") : "")
         _provider = State(initialValue: kind == .cloud ? "OpenAI" : "")
         _apiKey = State(initialValue: "")
         _streaming = State(initialValue: true)
@@ -66,40 +145,40 @@ struct SttEntryForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledField(label: "Name", text: $name, prompt: "Optional")
-                    Toggle("Enabled", isOn: $enabled)
-                } header: {
-                    if kind == .selfHosted { Text("Self-hosted server") } else { Text(LocalizedStringKey(kind.rawValue)) }
-                }
                 if kind == .selfHosted {
                     Section {
-                        LabeledField(label: "URL", text: $url, prompt: "http(s) or ws(s)", isURL: true)
+                        // This phone's own address never works; show what a computer at home looks like.
+                        LabeledField(label: "Server address", text: $url, prompt: "http://192.168.1.20:8080", isURL: true)
                         LabeledField(label: "Model", text: $model, prompt: "Required")
                         LabeledField(label: "API key", text: $apiKey, prompt: "Optional", isSecure: true)
-                        Toggle("Streaming (ws servers)", isOn: $streaming)
-                    } header: {
-                        Text("Server")
                     } footer: {
-                        Text("Self-hosted means any OpenAI-compatible speech endpoint, including the server bundled with MyWhisper desktop. http(s) URLs always use request/response; ws(s) URLs use the sherpa-onnx streaming protocol.")
+                        Text("Use MyWhisper on your computer or your own server if it supports OpenAI's transcription API.")
                     }
                 }
                 if kind == .cloud {
+                    CloudFields(
+                        providers: Self.cloudProviders, suggested: ProviderDefaults.speechModel,
+                        provider: $provider, apiKey: $apiKey, model: $model, url: $url
+                    )
+                }
+                if kind != .local {
                     Section {
-                        Picker("Provider", selection: $provider) {
-                            ForEach(Self.cloudProviders, id: \.self) { Text($0) }
+                        DisclosureGroup("Advanced") {
+                            LabeledField(label: "Name", text: $name, prompt: "Optional")
+                            if kind == .cloud {
+                                LabeledField(label: "Provider address", text: $url, prompt: "Default", isURL: true)
+                            } else {
+                                Toggle("Streaming (ws servers)", isOn: $streaming)
+                            }
                         }
-                        LabeledField(label: "Model", text: $model, prompt: "Required")
-                        LabeledField(label: "API key", text: $apiKey, prompt: "Required", isSecure: true)
-                        LabeledField(label: "Base URL", text: $url, prompt: "Vendor default", isURL: true)
-                    } header: {
-                        Text("Provider")
                     }
                 }
                 if kind != .local {
                     Section {
-                        if let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
-                        ProviderTestButton(blockedReason: ProviderTest.blockedReason(kind: kind.rawValue, url: url, model: model)) {
+                        // The button names every other problem itself.
+                        let blocked = ProviderTest.blockedReason(kind: kind.rawValue, url: url, model: model)
+                        if blocked == nil, let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
+                        ProviderTestButton(blockedReason: blocked) {
                             await ProviderTest.speech(draft)
                         }
                     }
@@ -112,7 +191,7 @@ struct SttEntryForm: View {
                     }
                 }
             }
-            .navigationTitle(entry == nil ? "Add speech entry" : "Edit speech entry")
+            .navigationTitle(entry == nil ? "Add speech provider" : "Edit provider")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -130,9 +209,9 @@ struct SttEntryForm: View {
         if trimmedName.isEmpty == false {
             resolvedName = trimmedName
         } else if kind == .selfHosted {
-            resolvedName = "Self-hosted (\(model))"
+            resolvedName = String(localized: "Server")
         } else if kind == .cloud {
-            resolvedName = "\(provider) (\(model))"
+            resolvedName = provider
         } else {
             resolvedName = "Local"
         }
@@ -213,8 +292,8 @@ struct LlmEntryForm: View {
         self.kind = kind
         self.onSave = onSave
         _name = State(initialValue: "")
-        _url = State(initialValue: kind == .ollama ? "http://127.0.0.1:11434" : "")
-        _model = State(initialValue: "")
+        _url = State(initialValue: "")
+        _model = State(initialValue: kind == .cloud ? ProviderDefaults.cleanupModel("OpenAI") : "")
         _provider = State(initialValue: kind == .cloud ? "OpenAI" : "")
         _apiKey = State(initialValue: "")
         _enabled = State(initialValue: true)
@@ -246,51 +325,47 @@ struct LlmEntryForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledField(label: "Name", text: $name, prompt: "Optional")
-                    Toggle("Enabled", isOn: $enabled)
-                } header: {
-                    Text(LocalizedStringKey(CleanupChain.capitalizedKind(kind)))
-                }
                 if kind == .ollama {
-                    Section("Server") {
-                        LabeledField(label: "URL", text: $url, prompt: "Required", isURL: true)
+                    Section {
+                        LabeledField(label: "Server address", text: $url, prompt: "http://192.168.1.20:11434", isURL: true)
                         LabeledField(label: "Model", text: $model, prompt: "Required")
                         LabeledField(label: "API key", text: $apiKey, prompt: "Optional", isSecure: true)
+                    } footer: {
+                        Text("Use a server you run yourself. Works with Ollama.")
                     }
                 }
                 if kind == .cloud {
-                    Section("Provider") {
-                        Picker("Provider", selection: $provider) {
-                            ForEach(Self.cloudProviders, id: \.self) { Text($0) }
-                        }
-                        LabeledField(label: "Model", text: $model, prompt: "Required")
-                        LabeledField(label: "API key", text: $apiKey, prompt: "Required", isSecure: true)
-                        LabeledField(label: "Base URL", text: $url, prompt: "Vendor default", isURL: true)
-                    }
+                    CloudFields(
+                        providers: Self.cloudProviders, suggested: ProviderDefaults.cleanupModel,
+                        provider: $provider, apiKey: $apiKey, model: $model, url: $url
+                    )
                 }
                 if kind != .local {
                     Section {
-                        // Core sends it to Ollama as `think`, to Claude and Gemini as their budget; others ignore it.
-                        Picker("Thinking", selection: $thinking) {
-                            Text("Model default").tag(Bool?.none)
-                            Text("On").tag(Bool?.some(true))
-                            Text("Off").tag(Bool?.some(false))
-                        }
-                        if kind == .ollama {
-                            Picker("Keep model loaded", selection: $keepAlive) {
-                                ForEach(keepAliveChoices, id: \.self) { keepAliveLabel($0).tag($0) }
+                        DisclosureGroup("Advanced") {
+                            LabeledField(label: "Name", text: $name, prompt: "Optional")
+                            if kind == .cloud {
+                                LabeledField(label: "Provider address", text: $url, prompt: "Default", isURL: true)
+                            }
+                            // Core sends it to Ollama as `think`, to Claude and Gemini as their budget; others ignore it.
+                            Picker("Thinking", selection: $thinking) {
+                                Text("Model default").tag(Bool?.none)
+                                Text("On").tag(Bool?.some(true))
+                                Text("Off").tag(Bool?.some(false))
+                            }
+                            if kind == .ollama {
+                                Picker("Keep model loaded", selection: $keepAlive) {
+                                    ForEach(keepAliveChoices, id: \.self) { keepAliveLabel($0).tag($0) }
+                                }
                             }
                         }
-                    } header: {
-                        Text("Model behavior")
                     } footer: {
                         Text("Thinking off is usually faster for cleanup.")
                     }
                     Section {
-                        if let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
-                        let kindName = CleanupChain.capitalizedKind(kind)
-                        ProviderTestButton(blockedReason: ProviderTest.blockedReason(kind: kindName, url: url, model: model)) {
+                        let blocked = ProviderTest.blockedReason(kind: CleanupChain.capitalizedKind(kind), url: url, model: model)
+                        if blocked == nil, let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
+                        ProviderTestButton(blockedReason: blocked) {
                             await ProviderTest.cleanup(draft)
                         }
                     }
@@ -303,7 +378,7 @@ struct LlmEntryForm: View {
                     }
                 }
             }
-            .navigationTitle(entry == nil ? "Add LLM entry" : "Edit LLM entry")
+            .navigationTitle(entry == nil ? "Add cleanup provider" : "Edit provider")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -321,9 +396,9 @@ struct LlmEntryForm: View {
         if trimmedName.isEmpty == false {
             resolvedName = trimmedName
         } else if kind == .ollama {
-            resolvedName = "Ollama (\(model))"
+            resolvedName = "Ollama"
         } else if kind == .cloud {
-            resolvedName = "\(provider) (\(model))"
+            resolvedName = provider
         } else {
             resolvedName = "Local"
         }

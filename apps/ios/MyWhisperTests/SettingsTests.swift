@@ -10,6 +10,15 @@ import XCTest
 /// Bridge-backed round-trips live in `CleanupTests` /
 /// `SttPipelineTests`, which need the static lib.
 final class SettingsTests: XCTestCase {
+    func testSuggestedModelFollowsTheProviderAndATypedOneStays() {
+        let next = { (model: String) in
+            ProviderDefaults.model(model, from: "OpenAI", to: "Groq", suggested: ProviderDefaults.speechModel)
+        }
+        XCTAssertEqual(next("whisper-1"), "whisper-large-v3-turbo")
+        XCTAssertEqual(next(" "), "whisper-large-v3-turbo")
+        XCTAssertEqual(next("my-model"), "my-model")
+    }
+
     // MARK: - Helpers
 
     private func sttEntry(
