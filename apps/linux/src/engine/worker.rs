@@ -1,0 +1,188 @@
+//! The engine process: `mywhisper --engine-worker`, started by the
+//! service with one end of a private socket pair as its standard input.
+//! It opens no port and no file besides the model. It holds one model
+//! and ends when the service closes the socket, stops it or dies.
+//!
+//! Frame: header length, body length (both u32, native order), JSON
+//! header, body (16 kHz mono f32 samples). One reply per request.
+
+use std::io::{Read, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::speculative::Segment;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) enum Request {
+    Load {
+        library: PathBuf,
+        model: PathBuf,
+    },
+    Run {
+        language: String,
+        words: Vec<String>,
+    },
+    /// Streams are numbered: feeding one that was replaced fails.
+    Begin {
+        stream: u64,
+        language: String,
+    },
+    Feed {
+        stream: u64,
+    },
+    Finish {
+        stream: u64,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) enum Reply {
+    Loaded { device: String },
+    Text(Text),
+    Failed(String),
+}
+
+/// A transcript, and its parts when the model reports times.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Text {
+    pub text: String,
+    pub segments: Vec<Segment>,
+}
+
+pub(super) trait Model {
+    fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String>;
+    fn begin(&mut self, language: &str) -> Result<(), String>;
+    /// The text so far, after hearing `audio` too.
+    fn feed(&mut self, audio: &[f32]) -> Result<String, String>;
+    fn finish(&mut self) -> Result<String, String>;
+}
+
+const HEADER_LIMIT: usize = 16 * 1024 * 1024;
+
+pub(super) fn write_frame(
+    socket: &mut UnixStream,
+    header: &impl Serialize,
+    audio: &[f32],
+) -> std::io::Result<()> {
+    let header = serde_json::to_vec(header)?;
+    let too_long = |_| std::io::Error::other("frame too long");
+    let mut frame = Vec::with_capacity(8 + header.len() + audio.len() * 4);
+    frame.extend(u32::try_from(header.len()).map_err(too_long)?.to_ne_bytes());
+    frame.extend(
+        u32::try_from(audio.len() * 4)
+            .map_err(too_long)?
+            .to_ne_bytes(),
+    );
+    frame.extend(header);
+    frame.extend(audio.iter().flat_map(|sample| sample.to_ne_bytes()));
+    socket.write_all(&frame)
+}
+
+pub(super) fn read_frame<T: DeserializeOwned>(
+    socket: &mut UnixStream,
+) -> std::io::Result<(T, Vec<f32>)> {
+    let mut lengths = [0u8; 8];
+    socket.read_exact(&mut lengths)?;
+    let [a, b, c, d, e, f, g, h] = lengths;
+    let header_len = u32::from_ne_bytes([a, b, c, d]) as usize;
+    let body_len = u32::from_ne_bytes([e, f, g, h]) as usize;
+    if header_len > HEADER_LIMIT || body_len % 4 != 0 {
+        return Err(std::io::Error::other("malformed frame"));
+    }
+    let mut header = vec![0u8; header_len];
+    socket.read_exact(&mut header)?;
+    let mut body = vec![0u8; body_len];
+    socket.read_exact(&mut body)?;
+    let audio = body
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_ne_bytes(*bytes))
+        .collect();
+    Ok((serde_json::from_slice(&header)?, audio))
+}
+
+/// Entry point of the engine process. Never returns.
+pub fn main() -> ! {
+    // SAFETY: the service hands over the socket as descriptor 0; nothing
+    // else in this process uses it.
+    let socket = unsafe { UnixStream::from_raw_fd(0) };
+    serve(socket, |library, model| {
+        super::library::Library::load(library, model)
+            .map(|(model, device)| (Box::new(model) as Box<dyn Model>, device))
+    })
+}
+
+type Loaded = Result<(Box<dyn Model>, String), String>;
+
+pub(super) fn serve(mut socket: UnixStream, load: impl Fn(&Path, &Path) -> Loaded) -> ! {
+    let mut requests = socket.try_clone().expect("engine socket");
+    let (tx, rx) = mpsc::channel();
+    // Its own thread, so losing the service ends a long decode at once.
+    std::thread::spawn(move || {
+        while let Ok(request) = read_frame::<Request>(&mut requests) {
+            let _ = tx.send(request);
+        }
+        // SAFETY: skips destructors, which must not run under a decode.
+        unsafe { libc::_exit(0) }
+    });
+    let mut model: Option<Box<dyn Model>> = None;
+    let mut open = 0;
+    loop {
+        let Ok((request, audio)) = rx.recv() else {
+            std::process::exit(0);
+        };
+        let reply =
+            answer(&mut model, &mut open, &load, request, &audio).unwrap_or_else(Reply::Failed);
+        if write_frame(&mut socket, &reply, &[]).is_err() {
+            std::process::exit(0);
+        }
+    }
+}
+
+fn answer(
+    model: &mut Option<Box<dyn Model>>,
+    open: &mut u64,
+    load: &impl Fn(&Path, &Path) -> Loaded,
+    request: Request,
+    audio: &[f32],
+) -> Result<Reply, String> {
+    let text = |text| {
+        Reply::Text(Text {
+            text,
+            segments: Vec::new(),
+        })
+    };
+    if let Request::Load {
+        library,
+        model: path,
+    } = &request
+    {
+        let (loaded, device) = load(library, path)?;
+        *model = Some(loaded);
+        return Ok(Reply::Loaded { device });
+    }
+    let model = model.as_mut().ok_or("no model is loaded")?;
+    match request {
+        Request::Load { .. } => unreachable!("handled above"),
+        Request::Run { language, words } => model.run(audio, &language, &words).map(Reply::Text),
+        Request::Begin { stream, language } => {
+            *open = stream;
+            model.begin(&language).map(|()| text(String::new()))
+        }
+        Request::Feed { stream } | Request::Finish { stream } if stream != *open => {
+            Err("another recording took over the stream".to_string())
+        }
+        Request::Feed { .. } => model.feed(audio).map(text),
+        Request::Finish { .. } => {
+            model.feed(audio)?;
+            *open = 0;
+            model.finish().map(text)
+        }
+    }
+}

@@ -10,6 +10,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod dates;
 pub mod device;
+pub mod engine;
 pub mod failed_audio;
 mod focus;
 pub mod hotkey;
