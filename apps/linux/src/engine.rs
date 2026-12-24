@@ -47,7 +47,7 @@ const STUCK: &str = "the speech engine took too long";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// On top of [`Duration`] of the audio itself, twice.
 const RUN_TIMEOUT: Duration = Duration::from_secs(180);
-/// Rest before trying a failed graphics card again; doubles each time.
+/// Before a failed graphics card is tried again; doubles each time.
 const CARD_REST: Duration = Duration::from_secs(600);
 
 /// What to run: replacing any part of it needs a new process.
@@ -98,8 +98,12 @@ struct State {
     spec: Option<Spec>,
     worker: Option<Arc<Worker>>,
     device: Option<String>,
+    /// The card held this model at least once.
+    card_seen: bool,
     /// Falls back to the processor since the card last did its work.
     card_failures: u32,
+    /// When to try the card again after those.
+    card_retry: Instant,
     used: Instant,
     /// Model to leave off until something asks for it.
     resting: Option<Spec>,
@@ -215,11 +219,13 @@ impl State {
             .is_some_and(|device| device.eq_ignore_ascii_case("cpu"))
     }
 
-    /// Fell back to the processor, and the card had time to recover.
+    /// Fell back to the processor, the card had time to recover, and
+    /// nobody needs the model at the moment.
     fn card_is_due(&self) -> bool {
         self.card_failures > 0
             && self.on_processor()
-            && self.used.elapsed() >= CARD_REST * (1 << (self.card_failures - 1).min(6))
+            && self.card_retry <= Instant::now()
+            && self.used.elapsed() >= CARD_REST
     }
 
     fn unload(&mut self) {
@@ -255,7 +261,9 @@ impl Engine {
                 spec: None,
                 worker: None,
                 device: None,
+                card_seen: false,
                 card_failures: 0,
+                card_retry: Instant::now(),
                 used: Instant::now(),
                 resting: None,
                 streams: 0,
@@ -427,6 +435,7 @@ impl Engine {
                     return Err(STOPPED.to_string());
                 }
                 if state.spec.as_ref() != Some(spec) {
+                    state.card_seen = false;
                     state.card_failures = 0;
                 }
                 state.spec = Some(spec.clone());
@@ -458,10 +467,12 @@ impl Engine {
                     state.device = Some(device);
                     // Loading on the card proves little: it can still fail
                     // at work, so only `worked` clears the count.
-                    if cpu_only && !spec.cpu_only {
-                        state.card_failures = state.card_failures.saturating_add(1);
-                    } else if state.on_processor() {
-                        state.card_failures = 0;
+                    if !state.on_processor() {
+                        state.card_seen = true;
+                    } else if !spec.cpu_only && (cpu_only || state.card_seen) {
+                        state.card_retry =
+                            Instant::now() + CARD_REST * (1 << state.card_failures.min(6));
+                        state.card_failures += 1;
                     }
                     state.resting = None;
                     state.used = Instant::now();
@@ -482,9 +493,10 @@ impl Engine {
         Err(error)
     }
 
-    fn worked(&self, worker: &Arc<Worker>) {
+    /// `worker` answered with `text`. Nothing heard proves nothing.
+    fn worked(&self, worker: &Arc<Worker>, text: &Text) {
         let mut state = lock(&self.state);
-        if state.is_current(worker) && !state.on_processor() {
+        if !text.text.is_empty() && state.is_current(worker) && !state.on_processor() {
             state.card_failures = 0;
         }
     }
@@ -520,7 +532,7 @@ impl Engine {
             let on_card = !lock(&self.state).on_processor();
             match job.worker.text(&request, audio) {
                 Ok(text) => {
-                    self.worked(&job.worker);
+                    self.worked(&job.worker, &text);
                     return Ok(text);
                 }
                 Err(Fault::Refused(e)) => return Err(e),
@@ -568,7 +580,7 @@ impl Stream<'_> {
     fn ask(&self, request: &Request, audio: &[f32]) -> Result<String, String> {
         match self.job.worker.text(request, audio) {
             Ok(text) => {
-                self.job.engine.worked(&self.job.worker);
+                self.job.engine.worked(&self.job.worker, &text);
                 Ok(text.text)
             }
             Err(Fault::Refused(e)) => Err(e),

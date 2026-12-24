@@ -40,6 +40,9 @@ impl Model for Pretend {
         Ok(())
     }
     fn feed(&mut self, audio: &[f32]) -> Result<String, String> {
+        if self.name == "weak-card" && self.device == "gpu" {
+            std::process::abort();
+        }
         self.heard += audio.len();
         Ok(format!("heard {}", self.heard))
     }
@@ -58,7 +61,10 @@ fn pretend_worker() {
     let socket = unsafe { UnixStream::from_raw_fd(0) };
     serve(socket, |_: &Path, model: &Path| {
         let name = model.file_name().unwrap().to_str().unwrap().to_string();
-        let device = std::env::var("TRANSCRIBE_BACKENDS").unwrap_or_else(|_| "gpu".into());
+        let mut device = std::env::var("TRANSCRIBE_BACKENDS").unwrap_or_else(|_| "gpu".into());
+        if name == "no-card" {
+            device = "cpu".into();
+        }
         match name.as_str() {
             "bad-driver" if device == "gpu" => std::process::abort(),
             "missing" => return Err("no such model".to_string()),
@@ -241,42 +247,70 @@ fn asking_for_the_processor_replaces_a_process_on_the_card() {
 #[test]
 fn a_model_on_the_processor_returns_to_the_card_after_a_rest() {
     let engine = pretend();
-    let rested = |rest: Duration| {
-        lock(&engine.state).used = Instant::now() - rest;
+    // One look of the service, `rest` after the last use and failure.
+    // True when it started the model again.
+    let retried = |rest: Duration| {
+        let wanted = {
+            let mut state = lock(&engine.state);
+            state.used -= rest;
+            state.card_retry -= rest;
+            state.spec.clone()
+        };
         let before = pid(&engine);
-        let wanted = lock(&engine.state).spec.clone();
         engine.tidy(wanted.as_ref(), true, None);
         pid(&engine) != before
     };
-    // The card fails for good: every try waits twice as long.
+    let failures = || lock(&engine.state).card_failures;
+
+    // The card fails for good: each wait is twice as long, up to a limit.
     run(&engine, "bad-driver").unwrap();
-    assert!(!rested(CARD_REST / 2));
-    assert!(rested(CARD_REST));
-    assert!(!rested(CARD_REST));
-    assert!(rested(CARD_REST * 2));
+    assert!(!retried(CARD_REST / 2));
+    assert!(retried(CARD_REST / 2));
+    assert!(!retried(CARD_REST));
+    assert!(retried(CARD_REST));
+    for _ in 0..7 {
+        assert!(retried(CARD_REST * 64));
+        assert!(!retried(Duration::ZERO));
+    }
     // Nobody used it, so it still leaves the memory on time.
-    assert!(lock(&engine.state).used.elapsed() >= CARD_REST * 2);
-    // Loading on the card is not enough if it then fails at work.
+    assert!(lock(&engine.state).used.elapsed() >= CARD_REST * 64);
+
+    // Loading on the card, or opening a stream, is not enough if it then
+    // fails at work.
     run(&engine, "weak-card").unwrap();
-    assert!(rested(CARD_REST));
+    assert!(retried(CARD_REST));
     assert_eq!(engine.status().device.as_deref(), Some("gpu"));
-    assert!(!rested(CARD_REST * 100));
+    assert!(!retried(CARD_REST * 100));
+    let mut stream = engine.stream(&spec("weak-card"), 0, "auto").unwrap();
+    assert!(stream.feed(&[0.0; 5]).is_err());
+    drop(stream);
     run(&engine, "weak-card").unwrap();
-    assert!(!rested(CARD_REST));
-    assert!(rested(CARD_REST * 2));
+    assert_eq!(failures(), 2);
+    assert!(!retried(CARD_REST));
+
     // It works again: the model stays there.
     drop(engine.acquire(&spec("a"), 0, true).unwrap());
-    assert!(rested(CARD_REST));
+    assert!(retried(CARD_REST));
     assert_eq!(engine.status().device.as_deref(), Some("gpu"));
     run(&engine, "a").unwrap();
-    assert_eq!(lock(&engine.state).card_failures, 0);
+    assert_eq!(failures(), 0);
+
+    // Without a card there is nothing to return to, unless there was one:
+    // a new process may not find it right after a driver reset.
+    run(&engine, "no-card").unwrap();
+    assert_eq!(failures(), 0);
+    engine.stop();
+    lock(&engine.state).card_seen = true;
+    run(&engine, "no-card").unwrap();
+    assert_eq!(failures(), 1);
+
     // Chosen by the user, the processor is not a failure.
     let chosen = Spec {
         cpu_only: true,
         ..spec("a")
     };
-    engine.start(&chosen, 0).unwrap();
-    assert!(!rested(CARD_REST * 100));
+    engine.start(&chosen, engine.ticket()).unwrap();
+    assert!(!retried(CARD_REST * 100));
 }
 
 #[test]
