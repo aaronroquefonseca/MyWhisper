@@ -7,7 +7,8 @@
 //! works everywhere.
 //! `retry` transcribes the recordings that failed before (Activity's
 //! Retry button sends it); `engine-start` and `engine-stop` are the
-//! buttons of the speech engine in Settings.
+//! buttons of the speech engine in Settings; `share-refresh` applies
+//! changed sharing settings at once.
 
 use super::{COMMAND_SINK, HotkeyAction, HotkeyEvent};
 use std::os::unix::fs::PermissionsExt;
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 /// Binding index for command events: never collides with a key binding.
 pub(super) const COMMAND_BINDING: usize = usize::MAX;
 
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 8] = [
     "press",
     "release",
     "toggle",
@@ -25,6 +26,7 @@ const ACTIONS: [&str; 7] = [
     "retry",
     "engine-start",
     "engine-stop",
+    "share-refresh",
 ];
 
 /// In the per-user runtime dir (0700), so only this user can send.

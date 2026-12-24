@@ -75,6 +75,12 @@ Release notes use dated, release-linked headings and the categories in [the rele
   terms, with an additional conservative byte budget for Deepgram Nova-3).
   Sherpa ws/wss uses server-configured hotwords; its wire protocol has no
   per-request dictionary field. Snippet replacements stay on this device.
+- **Sharing**: off by default. Lets other devices transcribe with this
+  computer's local model over one HTTP port you pick, for this computer
+  only or for the network with a password (sent as the API key). It
+  answers OpenAI's `POST /v1/audio/transcriptions` and whisper-server's
+  `POST /inference`. HTTP is not encrypted: outside a network you trust,
+  put an HTTPS proxy in front.
 - **Sync**: serverless device-to-device over encrypted TCP
   (Noise_XX, ed25519 session proofs), mDNS discovery, LWW merge.
 - **State**: single encrypted `state.db` (`~/.local/share/mywhisper/`),

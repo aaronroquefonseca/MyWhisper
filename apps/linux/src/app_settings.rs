@@ -2779,7 +2779,9 @@ fn append_sharing(root: &GtkBox, state: &Rc<AppState>) {
         move || {
             persist();
             // Without a service there is nothing to refresh.
-            let _ = crate::hotkey::command::send("share-refresh");
+            if let Err(e) = crate::hotkey::command::send("share-refresh") {
+                eprintln!("[share] {e}");
+            }
         }
     });
     let note = |text: &str| {
@@ -2829,6 +2831,8 @@ fn append_sharing(root: &GtkBox, state: &Rc<AppState>) {
     let password = gtk4::PasswordEntry::new();
     password.set_show_peek_icon(true);
     password.set_hexpand(true);
+    // Keeps the buttons from squeezing it in a narrow window.
+    password.set_size_request(130, -1);
     password.update_property(&[gtk4::accessible::Property::Label(tr("share.password"))]);
     password.set_text(&saved.password);
     b.append(&password);
