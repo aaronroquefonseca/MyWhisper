@@ -3505,6 +3505,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     rows.append(&dict_note);
     rows.append(&list);
     let local_models = append_collapsible(&root, &card, tr("stt.models.title"));
+    local_models.set_widget_name("speech-models");
     // Open by default: the Local engine card points here for which model is in use.
     local_models.set_expanded(true);
     let fill_models: Rc<dyn Fn()> = Rc::new({
@@ -3728,6 +3729,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     let qwen_list = GtkBox::new(Orientation::Vertical, 8);
     qwen_box.append(&qwen_list);
     let gpu_card = append_collapsible(&root, &card, tr("stt.gpu.title"));
+    gpu_card.set_widget_name("speech-engines");
     fill_gpu_packs(&gpu_list, state);
     {
         let state = state.clone();

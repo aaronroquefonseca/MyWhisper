@@ -301,7 +301,7 @@ pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) {
     parent.append(&header);
 }
 
-fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
+pub(crate) fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
     if widget.widget_name() == name {
         return Some(widget.clone());
     }
