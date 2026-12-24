@@ -1,0 +1,52 @@
+name: Fedora package
+
+# Builds and installs the package from this source. release.yml calls it for
+# each release and attaches the result.
+on:
+  pull_request:
+    paths:
+      - 'apps/linux/packaging/fedora/**'
+      - 'apps/linux/Cargo.toml'
+      - 'apps/linux/Cargo.lock'
+      - '.github/workflows/fedora.yml'
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: registry.fedoraproject.org/fedora:latest
+    steps:
+      - run: dnf install -qy git rpm-build 'dnf-command(builddep)'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: dnf builddep -qy apps/linux/packaging/fedora/mywhisper.spec
+      - name: Build the package
+        run: apps/linux/packaging/fedora/build.sh "$RUNNER_TEMP/fedora"
+      - name: Install and start it
+        shell: bash
+        run: |
+          dnf install -y "$RUNNER_TEMP"/fedora/x86_64/mywhisper-*.rpm
+          test "$(mywhisper --version)" = \
+            "mywhisper $(sed -n 's/^version = "\(.*\)"$/\1/p' apps/linux/Cargo.toml | head -n 1)"
+          test -s /usr/lib/systemd/user/mywhisper.service
+          test -s /usr/share/licenses/mywhisper/THIRD_PARTY_NOTICES.txt
+          mkdir packages
+          cp "$RUNNER_TEMP"/fedora/x86_64/*.rpm "$RUNNER_TEMP"/fedora/*.src.rpm packages/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fedora-package
+          path: packages
+          if-no-files-found: error
+          retention-days: 7
