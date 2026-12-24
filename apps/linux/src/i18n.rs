@@ -346,6 +346,43 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "engine.device.cpu" => ("Processor only", "Solo el procesador"),
         "engine.autostart" => ("Load the model at startup", "Cargar el modelo al iniciar"),
         "engine.keepwarm" => ("Keep the model in memory", "Mantener el modelo en memoria"),
+        "group.sharing" => (
+            "Share with other devices",
+            "Compartir con otros dispositivos",
+        ),
+        "share.enable" => (
+            "Share this computer's speech model",
+            "Compartir el modelo de voz de este ordenador",
+        ),
+        "share.enable.about" => (
+            "Your phone and other devices can send audio here and get the text back.",
+            "Tu móvil y otros dispositivos pueden enviar audio aquí y recibir el texto.",
+        ),
+        "share.who" => ("Who can connect", "Quién puede conectarse"),
+        "share.who.network" => ("Devices on the network", "Dispositivos de la red"),
+        "share.who.local" => ("Only this computer", "Solo este ordenador"),
+        "share.port" => ("Port", "Puerto"),
+        "share.port.invalid" => (
+            "Enter a port from 1024 to 65535",
+            "Introduce un puerto entre 1024 y 65535",
+        ),
+        "share.port.taken" => (
+            "Another program is using port {port}. Choose a different one.",
+            "Otro programa está usando el puerto {port}. Elige uno distinto.",
+        ),
+        "share.password" => ("Password", "Contraseña"),
+        "share.password.new" => ("New", "Nueva"),
+        "share.password.short" => ("Use at least 8 characters", "Usa al menos 8 caracteres"),
+        "share.password.about" => (
+            "Enter it as the API key on the other device. Audio and password travel unencrypted, so only share on networks you trust.",
+            "Introdúcela como clave API en el otro dispositivo. El audio y la contraseña viajan sin cifrar, así que comparte solo en redes de confianza.",
+        ),
+        "share.address" => ("Address", "Dirección"),
+        "share.starting" => ("Applying…", "Aplicando…"),
+        "share.failed" => (
+            "Port {port} could not be opened. Choose a different one.",
+            "No se ha podido abrir el puerto {port}. Elige uno distinto.",
+        ),
         "engine.old" => ("Old engine files", "Archivos de motores antiguos"),
         "engine.old.size" => (
             "{size} from earlier versions, no longer used",

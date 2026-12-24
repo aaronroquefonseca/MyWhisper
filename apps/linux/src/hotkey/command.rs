@@ -92,6 +92,10 @@ fn dispatch(action: &str) {
             crate::engine::engine().stop();
             return;
         }
+        "share-refresh" => {
+            crate::share::refresh();
+            return;
+        }
         _ => return dispatch_key(action),
     };
     if let Err(e) = spawned {

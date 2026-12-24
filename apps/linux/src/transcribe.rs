@@ -342,6 +342,32 @@ fn local_transcribe(
     Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// Transcribe for another device (`share`) with the local model that
+/// dictation uses, whichever model the device asks for.
+pub fn shared_transcribe(
+    s: &SttSettings,
+    data_dir: &Path,
+    job: &crate::share::Job,
+) -> Result<String, String> {
+    let mut s = s.clone();
+    if let Some(language) = &job.language
+        // The one model that has to be told the language.
+        && !(language == "auto" && s.local_provider == LocalSttProvider::Cohere)
+    {
+        s.language = language.clone();
+    }
+    let (model, spec, lang) = plans_for(&s, data_dir)?
+        .into_iter()
+        .find_map(|(_, plan)| match plan {
+            Plan::Local { model, spec, lang } => Some((model, spec, lang)),
+            _ => None,
+        })
+        .filter(|_| stt::engine_installed(data_dir))
+        .ok_or("no local model is ready to run")?;
+    let ticket = engine().ticket();
+    local_transcribe(model, &spec, &lang, &job.audio, &job.words, ticket)
+}
+
 // ------------------------------------------------------- health
 
 /// Consecutive engine failures (worker errors without success).

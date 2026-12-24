@@ -33,6 +33,7 @@ mod diagnostics;
 mod provider_contract;
 pub mod service;
 pub mod settings;
+pub mod share;
 pub mod sound;
 pub mod speculative;
 pub mod store;
