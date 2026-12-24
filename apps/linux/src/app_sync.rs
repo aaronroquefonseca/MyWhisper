@@ -91,6 +91,7 @@ fn fill_peers(list: &ListBox, state: &Rc<AppState>, status: &Label) {
     peers.retain(|p| !p.waiting());
     if peers.is_empty() {
         let l = Label::new(Some(tr("sync.devices.empty")));
+        l.set_xalign(0.0);
         l.set_wrap(true);
         l.set_max_width_chars(55);
         l.add_css_class("dim");
@@ -252,6 +253,7 @@ fn fill_nearby(list: &ListBox, state: &Rc<AppState>, status: &Label) {
     found.retain(|d| !known.contains(&d.node_id));
     if found.is_empty() {
         let l = Label::new(Some(tr("sync.nearby.empty")));
+        l.set_xalign(0.0);
         l.set_wrap(true);
         l.set_max_width_chars(55);
         l.add_css_class("dim");
@@ -311,6 +313,7 @@ fn fill_requests(list: &ListBox, state: &Rc<AppState>, status: &Label) {
     let waiting = state.store.list_outgoing().unwrap_or_default();
     if pending.is_empty() && waiting.is_empty() {
         let l = Label::new(Some(tr("sync.requests.empty")));
+        l.set_xalign(0.0);
         l.set_wrap(true);
         l.set_max_width_chars(55);
         l.add_css_class("dim");
@@ -610,8 +613,9 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     let inner = GtkBox::new(Orientation::Vertical, 16);
     inner.set_margin_bottom(16);
     scrolled.set_child(Some(&inner));
-    let col = super::app::centered_column(&inner, super::app::COLUMN_WIDTH);
+    let col = super::app::page_column(&inner);
     col.add_css_class("page");
+    col.add_css_class("sync-page");
     super::app::page_heading(&col, tr("sync.title"), tr("sync.subtitle"));
 
     let status = Label::new(Some(""));

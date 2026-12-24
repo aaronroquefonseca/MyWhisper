@@ -10,7 +10,7 @@ use gtk4::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::app::{AppState, apply_theme, log_theme_state};
+use super::app::{AppState, Room, apply_theme, log_theme_state};
 use crate::clipboard::probe;
 use crate::i18n::{tr, trf};
 use crate::provider_test::valid_server_url;
@@ -67,6 +67,16 @@ fn group(title: &str) -> (GtkBox, GtkBox) {
     rows.add_css_class("settings-rows");
     card.append(&rows);
     (card, rows)
+}
+
+/// Open a part of a page and move the focus there, which scrolls to it.
+pub(crate) fn open_section(section: &gtk4::Widget) {
+    if let Some(expander) = section.downcast_ref::<gtk4::Expander>() {
+        expander.set_expanded(true);
+        expander.grab_focus();
+    } else {
+        section.child_focus(gtk4::DirectionType::TabForward);
+    }
 }
 
 fn append_collapsible(root: &GtkBox, card: &GtkBox, title: &str) -> gtk4::Expander {
@@ -1869,7 +1879,8 @@ fn fill_stt_models(
     // Owned copy: the poll closure below borrows nothing across ticks.
     let entries: Vec<stt::ModelEntry> = vendor_entries.into_iter().cloned().collect();
 
-    let mut sig = format!("sel={selected}:{vendor_in_use}|");
+    let compact = container.has_css_class("stacked");
+    let mut sig = format!("sel={selected}:{vendor_in_use}:{compact}|");
     for m in &entries {
         let phase = match stt::download_state(m.id) {
             Some(d) => format!("{:?}", d.phase),
@@ -1887,7 +1898,7 @@ fn fill_stt_models(
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_stt_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -1898,8 +1909,30 @@ fn fill_stt_models(
     marker.set_visible(false);
     container.append(&marker);
 
+    // What the model can't do is a trait, not an error.
+    let ability = |m: &stt::ModelEntry| match stt::capabilities(m) {
+        (true, true) => tr("stt.models.full"),
+        (true, false) => tr("stt.models.nodict"),
+        (false, true) => tr("stt.models.nostream"),
+        (false, false) => tr("stt.models.neither"),
+    };
+    let dim = |text: &str| {
+        let label = Label::new(Some(text));
+        label.add_css_class("dim");
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label
+    };
+    // Said once when it is the same for all of them.
+    let shared = entries.windows(2).all(|m| ability(&m[0]) == ability(&m[1]));
+    if shared && let Some(m) = entries.first() {
+        container.append(&dim(ability(m)));
+    }
+    let sizes = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
+    let ends = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
+
     for m in &entries {
-        let card = GtkBox::new(Orientation::Horizontal, 12);
+        let card = GtkBox::new(Orientation::Horizontal, 16);
         card.add_css_class("setting-row");
         // The name ties the row to its model for progress updates.
         card.set_widget_name(m.id);
@@ -1909,29 +1942,21 @@ fn fill_stt_models(
         let name = Label::new(Some(&title));
         name.add_css_class("row-label");
         name.set_xalign(0.0);
-        info.append(&name);
-        let sub = Label::new(Some(&format!(
-            "{} · {}",
-            crate::i18n::backend_text(m.description),
-            m.size_label
-        )));
-        sub.add_css_class("dim");
-        sub.set_xalign(0.0);
-        sub.set_wrap(true);
-        info.append(&sub);
-        // What the model can't do is a trait, not an error.
-        let (streaming, dict) = stt::capabilities(m);
-        let (badge, ok) = match (streaming, dict) {
-            (true, true) => (tr("stt.models.full"), true),
-            (true, false) => (tr("stt.models.nodict"), false),
-            (false, true) => (tr("stt.models.nostream"), false),
-            (false, false) => (tr("stt.models.neither"), false),
-        };
-        let cap = Label::new(Some(badge));
-        cap.add_css_class(if ok { "cap-ok" } else { "dim" });
-        cap.set_xalign(0.0);
-        cap.set_wrap(true);
-        info.append(&cap);
+        name.set_wrap(true);
+        let description = crate::i18n::backend_text(m.description);
+        if compact {
+            info.append(&name);
+            info.append(&dim(&format!("{description} · {}", m.size_label)));
+        } else {
+            name.set_width_request(170);
+            name.set_max_width_chars(20);
+            card.append(&name);
+            info.set_valign(gtk4::Align::Center);
+            info.append(&dim(description));
+        }
+        if !shared {
+            info.append(&dim(ability(m)));
+        }
         // CC BY 4.0 attribution: source + revision, license, the
         // converter's modification note and the warranty disclaimer.
         if let Some(pack) = stt::bark_pack(m.id) {
@@ -1975,6 +2000,15 @@ fn fill_stt_models(
             info.append(&attribution);
         }
         card.append(&info);
+        if !compact {
+            let size = dim(m.size_label);
+            sizes.add_widget(&size);
+            card.append(&size);
+        }
+        let end = GtkBox::new(Orientation::Horizontal, 16);
+        end.add_css_class("link-buttons");
+        ends.add_widget(&end);
+        card.append(&end);
 
         if let Some(dl) = stt::download_state(m.id) {
             let col = GtkBox::new(Orientation::Vertical, 4);
@@ -1994,12 +2028,12 @@ fn fill_stt_models(
                     col.append(&cancel);
                 }
             }
-            card.append(&col);
+            end.append(&col);
         } else if stt::is_installed(&data_dir, m) {
             if vendor_in_use && selected == m.id {
-                let using = Button::with_label(tr("action.using"));
-                using.set_sensitive(false);
-                card.append(&using);
+                let using = Label::new(Some(&format!("✓ {}", tr("action.using"))));
+                using.add_css_class("cap-ok");
+                end.append(&using);
             } else {
                 let use_btn = Button::with_label(tr("action.use"));
                 {
@@ -2036,9 +2070,9 @@ fn fill_stt_models(
                         }
                     });
                 }
-                card.append(&use_btn);
+                end.append(&use_btn);
             }
-            card.append(&model_delete_button(state, m.id));
+            end.append(&model_delete_button(state, m.id));
         } else {
             let dl_btn = Button::with_label(tr("action.download"));
             {
@@ -2053,8 +2087,14 @@ fn fill_stt_models(
                     stt::start_download(data_dir, id);
                 });
             }
-            card.append(&dl_btn);
-            append_remove_incomplete(&card, state, m.id);
+            end.append(&dl_btn);
+            append_remove_incomplete(&end, state, m.id);
+        }
+        // As wide as the widest, with the buttons at the end.
+        end.set_hexpand(false);
+        if let Some(first) = end.first_child() {
+            first.set_hexpand(true);
+            first.set_halign(gtk4::Align::End);
         }
         center_controls(&card);
         container.append(&card);
@@ -2150,29 +2190,27 @@ fn set_bar_state(bar: &gtk4::ProgressBar, dl: &crate::stt::DlSnapshot) {
 }
 
 /// Refresh visible progress bars from live download states.
-fn update_stt_progress(container: &GtkBox) {
-    use crate::stt;
-    let mut child = container.first_child();
-    while let Some(c) = child {
-        child = c.next_sibling();
-        let Ok(card) = c.downcast::<GtkBox>() else {
-            continue;
-        };
-        let Some(dl) = stt::download_state(&card.widget_name()) else {
-            continue;
-        };
-        let mut inner = card.first_child();
-        while let Some(w) = inner {
-            inner = w.next_sibling();
-            if let Ok(col) = w.clone().downcast::<GtkBox>() {
-                let mut leaf = col.first_child();
-                while let Some(l) = leaf {
-                    leaf = l.next_sibling();
-                    if let Ok(bar) = l.downcast::<gtk4::ProgressBar>() {
-                        set_bar_state(&bar, &dl);
-                    }
-                }
+fn update_progress(container: &GtkBox) {
+    fn bar_in(widget: &gtk4::Widget) -> Option<gtk4::ProgressBar> {
+        if let Some(bar) = widget.downcast_ref() {
+            return Some(gtk4::ProgressBar::clone(bar));
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            if let Some(bar) = bar_in(&c) {
+                return Some(bar);
             }
+            child = c.next_sibling();
+        }
+        None
+    }
+    let mut child = container.first_child();
+    while let Some(card) = child {
+        child = card.next_sibling();
+        if let Some(dl) = crate::stt::download_state(&card.widget_name())
+            && let Some(bar) = bar_in(&card)
+        {
+            set_bar_state(&bar, &dl);
         }
     }
 }
@@ -2205,7 +2243,7 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_gpu_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2325,7 +2363,7 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_gpu_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2449,7 +2487,7 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_gpu_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2606,34 +2644,6 @@ fn refresh_needle_action(container: &GtkBox, state: &Rc<AppState>) {
     }
 }
 
-/// Refresh visible GPU progress bars from live download states.
-fn update_gpu_progress(container: &GtkBox) {
-    use crate::stt;
-    let mut child = container.first_child();
-    while let Some(c) = child {
-        child = c.next_sibling();
-        let Ok(card) = c.downcast::<GtkBox>() else {
-            continue;
-        };
-        let Some(dl) = stt::download_state(&card.widget_name()) else {
-            continue;
-        };
-        let mut inner = card.first_child();
-        while let Some(w) = inner {
-            inner = w.next_sibling();
-            if let Ok(col) = w.clone().downcast::<GtkBox>() {
-                let mut leaf = col.first_child();
-                while let Some(l) = leaf {
-                    leaf = l.next_sibling();
-                    if let Ok(bar) = l.downcast::<gtk4::ProgressBar>() {
-                        set_bar_state(&bar, &dl);
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Transcription language options for the currently selected
 /// model: "auto" + family list (whisper: full upstream list;
 /// parakeet: per-model list), except Cohere which has no
@@ -2738,15 +2748,67 @@ struct SttForm {
     bound: Rc<RefCell<Option<String>>>,
 }
 
-/// The model on-device speech uses, or that it still has to be downloaded.
-fn local_model_line(state: &AppState) -> String {
+/// The model on-device speech uses, if it is downloaded.
+fn local_model(state: &AppState) -> Option<&'static crate::stt::ModelEntry> {
     let id = crate::provider_test::local_model_id(&state.settings.borrow().stt);
-    match crate::stt::find_model(&id) {
-        Some(model) if crate::stt::is_installed(&data_dir(state), model) => {
-            trf("stt.local.using", &[("model", model.name)])
-        }
-        _ => tr("home.svc.nomodel").to_string(),
+    crate::stt::find_model(&id).filter(|model| crate::stt::is_installed(&data_dir(state), model))
+}
+
+fn local_model_line(state: &AppState) -> String {
+    match local_model(state) {
+        Some(model) => trf("stt.local.using", &[("model", model.name)]),
+        None => tr("home.svc.nomodel").to_string(),
     }
+}
+
+/// What runs the model on this computer, when there is a choice.
+fn local_engine(stt: &crate::settings::SttSettings) -> Option<&'static str> {
+    use crate::settings::*;
+    Some(match stt.local_provider {
+        LocalSttProvider::OpenAi => match stt.gpu_backend {
+            GpuBackendSetting::Cpu => "CPU",
+            GpuBackendSetting::Cuda => "CUDA",
+            GpuBackendSetting::Vulkan => "Vulkan",
+        },
+        LocalSttProvider::Oruk | LocalSttProvider::Nvidia | LocalSttProvider::Bark => {
+            match stt.sherpa_backend {
+                SherpaBackendSetting::Cpu => "CPU",
+                SherpaBackendSetting::Cuda => "CUDA",
+            }
+        }
+        LocalSttProvider::Qwen => match stt.qwen_backend {
+            QwenBackendSetting::Transformers => "Transformers",
+            QwenBackendSetting::Vllm => "vLLM",
+        },
+        LocalSttProvider::Whistle => "Needle",
+        LocalSttProvider::Cohere => return None,
+    })
+}
+
+const CHAIN_NUMBER_WIDTH: i32 = 26;
+
+/// Which one is tried first, second…
+fn chain_number(pos: usize) -> Label {
+    let number = Label::new(Some(&(pos + 1).to_string()));
+    number.add_css_class("chain-number");
+    number.set_xalign(0.0);
+    number.set_width_request(CHAIN_NUMBER_WIDTH);
+    number
+}
+
+fn dim_when_off(row: &GtkBox, switch: &Switch) {
+    let row = row.downgrade();
+    let update = move |switch: &Switch| {
+        if let Some(row) = row.upgrade() {
+            if switch.is_active() {
+                row.remove_css_class("off");
+            } else {
+                row.add_css_class("off");
+            }
+        }
+    };
+    update(switch);
+    switch.connect_active_notify(update);
 }
 
 /// STT chain list. Local rows toggle only (configuration lives in
@@ -2775,11 +2837,13 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
         list.append(&l);
         return;
     }
+    let compact = list.has_css_class("stacked");
     for (pos, entry) in entries.iter().enumerate() {
-        let card = GtkBox::new(Orientation::Vertical, 8);
+        let card = GtkBox::new(Orientation::Vertical, 6);
         card.add_css_class("setting-row");
-        let header = GtkBox::new(Orientation::Horizontal, 8);
+        let header = GtkBox::new(Orientation::Horizontal, 16);
         card.append(&header);
+        header.append(&chain_number(pos));
         let info = GtkBox::new(Orientation::Vertical, 2);
         info.set_hexpand(true);
         let name = Label::new(Some(&entry.name));
@@ -2802,6 +2866,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
         header.append(&info);
         let sw = Switch::new();
         sw.set_active(entry.enabled);
+        dim_when_off(&card, &sw);
         sw.update_property(&[gtk4::accessible::Property::Label(&entry.name)]);
         sw.set_valign(gtk4::Align::Center);
         {
@@ -2822,9 +2887,15 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                 gtk4::glib::Propagation::Proceed
             });
         }
-        header.append(&sw);
         let actions = GtkBox::new(Orientation::Horizontal, 6);
-        card.append(&actions);
+        actions.add_css_class("link-buttons");
+        if compact {
+            actions.set_margin_start(CHAIN_NUMBER_WIDTH + 16);
+            card.append(&actions);
+        } else {
+            header.append(&actions);
+        }
+        header.append(&sw);
         let (test_status, test_btn, test_row) =
             TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
         actions.append(&test_btn);
@@ -2867,15 +2938,15 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
             }
             actions.append(&btn);
         }
+        let menu = gtk4::Popover::new();
+        let items = GtkBox::new(Orientation::Vertical, 2);
         // Edit only for remotes (local config lives below).
         if !matches!(entry.kind, SttEntryKind::Local) {
-            let edit = Button::with_label(tr("action.edit"));
-            edit.set_valign(gtk4::Align::Center);
             {
                 let state = state.clone();
                 let form = form.clone();
                 let id = entry.id.clone();
-                edit.connect_clicked(move |_| {
+                super::app::menu_item(&menu, &items, tr("action.edit"), move || {
                     let entry = state
                         .settings
                         .borrow()
@@ -2922,34 +2993,50 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     *form.bound.borrow_mut() = Some(crate::provider_test::stt_destination(&e));
                 });
             }
-            actions.append(&edit);
         }
-        let del = Button::with_label(tr("action.remove"));
-        del.set_visible(entries.len() > 1);
-        del.set_tooltip_text(Some(tr("engine.keepone")));
-        del.set_valign(gtk4::Align::Center);
-        {
+        // The last one stays: without engines nothing can be dictated.
+        if entries.len() > 1 {
             let state = state.clone();
             let list = list.clone();
             let form = form.clone();
             let alb = add_local.clone();
             let id = entry.id.clone();
-            super::app::connect_confirmed(
-                &del,
-                tr("confirm.engine.title"),
-                tr("confirm.engine.body"),
-                tr("action.remove"),
-                move |_| {
-                    {
-                        let mut st = state.settings.borrow_mut();
-                        st.stt.entries.retain(|e| e.id != id);
-                    }
-                    persist_prefs(state.clone())();
-                    fill_stt_chain(&list, &state, &form, &alb);
-                },
-            );
+            let remove = move || {
+                state
+                    .settings
+                    .borrow_mut()
+                    .stt
+                    .entries
+                    .retain(|e| e.id != id);
+                persist_prefs(state.clone())();
+                fill_stt_chain(&list, &state, &form, &alb);
+            };
+            let from = card.downgrade();
+            let remove = Rc::new(remove);
+            super::app::menu_item(&menu, &items, tr("action.remove"), move || {
+                let Some(from) = from.upgrade() else { return };
+                let remove = remove.clone();
+                super::app::confirm(
+                    &from,
+                    tr("confirm.engine.title"),
+                    tr("confirm.engine.body"),
+                    tr("action.remove"),
+                    move || remove(),
+                );
+            })
+            .add_css_class("destructive-action");
         }
-        actions.append(&del);
+        if items.first_child().is_some() {
+            menu.set_child(Some(&items));
+            let more = gtk4::MenuButton::new();
+            more.set_icon_name("view-more-symbolic");
+            more.set_popover(Some(&menu));
+            let label = format!("{} — {}", tr("home.more"), entry.name);
+            more.set_tooltip_text(Some(tr("home.more")));
+            more.update_property(&[gtk4::accessible::Property::Label(&label)]);
+            more.set_valign(gtk4::Align::Center);
+            actions.append(&more);
+        }
         // Every entry is tested through dictation's routing. Local
         // entries read the live local configuration at click time.
         test_row.reset(crate::provider_test::stt_blocker(entry));
@@ -2993,6 +3080,7 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     .start(move || crate::provider_test::probe_stt(&entry, &settings, &data_dir));
             });
         }
+        test_status.set_margin_start(CHAIN_NUMBER_WIDTH + 16);
         card.append(&test_status);
         list.append(&card);
     }
@@ -3048,7 +3136,9 @@ fn refresh_server_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, c
     });
 }
 
-fn stt_page(state: &Rc<AppState>) -> GtkBox {
+/// The speech page: engines and models, and beside them the language and
+/// what runs on this computer.
+fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let root = GtkBox::new(Orientation::Vertical, 12);
     root.add_css_class("page");
     root.add_css_class("provider-page");
@@ -3060,19 +3150,26 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     // ---- Engines chain: one local option at most (toggle) plus
     // ordered remote options (self-hosted / cloud). First enabled
     // entry wins, failures fall through.
-    let (card, rows) = group(tr("group.sttchain"));
-    let note = Label::new(Some(tr("settings.stt.sub")));
+    let (card, rows) = group("");
+    // The title of the page says what this is.
+    if let Some(heading) = card.first_child() {
+        card.remove(&heading);
+    }
+    card.remove_css_class("settings-group");
+    let note = Label::new(Some(tr("stt.chain.note")));
     note.set_xalign(0.0);
     note.set_wrap(true);
     note.add_css_class("dim");
     rows.append(&note);
     let chain_list = row_list();
+    chain_list.add_css_class("chain");
     rows.append(&chain_list);
     // Add row: local button (iff absent) + remote form.
     let add_local_btn = Button::with_label(tr("stt.local.add"));
     rows.append(&add_local_btn);
     let remote_expander = gtk4::Expander::new(Some(tr("stt.remote.add")));
     remote_expander.set_widget_name("remote-engine-form");
+    remote_expander.add_css_class("add-expander");
     let remote_rows = GtkBox::new(Orientation::Vertical, 12);
     remote_rows.set_margin_top(12);
     remote_expander.set_child(Some(&remote_rows));
@@ -3408,15 +3505,28 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     let shown_vendor = Rc::new(std::cell::Cell::new(
         state.settings.borrow().stt.local_provider,
     ));
-    let (card, rows) = group(tr("stt.models.title"));
+    let (local_models, rows) = group(tr("stt.models.title"));
+    local_models.set_widget_name("speech-models");
+    let models_heading = GtkBox::new(Orientation::Horizontal, 16);
+    if let Some(title) = local_models.first_child() {
+        local_models.remove(&title);
+        models_heading.append(&title);
+    }
+    local_models.prepend(&models_heading);
+    let makers: Rc<RefCell<Vec<(crate::settings::LocalSttProvider, gtk4::ToggleButton)>>> =
+        Default::default();
+    let maker_tabs = gtk4::FlowBox::new();
     {
-        let pill_row = gtk4::FlowBox::new();
-        pill_row.set_max_children_per_line(6);
+        let pill_row = &maker_tabs;
+        pill_row.add_css_class("maker-tabs");
+        pill_row.set_max_children_per_line(7);
         pill_row.set_selection_mode(gtk4::SelectionMode::None);
-        pill_row.set_halign(gtk4::Align::Start);
-        pill_row.set_column_spacing(8);
-        pill_row.set_row_spacing(8);
-        rows.append(&pill_row);
+        // Columns of different widths make GTK measure buttons too narrow.
+        pill_row.set_homogeneous(true);
+        pill_row.set_hexpand(true);
+        pill_row.set_column_spacing(0);
+        pill_row.set_row_spacing(0);
+        models_heading.append(pill_row);
         {
             use crate::settings::LocalSttProvider as Vendor;
             let vendors = [
@@ -3432,7 +3542,6 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
             let mut first: Option<gtk4::ToggleButton> = None;
             for (vendor, name) in vendors {
                 let pill = gtk4::ToggleButton::with_label(name);
-                pill.add_css_class("filter-pill");
                 if let Some(ref f) = first {
                     pill.set_group(Some(f));
                 } else {
@@ -3453,16 +3562,18 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                         }
                     });
                 }
-                pill_row.insert(&pill, -1);
+                // The button takes the focus, not its slot.
+                let slot = gtk4::FlowBoxChild::new();
+                slot.set_focusable(false);
+                slot.set_child(Some(&pill));
+                pill_row.append(&slot);
+                makers.borrow_mut().push((vendor, pill));
             }
         }
     }
     let list = row_list();
     rows.append(&list);
-    let local_models = append_collapsible(&root, &card, tr("stt.models.title"));
-    local_models.set_widget_name("speech-models");
-    // Open by default: the Local engine card points here for which model is in use.
-    local_models.set_expanded(true);
+    root.append(&local_models);
     let fill_models: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let list = list.clone();
@@ -3736,17 +3847,23 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
             gtk4::glib::ControlFlow::Continue
         });
     }
-    // ---- Voice activity (wired except live preview) ----
-    let (card, rows) = group(tr("providers.capture"));
+    // ---- Beside the page: language and what runs here ----
+    let rail = GtkBox::new(Orientation::Vertical, 0);
     // Language options follow the selected model: whisper reads the
     // full upstream list, sherpa models their own list, Cohere has
     // no auto-detect so it offers its 14 codes only. Rebuilt on every
     // visibility refresh (selection changes swap the list).
-    let lang_slot = GtkBox::new(Orientation::Horizontal, 8);
-    rows.append(&lang_slot);
+    let lang_slot = GtkBox::new(Orientation::Vertical, 0);
+    let lang_note = Label::new(None);
+    lang_note.add_css_class("dim");
+    lang_note.set_xalign(0.0);
+    lang_note.set_wrap(true);
+    rail.append(&super::app_insights::rail_section(
+        tr("row.language"),
+        &[lang_slot.upcast_ref(), lang_note.upcast_ref()],
+    ));
     let refresh_lang: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
-        let lang_slot = lang_slot.clone();
         move || {
             while let Some(child) = lang_slot.first_child() {
                 lang_slot.remove(&child);
@@ -3754,33 +3871,105 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
             let mut lang = stt_lang(&state);
             let selected = lang.select_saved(&state.settings.borrow().stt.language);
             let opts = lang.opts;
-            let (b, _) = row(tr("row.language"));
+            use gtk4::glib::{self, closure};
+            let name = gtk4::ClosureExpression::new::<String>(
+                &[] as &[gtk4::Expression],
+                closure!(|code: gtk4::StringObject| {
+                    match code.string().as_str() {
+                        "auto" => tr("stt.language.detect").to_string(),
+                        code => code.to_string(),
+                    }
+                }),
+            );
             let lang_drop = DropDown::new(
                 Some(StringList::new(
                     &opts.iter().map(String::as_str).collect::<Vec<_>>(),
                 )),
-                None::<gtk4::Expression>,
+                Some(name),
             );
             lang_drop.set_widget_name("transcription-language-picker");
+            lang_drop.update_property(&[gtk4::accessible::Property::Label(tr("row.language"))]);
             lang_drop.set_selected(selected);
             lang_drop.set_sensitive(!lang.locked);
-            if lang.locked {
-                lang_drop.set_tooltip_text(Some(tr("stt.lang.locked.tip")));
-            } else {
+            let explain = {
+                let lang_note = lang_note.clone();
+                move |code: Option<&str>| {
+                    let note = match code {
+                        _ if lang.locked => tr("stt.lang.locked.tip"),
+                        Some("auto") => tr("stt.language.auto"),
+                        _ => "",
+                    };
+                    lang_note.set_text(note);
+                    lang_note.set_visible(!note.is_empty());
+                }
+            };
+            explain(opts.get(selected as usize).map(String::as_str));
+            if !lang.locked {
                 let state = state.clone();
                 lang_drop.connect_selected_notify(move |d| {
                     let Some(code) = opts.get(d.selected() as usize) else {
                         return;
                     };
+                    explain(Some(code));
                     state.settings.borrow_mut().stt.language.clone_from(code);
                     persist_prefs(state.clone())();
                 });
             }
-            b.append(&lang_drop);
-            lang_slot.append(&b);
+            lang_slot.append(&lang_drop);
         }
     });
-    refresh_lang();
+    let running = super::app_insights::rail_text();
+    let change_engine = Button::with_label(tr("stt.changeengine"));
+    change_engine.add_css_class("text-link");
+    change_engine.set_halign(gtk4::Align::Start);
+    let here = super::app_insights::rail_section(
+        tr("stt.thiscomputer"),
+        &[running.upcast_ref(), change_engine.upcast_ref()],
+    );
+    rail.append(&here);
+    change_engine.connect_clicked({
+        let state = state.clone();
+        let gpu_card = gpu_card.clone();
+        move |_| {
+            let vendor = state.settings.borrow().stt.local_provider;
+            if let Some((_, maker)) = makers.borrow().iter().find(|(maker, _)| *maker == vendor) {
+                maker.set_active(true);
+            }
+            open_section(gpu_card.upcast_ref());
+        }
+    });
+    let refresh_here: Rc<dyn Fn()> = Rc::new({
+        let state = state.clone();
+        let change_engine = change_engine.clone();
+        move || {
+            let local = local_model(&state);
+            let engine = local_engine(&state.settings.borrow().stt);
+            change_engine.set_visible(engine.is_some());
+            running.set_markup(&super::app::bold_markup(&match (local, engine) {
+                (None, _) => tr("home.svc.nomodel").to_string(),
+                (Some(model), None) => format!("**{}**", model.name),
+                (Some(model), Some(engine)) => trf(
+                    "stt.runningon",
+                    &[("model", model.name), ("engine", engine)],
+                ),
+            }));
+        }
+    });
+    {
+        let refresh_here = refresh_here.clone();
+        let weak_root = root.downgrade();
+        // A download ends or another model is chosen.
+        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            if weak_root.upgrade().is_none() {
+                return gtk4::glib::ControlFlow::Break;
+            }
+            refresh_here();
+            gtk4::glib::ControlFlow::Continue
+        });
+    }
+
+    // ---- Voice activity (wired except live preview) ----
+    let (card, rows) = group(tr("providers.capture"));
     {
         let (b, _) = row(tr("row.vad"));
         let sw = Switch::new();
@@ -4105,6 +4294,7 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
     // option; the chain above decides what actually runs.
     let refresh: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
+        let fill_models = fill_models.clone();
         let gpu_card = gpu_card.clone();
         let whisper_box = whisper_box.clone();
         let sherpa_box = sherpa_box.clone();
@@ -4136,13 +4326,56 @@ fn stt_page(state: &Rc<AppState>) -> GtkBox {
                 refresh_server_widgets(&state, &srv_status, &srv_stop, &srv_cold);
             }
             refresh_lang();
+            refresh_here();
             fill_models();
         }
     });
     refresh();
     refresh_holder.borrow_mut().replace(refresh);
 
-    root
+    let panes = GtkBox::new(Orientation::Horizontal, 0);
+    panes.append(&scrolled_section(&root));
+    let column = super::app::rail();
+    panes.append(&column);
+    let page = libadwaita::BreakpointBin::new();
+    libadwaita::prelude::BreakpointBinExt::set_child(&page, Some(&panes));
+    let state = state.clone();
+    super::app::connect_room(
+        &page,
+        Rc::new(move |room| {
+            if let Some(parent) = rail.parent().and_downcast::<GtkBox>() {
+                parent.remove(&rail);
+            }
+            column.set_child(gtk4::Widget::NONE);
+            if room == Room::Wide {
+                column.set_child(Some(&rail));
+            } else {
+                root.insert_child_after(&rail, Some(&local_models));
+            }
+            column.set_visible(room == Room::Wide);
+            let compact = room == Room::Compact;
+            models_heading.set_orientation(if compact {
+                Orientation::Vertical
+            } else {
+                Orientation::Horizontal
+            });
+            maker_tabs.set_halign(if compact {
+                gtk4::Align::Fill
+            } else {
+                gtk4::Align::End
+            });
+            for list in [&chain_list, &list] {
+                if compact {
+                    list.add_css_class("stacked");
+                } else {
+                    list.remove_css_class("stacked");
+                }
+            }
+            fill_stt_chain(&chain_list, &state, &form, &add_local_btn);
+            fill_models();
+        }),
+    );
+    page
 }
 
 /// Ollama keep-alive options, parallel to KEEP_ALIVE_VALUES.
@@ -4240,6 +4473,11 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
     }
     for (pos, entry) in entries.iter().enumerate() {
         let card = lm_model_row(entry);
+        card.set_spacing(16);
+        card.prepend(&chain_number(pos));
+        let actions = GtkBox::new(Orientation::Horizontal, 6);
+        actions.add_css_class("link-buttons");
+        card.append(&actions);
         // Enabled toggle.
         let sw = Switch::new();
         sw.set_active(entry.enabled);
@@ -4250,6 +4488,7 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
         ))]);
         sw.set_tooltip_text(Some(tr("lm.usecleanup")));
         sw.set_valign(gtk4::Align::Center);
+        dim_when_off(&card, &sw);
         {
             let state = state.clone();
             let id = entry.id.clone();
@@ -4305,7 +4544,7 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
                     fill_cleanup_chain(&list, &state);
                 });
             }
-            card.append(&btn);
+            actions.append(&btn);
         }
         list.append(&card);
     }
@@ -4332,6 +4571,8 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
         row.add_css_class("setting-row");
         row.append(&line);
         let actions = GtkBox::new(Orientation::Horizontal, 6);
+        actions.add_css_class("link-buttons");
+        actions.add_css_class("under-text");
         row.append(&actions);
         let (test_status, test_btn, test_row) =
             TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
@@ -5758,13 +5999,9 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
 // ---------------------------------------------------------------- page
 
 fn scrolled_section(content: &GtkBox) -> gtk4::ScrolledWindow {
-    let clamp = libadwaita::Clamp::new();
-    clamp.set_maximum_size(super::app::COLUMN_WIDTH);
-    clamp.set_tightening_threshold(super::app::COLUMN_WIDTH);
-    clamp.set_child(Some(content));
     let scrolled = gtk4::ScrolledWindow::new();
     scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scrolled.set_child(Some(&clamp));
+    scrolled.set_child(Some(&super::app::start_clamp(content)));
     scrolled.set_vexpand(true);
     scrolled
 }
@@ -5773,27 +6010,24 @@ pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 0);
     let header_slot = GtkBox::new(Orientation::Vertical, 0);
     header_slot.set_vexpand(false);
-    // Same clamp and padding as the scrolled sections, so tabs line up with the cards.
-    let heading = super::app::centered_column(&header_slot, super::app::COLUMN_WIDTH);
-    heading.add_css_class("providers-header");
-    super::app::page_heading(&heading, tr("nav.providers"), "");
+    header_slot.add_css_class("provider-header");
 
     let stack = Stack::new();
     stack.set_widget_name("providers-pages");
     stack.set_hhomogeneous(false);
     stack.set_vhomogeneous(false);
     stack.set_vexpand(true);
+    stack.add_named(&stt_page(state), Some("Speech to Text"));
     for (id, widget) in [
-        ("Speech to Text", stt_page(state)),
         ("Text Cleanup", text_cleanup_page(state)),
         ("Language Models", language_models_page(state)),
     ] {
         stack.add_named(&scrolled_section(&widget), Some(id));
     }
 
-    let tabs = GtkBox::new(Orientation::Horizontal, 8);
+    // The titles of the two pages are the tabs.
+    let tabs = GtkBox::new(Orientation::Horizontal, 20);
     tabs.add_css_class("provider-tabs");
-    tabs.set_homogeneous(true);
     tabs.set_halign(gtk4::Align::Start);
     let speech = gtk4::ToggleButton::with_label(tr("providers.speech"));
     let cleanup = gtk4::ToggleButton::with_label(tr("settings.cleanup"));
@@ -5802,19 +6036,25 @@ pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
     for (tab, section) in [(&speech, "Speech to Text"), (&cleanup, "Text Cleanup")] {
         if let Some(label) = tab.child().and_downcast::<Label>() {
             label.set_wrap(true);
-            label.set_justify(gtk4::Justification::Center);
+            label.set_xalign(0.0);
+            label.add_css_class("page-title");
         }
         tab.connect_clicked(move |tab| super::app::navigate(tab, "providers", section));
         tabs.append(tab);
     }
+    let header = header_slot.downgrade();
     stack.connect_visible_child_name_notify(move |stack| {
+        // The models page has its own title, and Back.
+        if let Some(header) = header.upgrade() {
+            header.set_visible(stack.visible_child_name().as_deref() != Some("Language Models"));
+        }
         if stack.visible_child_name().as_deref() == Some("Speech to Text") {
             speech.set_active(true);
         } else {
             cleanup.set_active(true);
         }
     });
-    heading.append(&tabs);
+    header_slot.append(&tabs);
     root.append(&header_slot);
     root.append(&stack);
     root

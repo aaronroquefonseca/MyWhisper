@@ -1,18 +1,22 @@
 /* Shared desktop palette. Dark mode overrides colors, never layout. */
-@define-color app_bg #f7f8fa;
-@define-color app_fg #202631;
-@define-color app_muted #5b6472;
+@define-color app_bg #f7fafc;
+@define-color app_fg #13222d;
+@define-color app_muted #526573;
 @define-color app_card #ffffff;
-@define-color app_borders #dfe3e9;
-@define-color app_sidebar #f0f2f5;
-@define-color app_accent #315fcb;
+@define-color app_borders #dbe5eb;
+@define-color app_button #e6eef2;
+@define-color app_key #ffffff;
+@define-color app_accent #0b6b80;
 @define-color app_accent_fg #ffffff;
-@define-color app_selection #e5ecfc;
+@define-color app_selection #d6ebf1;
 @define-color app_entry_bg #ffffff;
-@define-color app_entry_border #cbd2dd;
-@define-color app_success #247344;
+@define-color app_entry_border #bccbd5;
+@define-color app_success #1d7444;
 @define-color app_danger #b32635;
-@define-color app_switch_off #868f9c;
+@define-color app_switch_off #7c8c98;
+@define-color app_heat #e3ebf0;
+@define-color app_heat_1 #b3dde6;
+@define-color app_heat_2 #55a9ba;
 /* libadwaita's own surfaces (header bar, dialogs, menus) follow the palette.
    Desktop themes set them by color name and, since 1.6, by variable. */
 @define-color window_bg_color @app_bg;
@@ -51,63 +55,139 @@
 }
 window.mywhisper-app { background: @app_bg; color: @app_fg; }
 label { color: @app_fg; }
-.sidebar { background: @app_sidebar; border-right: 1px solid @app_borders; padding: 16px 8px; }
-.sidebar.horizontal { border-right: none; border-top: 1px solid @app_borders; padding: 4px 8px; }
-.sidebar button { background: transparent; border-color: transparent; padding: 8px 5px; font-weight: 500; font-size: 0.9em; }
-.sidebar button:hover { background: @app_borders; }
-.sidebar button.active { background: @app_selection; color: @app_accent; }
-.sidebar button.active label, .sidebar button.active image { color: @app_accent; }
-.sidebar button image { -gtk-icon-size: 18px; }
-.sidebar-brand { margin: 4px 0 16px; }
-.page { padding: 20px 20px 24px; }
-.page-title { color: @app_fg; font-size: 1.8em; font-weight: 700; }
-.providers-header { padding: 20px 20px 0; }
-.provider-page { padding-top: 12px; }
-.provider-tabs button:checked, .filter-pill:checked { background: @app_selection; border-color: @app_borders; }
-.provider-tabs button:checked label, .filter-pill:checked label { color: @app_accent; }
-.destinations { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; box-shadow: none; }
-.destinations row.activatable:hover { background: @app_selection; }
+headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46px; }
+.sidebar { padding: 6px 0 16px; border: none; }
+.sidebar.horizontal { border-top: 1px solid @app_borders; padding: 4px 8px; }
+.sidebar button { background: transparent; border-color: transparent; border-radius: 12px; padding: 0; min-width: 52px; min-height: 46px; color: @app_muted; font-weight: 500; font-size: 0.85em; }
+.sidebar.horizontal button { min-height: 50px; }
+.sidebar button label { color: @app_muted; }
+.sidebar button:hover { background: @app_button; }
+.sidebar button.active { background: @app_button; color: @app_accent; }
+.sidebar button.active label { color: @app_accent; }
+.sidebar button image { -gtk-icon-size: 20px; }
+.sidebar-brand { margin: 8px 0 20px; }
+.page { padding: 14px 28px 32px 36px; }
+.compact .page { padding: 4px 20px 24px; }
+.page-title, .page-title label { color: @app_fg; font-size: 1.95rem; font-weight: 650; letter-spacing: -0.02em; }
+.compact .page-title, .compact .page-title label { font-size: 1.5rem; }
+/* A key of the keyboard. */
+.page-title label.key { background: @app_key; border: 1px solid @app_borders; border-bottom: 3px solid shade(@app_key, 0.8); border-radius: 9px; }
+.page-title label.key { font-size: 1.4rem; font-weight: 600; letter-spacing: 0; padding: 4px 13px; }
+.compact .page-title label.key { font-size: 1.15rem; padding: 2px 10px; }
+.section-title { color: @app_fg; font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; }
+
+/* Activity */
+.activity { padding: 0 14px 0 36px; }
+.activity-top { padding: 14px 0 6px; }
+.history-search { background: @app_bg; padding: 14px 0 14px; }
+.history-search entry { min-height: 42px; border-radius: 10px; }
+.history-search checkbutton label { color: @app_muted; }
+.compact .activity { padding-left: 20px; }
+.status-dot { min-width: 9px; min-height: 9px; border-radius: 5px; background: @app_muted; }
+.status-dot.ready { background: @app_success; }
+.history-day { padding: 0 0 22px; }
+.day-heading { padding: 11px 12px 0 0; }
+.day-name { margin-top: 0.3em; }
+.day-name { font-weight: 650; }
+.day-date { font-size: 0.88em; }
+.day-heading label { transition: color 400ms; }
+.day-heading.opened label { color: @app_accent; transition: none; }
+.history-entry { padding: 11px 14px; margin: 0 -14px; border-radius: 12px; }
+.history-entry:hover, .history-entry:focus-within { background: @app_card; }
+.history-text { font-size: 1.18em; line-height: 1.18; }
+.entry-meta { font-size: 0.94em; font-feature-settings: "tnum"; margin-top: 0.38em; }
+.entry-actions { opacity: 0; margin-top: -3px; }
+.history-entry:hover .entry-actions, .history-entry:focus-within .entry-actions { opacity: 1; }
+.history-entry:hover .entry-meta, .history-entry:focus-within .entry-meta { opacity: 0; }
+.entry-actions button { background: mix(@app_card, @app_fg, 0.08); }
+.entry-actions button:hover { background: mix(@app_card, @app_fg, 0.16); }
+.history-scroller { color: @app_fg; margin: 14px 0 24px; border-radius: 8px; font-size: 0.88em; }
+.scroller-bubble { background: @app_key; border-radius: 12px; padding: 9px 14px; box-shadow: 0 4px 16px alpha(black, 0.35); }
+.scroller-bubble label { font-weight: 600; }
+.scroller-bubble label.count { font-weight: 400; font-size: 0.9em; }
+.scroller-bubble.dragging { background: @app_accent; }
+.scroller-bubble.dragging label { color: @app_accent_fg; }
+
+/* Column on the right of Activity and Providers */
+.rail > viewport > * { padding: 22px 28px 28px 10px; }
+.rail-section { margin-bottom: 38px; }
+.rail-title { color: @app_muted; font-weight: 600; }
+.rail-text { font-size: 1.45em; line-height: 1.15; letter-spacing: -0.01em; }
+.calendar-month { font-size: 0.86em; }
+.calendar-legend label { font-size: 0.9em; }
+.heat { background: @app_heat; border-radius: 3px; }
+.heat-1 { background: @app_heat_1; }
+.heat-2 { background: @app_heat_2; }
+.heat-3 { background: @app_accent; }
+.calendar { border-radius: 3px; }
+.heat:hover, .heat.current { outline: 2px solid @app_fg; }
+.calendar:focus-visible .heat.cursor { outline: 2px solid @app_accent; }
+
+/* Providers. The titles are the tabs. */
+.provider-header { padding: 14px 28px 0 36px; }
+.compact .provider-header { padding: 4px 20px 0; }
+.provider-page { padding-top: 14px; }
+.provider-tabs button { background: transparent; border: none; padding: 0; min-height: 0; }
+.provider-tabs button label { color: @app_muted; transition: color 120ms; }
+.provider-tabs button:hover label, .provider-tabs button:checked label { color: @app_fg; }
+.compact .provider-tabs button label { font-size: 1.2rem; }
+.chain-number { color: @app_muted; font-size: 1.45em; font-feature-settings: "tnum"; }
+.chain .row-label { font-size: 1.12em; }
+.off .row-label { color: @app_muted; }
+.add-expander > box > title { min-height: 32px; font-weight: 600; }
+.add-expander > box > title, .add-expander > box > title label { color: @app_accent; }
+.maker-tabs flowboxchild { padding: 0; }
+.maker-tabs button { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 10px; min-height: 36px; }
+.maker-tabs button label { color: @app_muted; }
+.maker-tabs button:hover label { color: @app_fg; }
+.maker-tabs button:checked { border-bottom-color: @app_accent; }
+.maker-tabs button:checked label { color: @app_fg; }
+/* Buttons repeated in every row are only text. */
+.link-buttons button { background: transparent; padding: 0 7px; min-width: 20px; }
+.link-buttons button:hover { background: @app_button; }
+.link-buttons > button:last-child { margin-right: -7px; }
+.link-buttons.under-text { margin-left: -7px; }
+.link-buttons button label { color: @app_accent; }
+.link-buttons popover button label { color: @app_fg; }
+.link-buttons button.destructive-action label { color: @app_danger; }
+
+/* Rows go from side to side, with a line between them. */
+.destinations { background: transparent; border: none; box-shadow: none; border-radius: 0; }
+.destinations row > box.header { margin-left: 0; margin-right: 0; }
+.destinations row { padding: 4px 0; border: none; border-radius: 0; }
+.destinations row:not(:first-child) { border-top: 1px solid @app_borders; }
+.destinations row.activatable:hover { background: transparent; }
+.destinations row.activatable:hover .title { color: @app_accent; }
 .destinations .subtitle { color: @app_muted; opacity: 1; }
 .page-subtitle { color: @app_muted; font-size: 1em; }
-.card { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; background-clip: padding-box; padding: 16px; box-shadow: none; }
-.settings-group { margin-top: 8px; }
+.card { background: transparent; border: none; border-radius: 0; box-shadow: none; }
+.sync-page list > row { padding: 6px 0; }
+.settings-group, .sync-page > .card { margin-top: 18px; }
 /* A card of rows: every row reaches the edges and has a line above it. */
 .settings-rows { padding: 0; }
-.settings-rows > .setting-row { padding: 9px 16px; }
+.settings-rows > .setting-row { padding: 12px 0; }
 .settings-rows > .setting-row:not(:first-child) { border-top: 1px solid @app_borders; }
-.settings-rows > *:not(.setting-row) { margin: 0 16px 14px; }
+.settings-rows > *:not(.setting-row) { margin: 0 0 14px; }
 .settings-rows > *:not(.setting-row):first-child { margin-top: 14px; }
 .settings-rows > .settings-rows:not(.setting-row) { margin: 0; }
 .settings-rows > .settings-rows:not(.setting-row):not(:first-child) { border-top: 1px solid @app_borders; }
 .settings-rows > .settings-rows:not(.setting-row) + *:not(.setting-row) { margin-top: 14px; }
 .expanded-content > .settings-rows { background: transparent; border: none; border-radius: 0; }
-.settings-expander { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
-.settings-expander > box > title { color: @app_fg; font-weight: 600; min-height: 24px; padding: 15px 16px; }
-.expanded-content { border-top: 1px solid @app_borders; }
+.settings-expander { margin-top: 6px; border-top: 1px solid @app_borders; }
+.settings-expander > box > title { color: @app_fg; font-size: 1.12em; font-weight: 600; min-height: 24px; padding: 14px 0; }
+.expanded-content { padding: 0 0 12px 24px; }
 .setting-row { min-height: 38px; }
 .setting-row > label { margin-right: 8px; }
-.section-title { color: @app_fg; font-size: 1.15em; font-weight: 700; }
 .row-label { color: @app_fg; font-weight: 500; }
-.dim, .stat-label { color: @app_muted; }
-.stat-label { font-size: 0.93em; }
-.stat-value { color: @app_fg; font-size: 2.15em; font-weight: 700; margin: 4px 0; }
+.dim { color: @app_muted; }
 .cap-ok { color: @app_success; font-weight: 500; }
 .cap-no, .warn { color: @app_danger; font-weight: 500; }
-.status-banner { background: mix(@app_card, @app_accent, 0.07); padding: 14px; }
-.status-banner flowboxchild, .row-actions flowboxchild { padding: 0; }
-.stat-card { padding: 9px 12px; }
-.stat-card .stat-value { font-size: 1.7em; margin: 2px 0; }
-.shortcut { background: @app_sidebar; border: 1px solid @app_borders; border-radius: 6px; padding: 5px 9px; font-weight: 600; }
-#activity-usage > title { min-height: 34px; }
-.history-day { padding: 0; }
-.history-entry { padding: 12px 16px 14px; }
-.history-entry:not(:first-child) { border-top: 1px solid @app_borders; }
-.history-text { margin-top: 8px; margin-bottom: 4px; }
+.row-actions flowboxchild { padding: 0; }
 .raw-transcript { background: @app_bg; border-radius: 8px; padding: 12px; margin-top: 8px; }
 .empty-state { padding: 40px 24px; }
 .empty-state image { color: @app_muted; margin-bottom: 8px; }
-button { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 8px; padding: 0 12px; min-height: 34px; box-shadow: none; }
-button:hover { background: @app_sidebar; border-color: @app_entry_border; }
+button { background: @app_button; color: @app_fg; border: 1px solid transparent; border-radius: 9px; font-weight: 600; padding: 0 12px; min-height: 34px; box-shadow: none; }
+button:hover { background: mix(@app_button, @app_fg, 0.08); }
 button:active { background: @app_selection; }
 button.suggested-action { background: @app_accent; color: @app_accent_fg; border-color: @app_accent; font-weight: 600; }
 button.suggested-action label { color: @app_accent_fg; }
@@ -115,9 +195,9 @@ button.suggested-action:hover { background: shade(@app_accent, 1.08); }
 button.destructive-action { color: @app_danger; }
 button.destructive-action label { color: @app_danger; }
 button.flat { background: transparent; border-color: transparent; }
-button.flat:hover { background: @app_borders; }
+button.flat:hover { background: @app_button; }
 /* Opens another page: accent text, lined up with what is above it. */
-button.text-link { background: transparent; border-color: transparent; padding: 0; }
+button.text-link { background: transparent; border: none; padding: 0; }
 button.text-link label { color: @app_accent; }
 button.text-link:hover label { text-decoration-line: underline; }
 button.flat:active { background: @app_selection; }
@@ -125,7 +205,9 @@ button.flat:active { background: @app_selection; }
 headerbar windowcontrols button { background: transparent; border: none; box-shadow: none; padding: 0; min-width: 32px; min-height: 32px; border-radius: 50%; }
 headerbar windowcontrols button:hover, headerbar windowcontrols button:active { background: transparent; }
 button:disabled { opacity: 0.5; }
-button:focus-visible, entry:focus-within, dropdown:focus-visible, textview:focus-within { outline: 2px solid @app_accent; outline-offset: 2px; }
+button:focus-visible, entry:focus-within, dropdown:focus-visible, textview:focus-within, .calendar:focus-visible { outline: 2px solid @app_accent; outline-offset: 2px; }
+/* It reaches the edge of the window. */
+.history-scroller:focus-visible { outline: 2px solid @app_accent; outline-offset: -2px; }
 entry, spinbutton, textview { background: @app_entry_bg; color: @app_fg; border: 1px solid @app_entry_border; border-radius: 8px; }
 entry, spinbutton { min-height: 34px; box-shadow: none; }
 entry { padding: 0 10px; }
@@ -133,7 +215,7 @@ textview { padding: 8px 10px; }
 entry.error { border-color: @app_danger; }
 textview text { background: @app_entry_bg; color: @app_fg; }
 entry placeholder { color: @app_muted; opacity: 1; }
-dropdown > button { background: @app_entry_bg; border-color: @app_entry_border; }
+dropdown > button { background: @app_button; font-weight: 500; }
 switch { background: @app_switch_off; border: none; }
 switch:checked { background: @app_accent; }
 switch slider { background: @app_card; }
@@ -141,7 +223,7 @@ notebook, notebook > stack, scrolledwindow, viewport { background: transparent; 
 notebook { border: none; box-shadow: none; }
 notebook > header { background: transparent; padding: 0; border-bottom: 1px solid @app_borders; }
 notebook > stack { padding: 20px 0 0; }
-notebook tab { color: @app_muted; padding: 10px 16px; }
+notebook tab { color: @app_muted; padding: 10px 2px; margin: 0 22px 0 0; min-width: 0; }
 notebook tab:checked { color: @app_accent; border-bottom: 2px solid @app_accent; }
 list, listview, row { background: transparent; color: @app_fg; }
 popover > contents { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 10px; padding: 6px; }
@@ -151,11 +233,6 @@ tooltip { background: @app_fg; color: @app_bg; }
 tooltip label { color: @app_bg; }
 progressbar trough { background: @app_borders; border-radius: 4px; }
 progressbar progress { background: @app_accent; border-radius: 4px; }
-.heat { background: @app_borders; border-radius: 3px; }
-.heat-1 { background: alpha(@app_accent, 0.3); }
-.heat-2 { background: alpha(@app_accent, 0.6); }
-.heat-3 { background: @app_accent; }
-.heat:hover { outline: 2px solid @app_accent; }
 /* Feedback belongs to the active palette. Its close control must not inherit
    the filled, rectangular styling of page buttons. */
 toast { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 10px; }

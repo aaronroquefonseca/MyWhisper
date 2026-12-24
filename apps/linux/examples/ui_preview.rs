@@ -1,11 +1,15 @@
 //! Isolated native UI preview. No keychain, microphone, service, or real user data.
 //! Run with: cargo run --example ui_preview -- [activity|providers|dictionary|devices|settings] [light|dark] [en|es] [section] [empty]
 //! Add `--size WIDTHxHEIGHT` to exercise responsive layouts.
+//! Add `--history DAYS` for that many days of made-up dictations, and
+//! `--ready` for an engine that needs no download.
 //! Add `--png PATH` to render the window offscreen to a PNG and quit
 //! (README screenshots; works without a visible desktop).
 use gtk4::prelude::*;
 use mywhisper::app::{AppState, apply_theme, build_app_window};
 
+#[path = "ui_preview/history.rs"]
+mod history;
 #[path = "ui_preview/smoke.rs"]
 mod smoke;
 
@@ -81,6 +85,12 @@ fn main() -> gtk4::glib::ExitCode {
                 )
                 .unwrap();
         }
+        if let Some(days) = args.windows(2).find(|pair| pair[0] == "--history") {
+            history::seed(&state, days[1].parse().expect("--history DAYS"));
+        }
+        if args.iter().any(|arg| arg == "--ready") {
+            smoke::seed_ready(&state);
+        }
         mywhisper::i18n::set_lang(mywhisper::i18n::UiLang::parse(
             args.get(3).map(String::as_str).unwrap_or("en"),
         ));
@@ -114,6 +124,9 @@ fn main() -> gtk4::glib::ExitCode {
         }
         if run_smoke {
             smoke::run(app, &state, &window);
+        }
+        if args.iter().any(|arg| arg == "--history-smoke") {
+            smoke::run_history(app, &state, &window);
         }
         if let Some(root) = reset_fixture {
             smoke::run_reset(app, &state, &window, root);

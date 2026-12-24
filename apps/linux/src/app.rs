@@ -135,20 +135,24 @@ const CSS: &str = include_str!("app.css");
 /// Dark palette override. Loaded as a separate provider above the
 /// base one when dark mode is active; only redefines colors.
 const DARK_CSS: &str = r#"
-@define-color app_bg #121416;
-@define-color app_fg #e7e9ec;
-@define-color app_muted #bac1c8;
-@define-color app_card #1b1e21;
-@define-color app_borders #343b42;
-@define-color app_sidebar #1b1e21;
-@define-color app_accent #afc5ff;
-@define-color app_accent_fg #14274e;
-@define-color app_selection #293853;
-@define-color app_entry_bg #171a1d;
-@define-color app_switch_off #7b858f;
-@define-color app_entry_border #424b53;
-@define-color app_success #83d6a0;
+@define-color app_bg #0d141b;
+@define-color app_fg #eaf1f6;
+@define-color app_muted #9aabb8;
+@define-color app_card #17222c;
+@define-color app_borders #22303c;
+@define-color app_button #1b2833;
+@define-color app_key #233340;
+@define-color app_accent #5cd9ec;
+@define-color app_accent_fg #07202a;
+@define-color app_selection #1d3540;
+@define-color app_entry_bg #17222c;
+@define-color app_entry_border #2c3c49;
+@define-color app_switch_off #61747f;
+@define-color app_success #6fdc9a;
 @define-color app_danger #ffa1aa;
+@define-color app_heat #192530;
+@define-color app_heat_1 #1f4450;
+@define-color app_heat_2 #34889a;
 "#;
 
 /// Above USER priority on purpose: desktops like Noctalia inject
@@ -271,14 +275,19 @@ pub fn load_app_css() {
 fn nav_button(label: &str, icon: &str) -> Button {
     let b = Button::new();
     let content = GtkBox::new(Orientation::Vertical, 3);
+    content.set_valign(gtk4::Align::Center);
     let image = gtk4::Image::from_icon_name(icon);
     image.set_halign(gtk4::Align::Center);
     content.append(&image);
+    // Shown when the buttons are a bar at the bottom.
     let text = Label::new(Some(label));
     text.set_wrap(true);
     text.set_justify(gtk4::Justification::Center);
+    text.set_visible(false);
     content.append(&text);
     b.set_child(Some(&content));
+    b.set_tooltip_text(Some(label));
+    b.update_property(&[gtk4::accessible::Property::Label(label)]);
     b.set_halign(gtk4::Align::Fill);
     b
 }
@@ -486,26 +495,160 @@ pub fn update_button() -> Button {
     button
 }
 
-/// Every page is this wide at most, page padding included, so nothing
-/// moves sideways when you switch pages.
-pub const COLUMN_WIDTH: i32 = 760;
+/// Pages of settings are this wide at most. They start where the history
+/// does, so nothing moves sideways when you switch pages.
+pub const COLUMN_WIDTH: i32 = 840;
 
-/// Centered, width-capped content column: the reference look on wide
-/// windows (title included). An `AdwClamp` caps the width but shrinks
-/// on narrow windows instead of forcing a phantom horizontal
-/// scrollbar. Returns the inner column to fill.
-pub fn centered_column(outer: &GtkBox, width: i32) -> GtkBox {
-    let clamp = libadwaita::Clamp::new();
-    clamp.set_maximum_size(width);
-    // Same number: the default eases in, which gives each page its own width.
-    clamp.set_tightening_threshold(width);
-    clamp.set_hexpand(true);
-    outer.append(&clamp);
+/// Width-capped content column at the start of the page. Returns the inner
+/// column to fill.
+pub fn page_column(outer: &GtkBox) -> GtkBox {
     let col = GtkBox::new(Orientation::Vertical, 18);
     col.set_vexpand(true);
     col.set_hexpand(true);
-    clamp.set_child(Some(&col));
+    outer.append(&start_clamp(&col));
     col
+}
+
+/// Like `AdwClamp`, but what is left over goes after the child instead of
+/// on both sides.
+pub fn start_clamp(child: &impl IsA<gtk4::Widget>) -> GtkBox {
+    let clamp = GtkBox::new(Orientation::Vertical, 0);
+    clamp.set_layout_manager(Some(gtk4::glib::Object::new::<StartClamp>()));
+    clamp.set_hexpand(true);
+    clamp.append(child);
+    clamp
+}
+
+glib::wrapper! {
+    pub struct StartClamp(ObjectSubclass<start_clamp::StartClamp>)
+        @extends gtk4::LayoutManager;
+}
+
+mod start_clamp {
+    use super::COLUMN_WIDTH;
+    use gtk4::glib;
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct StartClamp;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for StartClamp {
+        const NAME: &'static str = "MyWhisperStartClamp";
+        type Type = super::StartClamp;
+        type ParentType = gtk4::LayoutManager;
+    }
+
+    impl ObjectImpl for StartClamp {}
+
+    impl LayoutManagerImpl for StartClamp {
+        fn request_mode(&self, _: &gtk4::Widget) -> gtk4::SizeRequestMode {
+            gtk4::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(
+            &self,
+            widget: &gtk4::Widget,
+            orientation: gtk4::Orientation,
+            for_size: i32,
+        ) -> (i32, i32, i32, i32) {
+            let Some(child) = widget.first_child() else {
+                return (0, 0, -1, -1);
+            };
+            let (min, natural) = if orientation == gtk4::Orientation::Vertical {
+                let (min, natural, ..) = child.measure(orientation, for_size.min(COLUMN_WIDTH));
+                (min, natural)
+            } else {
+                let (min, natural, ..) = child.measure(orientation, -1);
+                (min, natural.min(COLUMN_WIDTH).max(min))
+            };
+            (min, natural, -1, -1)
+        }
+
+        fn allocate(&self, widget: &gtk4::Widget, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = widget.first_child() {
+                child.allocate(width.min(COLUMN_WIDTH), height, baseline, None);
+            }
+        }
+    }
+}
+
+/// The column on the right of Activity and Providers.
+pub fn rail() -> gtk4::ScrolledWindow {
+    let rail = gtk4::ScrolledWindow::new();
+    rail.add_css_class("rail");
+    rail.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    rail.set_size_request(RAIL_WIDTH, -1);
+    rail.set_hexpand(false);
+    rail
+}
+
+const RAIL_WIDTH: i32 = 344;
+
+/// How much fits beside the content of a page.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Room {
+    /// The column on the right.
+    Wide,
+    /// That column goes in the page.
+    Folded,
+    /// Rows stack too.
+    Compact,
+}
+
+/// Run `arrange` now and whenever the room of a page changes.
+pub fn connect_room(root: &libadwaita::BreakpointBin, arrange: Rc<dyn Fn(Room)>) {
+    use libadwaita::prelude::BreakpointBinExt;
+    root.set_size_request(340, 160);
+    arrange(Room::Wide);
+    for (width, room) in [(980, Room::Folded), (700, Room::Compact)] {
+        let narrow = libadwaita::Breakpoint::new(
+            libadwaita::BreakpointCondition::parse(&format!("max-width: {width}sp")).unwrap(),
+        );
+        let apply = arrange.clone();
+        narrow.connect_apply(move |_| apply(room));
+        let unapply = arrange.clone();
+        narrow.connect_unapply(move |_| unapply(Room::Wide));
+        root.add_breakpoint(narrow);
+    }
+}
+
+/// An item of a ⋮ menu. It closes the menu and runs `action`.
+pub fn menu_item(
+    popover: &gtk4::Popover,
+    items: &GtkBox,
+    label: &str,
+    action: impl Fn() + 'static,
+) -> Button {
+    let button = Button::with_label(label);
+    button.add_css_class("flat");
+    if let Some(label) = button.child().and_downcast::<Label>() {
+        label.set_xalign(0.0);
+    }
+    let popover = popover.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(popover) = popover.upgrade() {
+            popover.popdown();
+        }
+        action();
+    });
+    items.append(&button);
+    button
+}
+
+/// Pango markup for a text where `**` surrounds what is bold.
+pub fn bold_markup(text: &str) -> String {
+    let mut markup = String::new();
+    for (n, part) in text.split("**").enumerate() {
+        let part = glib::markup_escape_text(part);
+        if n % 2 == 1 {
+            markup.push_str(&format!("<b>{part}</b>"));
+        } else {
+            markup.push_str(&format!("<span alpha=\"72%\">{part}</span>"));
+        }
+    }
+    markup
 }
 
 /// Retain focus owners through reentrant GTK dispatch and release afterward.
@@ -535,7 +678,7 @@ fn build_window(
     state: &Rc<AppState>,
     initial_page: &str,
     initial_section: &str,
-    activity: crate::app_home::HistoryViewState,
+    activity: crate::app_history::HistoryViewState,
 ) -> ApplicationWindow {
     use libadwaita::prelude::*;
 
@@ -544,14 +687,14 @@ fn build_window(
     manage_window_focus(&window);
     window.add_css_class("mywhisper-app");
     window.set_title(Some(tr("app.name")));
-    window.set_default_size(1120, 760);
+    window.set_default_size(1280, 800);
     window.set_size_request(396, 440);
 
     let root = GtkBox::new(Orientation::Horizontal, 0);
     root.set_vexpand(true);
     let sidebar = GtkBox::new(Orientation::Vertical, 6);
     sidebar.add_css_class("sidebar");
-    sidebar.set_size_request(112, -1);
+    sidebar.set_size_request(76, -1);
     root.append(&sidebar);
 
     // Embed the installed app mark so source builds show it too.
@@ -561,7 +704,7 @@ fn build_window(
     mark.set_features(mark.features() | gtk4::SvgFeatures::TRADITIONAL_SYMBOLIC);
     mark.load_from_bytes(&bytes);
     let logo = gtk4::Image::from_paintable(Some(&mark));
-    logo.set_pixel_size(30);
+    logo.set_pixel_size(26);
     logo.add_css_class("sidebar-brand");
     sidebar.append(&logo);
 
@@ -581,7 +724,8 @@ fn build_window(
     stack.add_named(&crate::app_settings::page(state), Some("settings"));
     root.append(&stack);
 
-    let nav = GtkBox::new(Orientation::Vertical, 6);
+    let nav = GtkBox::new(Orientation::Vertical, 8);
+    nav.set_halign(gtk4::Align::Center);
     let mut buttons = Vec::new();
     for (id, label, icon) in [
         ("home", tr("nav.insights"), "view-list-symbolic"),
@@ -642,6 +786,12 @@ fn build_window(
     compact.add_setter(&logo, "visible", Some(&false.to_value()));
     compact.add_setter(&nav, "hexpand", Some(&true.to_value()));
     compact.add_setter(&nav, "homogeneous", Some(&true.to_value()));
+    compact.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
+    for (button, _) in &buttons {
+        if let Some(label) = button.child().and_then(|content| content.last_child()) {
+            compact.add_setter(&label, "visible", Some(&true.to_value()));
+        }
+    }
     compact.connect_apply(gtk4::glib::clone!(
         #[weak]
         root,
@@ -649,14 +799,20 @@ fn build_window(
         sidebar,
         #[weak]
         stack,
-        move |_| root.reorder_child_after(&sidebar, Some(&stack))
+        move |_| {
+            root.add_css_class("compact");
+            root.reorder_child_after(&sidebar, Some(&stack));
+        }
     ));
     compact.connect_unapply(gtk4::glib::clone!(
         #[weak]
         root,
         #[weak]
         sidebar,
-        move |_| root.reorder_child_after(&sidebar, gtk4::Widget::NONE)
+        move |_| {
+            root.remove_css_class("compact");
+            root.reorder_child_after(&sidebar, gtk4::Widget::NONE);
+        }
     ));
     window.add_breakpoint(compact);
 
@@ -664,7 +820,8 @@ fn build_window(
     FEEDBACK.with(|slot| *slot.borrow_mut() = feedback.downgrade());
     let layout = GtkBox::new(Orientation::Vertical, 0);
     let header = libadwaita::HeaderBar::new();
-    header.set_title_widget(Some(&Label::new(Some(tr("app.name")))));
+    // Every page starts with its own title.
+    header.set_title_widget(Some(&GtkBox::new(Orientation::Horizontal, 0)));
     let back = Button::from_icon_name("go-previous-symbolic");
     back.add_css_class("flat");
     back.set_widget_name("nav-back");

@@ -516,6 +516,7 @@ impl SttChainEntry {
     pub fn summary(&self) -> String {
         match self.kind {
             SttEntryKind::Local => "current local configuration".to_string(),
+            SttEntryKind::SelfHosted if self.model.is_empty() => self.url.clone(),
             SttEntryKind::SelfHosted => format!("{} · {}", self.url, self.model),
             SttEntryKind::Cloud => format!("{} · {}", self.provider, self.model),
         }
