@@ -164,32 +164,38 @@ final class AppFlow: ObservableObject {
     /// when it failed again; the saved problem is up to date either way.
     func retryLastDictation(sampleRate: UInt32) async -> String? {
         await Task.detached(priority: .userInitiated) {
-            let files = FileManager.default
-            // Out of the keyboard's way: a dictation started meanwhile replaces the shared file.
-            let claimed = files.temporaryDirectory.appendingPathComponent("retry.pcm")
+            let recording = DictationIssue.recordingURL
+            let modified: () -> Date? = {
+                try? FileManager.default.attributesOfItem(atPath: recording.path)[.modificationDate] as? Date
+            }
+            let recordedAt = modified()
+            // The keyboard may have recorded again meanwhile: then the files are about that dictation.
+            let settle: (DictationIssue?) -> Void = { issue in
+                guard modified() == recordedAt else { return }
+                if issue == nil { DictationIssue.discardRecording() }
+                DictationIssue.save(issue)
+            }
             do {
-                try? files.removeItem(at: claimed)
-                try files.moveItem(at: DictationIssue.recordingURL, to: claimed)
-                guard try CoreBridge.startUtterance(sampleRate: sampleRate) else {
-                    throw CoreError.coreError("no server stt configured")
+                do {
+                    guard try CoreBridge.startUtterance(sampleRate: sampleRate) else {
+                        throw CoreError.coreError("no server stt configured")
+                    }
+                    try CoreBridge.pushRecording(at: recording)
+                } catch {
+                    try? CoreBridge.cancelUtterance()
+                    throw error
                 }
-                try CoreBridge.pushRecording(at: claimed)
                 let text = try CoreBridge.finishUtterance().text
-                try? files.removeItem(at: claimed)
-                DictationIssue.save(nil)
+                settle(nil)
                 return text
             } catch {
-                try? CoreBridge.cancelUtterance()
                 let failure = mapSttError(CoreError.displayMessage(for: error))
                 guard shouldSurfaceSttError(failure) else {
-                    try? files.removeItem(at: claimed)
-                    DictationIssue.save(nil)
+                    settle(nil)
                     return ""
                 }
-                // Fails, and keeps the newer recording, when the keyboard made one meanwhile.
-                let kept = (try? files.moveItem(at: claimed, to: DictationIssue.recordingURL)) != nil
-                DictationIssue.save(DictationIssue(
-                    cause: .init(failure), detail: failure.raw, sampleRate: kept ? sampleRate : nil))
+                settle(DictationIssue(
+                    cause: .init(failure), detail: failure.raw, sampleRate: recordedAt == nil ? nil : sampleRate))
                 return nil
             }
         }.value
