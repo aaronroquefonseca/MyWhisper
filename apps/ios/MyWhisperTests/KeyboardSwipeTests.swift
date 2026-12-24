@@ -362,6 +362,14 @@ final class KeyboardSwipeTests: XCTestCase {
 
     @MainActor
     func testTypingAndSwitchingPagesKeepTheDictation() throws {
+        // Until its page has loaded there is no audio, so a finished dictation closes at once.
+        KeyboardWebMic.shared.prepare(in: UIView())
+        let deadline = Date().addingTimeInterval(30)
+        while !KeyboardWebMic.shared.ready, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(KeyboardWebMic.shared.ready)
+
         let controller = TestKeyboardController()
         controller.fullAccess = true
         controller.loadViewIfNeeded()
