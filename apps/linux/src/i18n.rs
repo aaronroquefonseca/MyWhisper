@@ -1092,6 +1092,25 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Para usar ydotool, su servicio debe estar activo en segundo plano.",
         ),
         "group.pastetools" => ("Copy and paste settings", "Ajustes de copiado y pegado"),
+        "home.svc.nopermission" => (
+            "Shortcut unavailable. Keyboard access required.",
+            "Sin permiso para leer el teclado",
+        ),
+        "home.svc.noshortcut" => (
+            "Couldn't register the shortcut with your desktop.",
+            "El escritorio no pudo registrar el atajo.",
+        ),
+        "home.svc.nomodel" => (
+            "The selected speech model isn't downloaded.",
+            "Falta descargar el modelo de voz elegido.",
+        ),
+        "home.viewmodels" => ("View models", "Ver modelos"),
+        "home.fixshortcut" => ("Shortcut settings", "Ajustes de atajos"),
+        "home.svc.noengine" => (
+            "The engine for the selected model isn't downloaded.",
+            "Falta descargar el motor del modelo elegido.",
+        ),
+        "home.viewengines" => ("View engines", "Ver motores"),
         "action.undo" => ("Undo", "Deshacer"),
         "feedback.undofailed" => (
             "Couldn't undo the deletion.",

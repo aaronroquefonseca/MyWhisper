@@ -55,6 +55,27 @@ pub enum HotkeyStatus {
     SourceUnavailable,
 }
 
+/// What the running listener last reported, for the service heartbeat.
+static STATUS: std::sync::Mutex<Option<HotkeyStatus>> = std::sync::Mutex::new(None);
+
+/// Why no shortcut can work right now, as a word for the heartbeat.
+pub fn problem() -> Option<&'static str> {
+    match *STATUS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        Some(HotkeyStatus::NoPermission) => Some("no_permission"),
+        Some(HotkeyStatus::SourceUnavailable) => Some("unavailable"),
+        _ => None,
+    }
+}
+
+fn set_status(status: Option<HotkeyStatus>) {
+    *STATUS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+}
+
 /// Key-down / key-up for one action binding. The mode travels with
 /// the event so each binding behaves per its own setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -894,8 +915,11 @@ pub fn start_dictation(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some((on_event.clone(), command_mode));
-    let on_status: Arc<dyn Fn(HotkeyStatus) + Send + Sync + 'static> =
-        Arc::new(|st| eprintln!("[hotkey] status: {st:?}"));
+    let on_status: Arc<dyn Fn(HotkeyStatus) + Send + Sync + 'static> = Arc::new(|status| {
+        eprintln!("[hotkey] status: {status:?}");
+        set_status(Some(status));
+    });
+    set_status(None);
     start_with_bindings(map, backend, on_event, on_status);
 }
 

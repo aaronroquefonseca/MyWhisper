@@ -1968,6 +1968,37 @@ pub fn plan_runtime_ready(plan: &Plan, s: &SttSettings, data_dir: &Path) -> Resu
     }
 }
 
+/// Why no enabled engine can transcribe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// The local model is not downloaded.
+    Model,
+    /// The model is there, the program that runs it is not.
+    Engine,
+    /// A server or cloud entry is incomplete.
+    Setup,
+}
+
+/// `None` when an enabled engine has what it needs. Dictation tries them
+/// in order, so one is enough. A stat per file: no network.
+pub fn engine_missing(s: &SttSettings, data_dir: &Path) -> Option<Missing> {
+    let mut missing = Missing::Setup;
+    for entry in s.chain() {
+        match entry_plan(s, entry, data_dir) {
+            Ok(plan) if plan_runtime_ready(&plan, s, data_dir).is_ok() => return None,
+            Ok(_) => missing = Missing::Engine,
+            Err(_)
+                if entry.kind == crate::settings::SttEntryKind::Local
+                    && missing != Missing::Engine =>
+            {
+                missing = Missing::Model;
+            }
+            Err(_) => {}
+        }
+    }
+    Some(missing)
+}
+
 fn sherpa_binary(
     data_dir: &Path,
     backend: SherpaBackendSetting,

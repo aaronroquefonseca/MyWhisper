@@ -655,6 +655,7 @@ pub fn spawn_heartbeat(state_dir: PathBuf) {
                 "beat": now,
                     "engine_failures": crate::transcribe::engine_failures(),
                     "hotkeys_listening": crate::transcribe::hotkeys_listening(),
+                    "hotkey_problem": crate::hotkey::problem(),
                     "sync_port": SYNC_PORT.load(std::sync::atomic::Ordering::SeqCst),
             });
             if let Some(parent) = path.parent() {

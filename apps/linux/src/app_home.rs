@@ -17,6 +17,7 @@ use std::time::Duration;
 use super::app::{AppState, centered_column};
 use crate::i18n::{tr, trf};
 use crate::settings::HistoryEntry;
+use crate::transcribe::Missing;
 
 fn clear_box(container: &GtkBox) {
     while let Some(child) = container.first_child() {
@@ -655,7 +656,32 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
     start_slot.set_child(Some(&start));
     actions.append(&start_slot);
     let setup = Button::with_label(tr("home.setup"));
-    setup.connect_clicked(|button| super::app::navigate(button, "providers", "Speech to Text"));
+    let problem = Rc::new(Cell::new(""));
+    {
+        let problem = problem.clone();
+        setup.connect_clicked(move |button| match problem.get() {
+            "home.svc.nopermission" | "home.svc.noshortcut" => {
+                super::app::navigate(button, "settings", "Hotkeys");
+            }
+            key => {
+                super::app::navigate(button, "providers", "Speech to Text");
+                let section = match key {
+                    "home.svc.nomodel" => "speech-models",
+                    "home.svc.noengine" => "speech-engines",
+                    _ => return,
+                };
+                let section = button
+                    .root()
+                    .and_then(|root| super::app::find_named(root.upcast_ref(), section))
+                    .and_downcast::<gtk4::Expander>();
+                if let Some(section) = section {
+                    section.set_expanded(true);
+                    // Focus also scrolls to it.
+                    section.grab_focus();
+                }
+            }
+        });
+    }
     actions.append(&setup);
     banner.append(&actions);
     overview.append(&banner);
@@ -683,6 +709,10 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             let binding = settings.hotkeys.effective_hotkeys().into_iter().next();
             let provider_missing =
                 !settings.stt.entries.is_empty() && settings.stt.chain().is_empty();
+            let missing = state
+                .db_path
+                .parent()
+                .and_then(|dir| crate::transcribe::engine_missing(&settings.stt, dir));
             if let Some(binding) = binding {
                 let key = match binding.mode {
                     crate::settings::ActivationMode::Push => "home.shortcut.hold",
@@ -698,8 +728,17 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             let heartbeat = crate::service::read_heartbeat(&state_dir);
             state.service_alive.set(heartbeat.is_some());
             start_slot.set_visible(heartbeat.is_none());
+            let hotkey_problem = heartbeat
+                .as_ref()
+                .and_then(|hb| hb.get("hotkey_problem")?.as_str())
+                .unwrap_or_default()
+                .to_string();
             let key = match heartbeat {
                 None => "home.svc.off",
+                Some(_) if provider_missing => "home.svc.provider",
+                Some(_) if missing == Some(Missing::Model) => "home.svc.nomodel",
+                Some(_) if missing == Some(Missing::Engine) => "home.svc.noengine",
+                Some(_) if missing.is_some() => "home.svc.unhealthy",
                 Some(hb)
                     if hb
                         .get("engine_failures")
@@ -709,8 +748,9 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
                 {
                     "home.svc.unhealthy"
                 }
-                Some(_) if provider_missing => "home.svc.provider",
                 Some(_) if !enabled => "home.paused",
+                Some(_) if hotkey_problem == "no_permission" => "home.svc.nopermission",
+                Some(_) if hotkey_problem == "unavailable" => "home.svc.noshortcut",
                 Some(hb)
                     if hb
                         .get("hotkeys_listening")
@@ -722,16 +762,22 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
                 Some(_) => "home.svc.on",
             };
             banner_label.set_text(tr(key));
-            // Nothing to fix: one line is enough.
-            actions.set_visible(!matches!(
-                key,
-                "home.svc.on" | "home.paused" | "home.svc.resuming"
-            ));
-            if matches!(key, "home.svc.unhealthy" | "home.svc.provider") {
-                setup.add_css_class("suggested-action");
-            } else {
+            // Either there is something to fix, or this is how to dictate.
+            let works = matches!(key, "home.svc.on" | "home.paused" | "home.svc.resuming");
+            actions.set_visible(!works);
+            shortcut_hint.set_visible(works);
+            if key == "home.svc.off" {
                 setup.remove_css_class("suggested-action");
+            } else {
+                setup.add_css_class("suggested-action");
             }
+            problem.set(key);
+            setup.set_label(tr(match key {
+                "home.svc.nomodel" => "home.viewmodels",
+                "home.svc.noengine" => "home.viewengines",
+                "home.svc.nopermission" | "home.svc.noshortcut" => "home.fixshortcut",
+                _ => "home.setup",
+            }));
             dot.remove_css_class("cap-ok");
             dot.remove_css_class("cap-no");
             dot.remove_css_class("dim");

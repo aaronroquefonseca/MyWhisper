@@ -1086,6 +1086,16 @@ mod tests {
             gpu_backend: crate::settings::GpuBackendSetting::Cpu,
             ..SttSettings::default()
         };
+        assert_eq!(
+            crate::transcribe::engine_missing(
+                &SttSettings {
+                    entries: vec![local.clone()],
+                    ..whisper.clone()
+                },
+                &data
+            ),
+            Some(crate::transcribe::Missing::Model)
+        );
         crate::stt::fake_install(&data, &whisper.whisper_model);
         assert_eq!(
             probe_stt(&local, &whisper, &data).outcome,
@@ -1100,7 +1110,22 @@ mod tests {
             probe_stt(&local, &whisper, &data).outcome,
             Outcome::NotInstalled
         );
+        // Activity says the same as Test, unless another engine can do it.
+        use crate::transcribe::Missing;
+        let missing = |entries: Vec<SttChainEntry>| {
+            let settings = SttSettings {
+                entries,
+                ..whisper.clone()
+            };
+            crate::transcribe::engine_missing(&settings, &data)
+        };
+        let server = stt(SttEntryKind::SelfHosted, "", "http://localhost:8000", "");
+        assert_eq!(missing(vec![local.clone()]), Some(Missing::Engine));
+        assert_eq!(missing(vec![local.clone(), server]), None);
+        let no_key = stt(SttEntryKind::Cloud, "openai", "", "");
+        assert_eq!(missing(vec![no_key]), Some(Missing::Setup));
         crate::stt::fake_install(&data, "whisper-cpu");
+        assert_eq!(missing(vec![local.clone()]), None);
         assert_eq!(
             probe_stt(&local, &whisper, &data).outcome,
             Outcome::Installed
