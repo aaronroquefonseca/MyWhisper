@@ -226,11 +226,11 @@
 
     <!-- Dictionary -->
     <string name="dict_words_title">Palabras (%1$d)</string>
-    <string name="dict_words_sub">Nombres y términos que dices a menudo, escritos como quieres que aparezcan.</string>
+    <string name="dict_words_sub">Añade los nombres y términos que usas a menudo tal y como quieres que se escriban.</string>
     <string name="dict_new_word">Nueva palabra</string>
-    <string name="dict_dup">Esa palabra ya está en la lista.</string>
+    <string name="dict_dup">Esa palabra ya está en el diccionario.</string>
     <string name="dict_search_words">Buscar palabras</string>
-    <string name="dict_no_words">Sin palabras — añade nombres y términos que el reconocedor confunde.</string>
+    <string name="dict_no_words">El diccionario está vacío. Añade los nombres y términos que MyWhisper escribe mal.</string>
     <string name="dict_no_match">Sin resultados.</string>
     <string name="confirm_delete_title">¿Eliminar esta entrada?</string>
     <string name="confirm_delete_body">Esto no se puede deshacer. La eliminación también se aplica a los dispositivos con los que se sincroniza.</string>
@@ -240,8 +240,8 @@
     <string name="dict_no_snippets">Sin fragmentos.</string>
     <string name="dict_add_snippet">Añadir fragmento</string>
     <string name="dict_edit_snippet">Editar fragmento</string>
-    <string name="dict_trigger">Activador (se permiten comas)</string>
-    <string name="dict_replacement">Reemplazo</string>
+    <string name="dict_trigger">Lo que dices</string>
+    <string name="dict_replacement">Lo que se escribe</string>
     <string name="dict_tab_words">Palabras</string>
     <string name="dict_tab_snippets">Fragmentos</string>
 
@@ -744,4 +744,10 @@
     <string name="hist_auto">Borrar dictados antiguos</string>
     <string name="hist_auto_never">Nunca</string>
     <string name="hist_auto_title">¿Borrar los dictados más antiguos?</string>
+    <string name="dict_edit_word">Editar palabra</string>
+    <string name="dict_word_label">Palabra</string>
+    <string name="dict_trigger_help">Si añades varias frases, sepáralas con comas.</string>
+    <string name="dict_add_from_history">Añadir al diccionario</string>
+    <string name="dict_add_from_history_help">Toca la palabra que esté mal escrita y corrígela.</string>
+    <string name="dict_added">Se ha añadido «%1$s» al diccionario</string>
 </resources>

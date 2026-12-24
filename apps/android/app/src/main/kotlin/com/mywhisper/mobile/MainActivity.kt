@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -1744,7 +1745,7 @@ class MainActivity : ComponentActivity() {
                             16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) }, onLater = { finishOnboarding() })
                             18 -> SetupScreen(s)
                             1, 2 -> ProvidersScreen(s, tab) { tab = it }
-                            3 -> DictionaryScreen(s, onSync = { navigate(6) })
+                            3 -> DictionaryScreen(onSync = { navigate(6) })
                             17 -> SettingsHome(s, onNavigate = ::navigate)
                             4 -> StatsScreen()
                             5 -> HistorySettings(s)
@@ -4620,21 +4621,34 @@ class MainActivity : ComponentActivity() {
 
     // -- Dictionary (searchable lazy lists: scales to big dicts) ----
 
-    @Composable
-    private fun DictionaryScreen(s: JSONObject, onSync: () -> Unit) {
-        val dict = s.optJSONObject("dictionary") ?: JSONObject().also {
-            s.put("dictionary", it)
+    /** Adds a word, or corrects [replacing]. The new spelling is stored first, so a failure never loses the old one. */
+    private fun saveWord(word: String, replacing: String? = null): Boolean = try {
+        if (word != replacing) {
+            CoreBridge.addWord(word).getOrThrow()
+            if (replacing != null) CoreBridge.deleteWord(replacing).getOrThrow()
+            kickSync()
         }
+        true
+    } catch (e: Exception) {
+        toast(e.message ?: "failed")
+        false
+    }
+
+    @Composable
+    private fun DictionaryScreen(onSync: () -> Unit) {
         var version by remember { mutableIntStateOf(0) }
         @Suppress("UNUSED_EXPRESSION") version
         var snipDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
         var snipOld by remember { mutableStateOf<String?>(null) }
+        var editWord by rememberSaveable { mutableStateOf<String?>(null) }
         var pendingDeleteWord by remember { mutableStateOf<String?>(null) }
         var pendingDeleteSnippet by remember { mutableStateOf<String?>(null) }
-        var words by remember { mutableStateOf(CoreBridge.getWords()) }
+        // Alphabetical for people: "niri" and "Ángel" among the others, not after Z.
+        fun sortedWords() = CoreBridge.getWords().sortedWith(java.text.Collator.getInstance())
+        var words by remember { mutableStateOf(sortedWords()) }
         var snippets by remember { mutableStateOf(CoreBridge.getSnippets()) }
         fun reloadDict() {
-            words = CoreBridge.getWords()
+            words = sortedWords()
             snippets = CoreBridge.getSnippets()
         }
         // Words / Snippets segments (desktop Dictionary tabs): one list
@@ -4653,16 +4667,9 @@ class MainActivity : ComponentActivity() {
                 dup = true
                 return
             }
-            try {
-                CoreBridge.addWord(w).getOrThrow()
-                next = ""
-            } catch (e: Exception) {
-                toast(e.message ?: "failed")
-            }
+            if (saveWord(w)) next = ""
             reloadDict(); version++
-            kickSync()
         }
-        val fieldShape = MaterialTheme.shapes.extraLarge
         Column(modifier = Modifier.fillMaxSize()) {
             Centered { TabRow(selectedTabIndex = dictTab, containerColor = MaterialTheme.colorScheme.background) {
                 Tab(selected = dictTab == 0, onClick = { dictScope.launch { dictPager.animateScrollToPage(0) } },
@@ -4677,25 +4684,23 @@ class MainActivity : ComponentActivity() {
                 Centered(Modifier.fillMaxHeight()) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 12.dp, bottom = 24.dp),
                 ) {
                     item(key = "sync") {
-                        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        SettingsCard {
                             DestinationRow(stringResource(R.string.ux_devices_sync), stringResource(R.string.dict_sync_hint), onSync)
                         }
                     }
                     if (page == 0) {
                         item(key = "wordsIntro") {
-                            Text(stringResource(R.string.dict_words_sub), Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HelpText(stringResource(R.string.dict_words_sub), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 16.dp))
                         }
                         item(key = "addWord") {
                             OutlinedTextField(
                                 value = next, onValueChange = { next = it; dup = false },
                                 placeholder = { Text(stringResource(R.string.dict_new_word)) },
                                 singleLine = true,
-                                shape = fieldShape,
+                                shape = MaterialTheme.shapes.large,
                                 isError = dup,
                                 supportingText = if (dup) { { Text(stringResource(R.string.dict_dup)) } } else null,
                                 keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
@@ -4705,16 +4710,13 @@ class MainActivity : ComponentActivity() {
                                         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add))
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                             )
                         }
                         if (words.size > 8) item(key = "searchWords") {
-                            OutlinedTextField(
-                                value = wordQuery, onValueChange = { wordQuery = it },
-                                placeholder = { Text(stringResource(R.string.dict_search_words)) },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                shape = fieldShape, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(Modifier.padding(bottom = 12.dp)) {
+                                SearchField(wordQuery, stringResource(R.string.dict_search_words)) { wordQuery = it }
+                            }
                         }
                         val shown = words.filter { wordQuery.isBlank() || it.contains(wordQuery, ignoreCase = true) }
                         if (shown.isEmpty()) item(key = "wordsEmpty") {
@@ -4722,39 +4724,28 @@ class MainActivity : ComponentActivity() {
                                 Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        items(shown, key = { "w-$it" }) { w ->
-                            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(w, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                    IconButton(onClick = { pendingDeleteWord = w }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, w),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                        itemsIndexed(shown, key = { _, w -> "w-$w" }) { i, w ->
+                            ListCardRow(i, shown.size, onClick = { editWord = w }) {
+                                Text(w, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                IconButton(onClick = { pendingDeleteWord = w }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, w),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     } else {
                         item(key = "snippetsIntro") {
-                            Text(stringResource(R.string.dict_snippets_sub), Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HelpText(stringResource(R.string.dict_snippets_sub), Modifier.padding(horizontal = PAGE_MARGIN, vertical = 16.dp))
                         }
                         item(key = "addSnippet") {
-                            androidx.compose.material3.FilledTonalButton(
-                                onClick = { snipOld = null; snipDialog = "" to "" },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.dict_add_snippet))
+                            Box(Modifier.padding(bottom = 16.dp)) {
+                                AddButton(stringResource(R.string.dict_add_snippet)) { snipOld = null; snipDialog = "" to "" }
                             }
                         }
                         if (snippets.size > 5) item(key = "searchSnippets") {
-                            OutlinedTextField(
-                                value = snippetQuery, onValueChange = { snippetQuery = it },
-                                placeholder = { Text(stringResource(R.string.dict_search_snippets)) },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                shape = fieldShape, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(Modifier.padding(bottom = 12.dp)) {
+                                SearchField(snippetQuery, stringResource(R.string.dict_search_snippets)) { snippetQuery = it }
+                            }
                         }
                         val shown = snippets.filter { (trig, repl) ->
                             snippetQuery.isBlank() || trig.contains(snippetQuery, ignoreCase = true) ||
@@ -4765,29 +4756,30 @@ class MainActivity : ComponentActivity() {
                                 Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        items(shown, key = { (trig, repl) -> "s-$trig\u0000$repl" }) { (trig, repl) ->
-                            Surface(
-                                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                onClick = { snipOld = trig; snipDialog = trig to repl },
-                            ) {
-                                Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(stringResource(R.string.dict_snippet_say, trig), style = MaterialTheme.typography.titleSmall)
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(repl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    }
-                                    IconButton(onClick = { pendingDeleteSnippet = trig }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, trig),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                        itemsIndexed(shown, key = { _, (trig, repl) -> "s-$trig\u0000$repl" }) { i, (trig, repl) ->
+                            ListCardRow(i, shown.size, onClick = { snipOld = trig; snipDialog = trig to repl }) {
+                                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                    Text(stringResource(R.string.dict_snippet_say, trig), style = MaterialTheme.typography.bodyLarge)
+                                    Text(repl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { pendingDeleteSnippet = trig }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_named, trig),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                 }
                 }
+            }
+        }
+        editWord?.let { old ->
+            WordDialog(stringResource(R.string.dict_edit_word), old, emptyList(),
+                taken = { w -> !w.equals(old, ignoreCase = true) && words.any { it.equals(w, ignoreCase = true) } },
+                onDismiss = { editWord = null }) { w ->
+                if (saveWord(w, replacing = old)) editWord = null
+                reloadDict(); version++
             }
         }
         snipDialog?.let { (initTrig, initRepl) ->
@@ -4801,29 +4793,26 @@ class MainActivity : ComponentActivity() {
                     Column {
                         OutlinedTextField(value = trig, onValueChange = { trig = it },
                             label = { Text(stringResource(R.string.dict_trigger)) },
+                            supportingText = { Text(stringResource(R.string.dict_trigger_help)) },
                             modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(value = repl, onValueChange = { repl = it },
                             label = { Text(stringResource(R.string.dict_replacement)) },
                             modifier = Modifier.fillMaxWidth())
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (trig.isNotBlank() && repl.isNotBlank()) {
-                            try {
-                                // Trigger rename = tombstone old + insert new.
-                                val old = snipOld
-                                if (old != null && old != trig.trim()) {
-                                    CoreBridge.deleteSnippet(old).getOrThrow()
-                                }
-                                CoreBridge.putSnippet(trig, repl).getOrThrow()
-                                reloadDict(); version++
-                                kickSync()
-                            } catch (e: Exception) {
-                                toast(e.message ?: "failed")
-                            }
+                    TextButton(enabled = trig.isNotBlank() && repl.isNotBlank(), onClick = {
+                        try {
+                            CoreBridge.putSnippet(trig, repl).getOrThrow()
+                            // A new trigger is a new snippet; drop the old one only once that is stored.
+                            snipOld?.takeIf { it != trig.trim() }?.let { CoreBridge.deleteSnippet(it).getOrThrow() }
+                            snipDialog = null
+                        } catch (e: Exception) {
+                            toast(e.message ?: "failed")
                         }
-                        snipDialog = null
+                        reloadDict(); version++
+                        kickSync()
                     }) { Text(stringResource(R.string.action_save)) }
                 },
                 dismissButton = { TextButton(onClick = { snipDialog = null }) { Text(stringResource(R.string.action_cancel)) } },
@@ -5291,6 +5280,8 @@ class MainActivity : ComponentActivity() {
         var pagingDone by remember { mutableIntStateOf(0) }
         var expanded by rememberSaveable { mutableStateOf<String?>(null) }
         var histQuery by rememberSaveable { mutableStateOf("") }
+        // The dictation whose words are offered for the dictionary.
+        var fixText by rememberSaveable { mutableStateOf<String?>(null) }
         // Resume / focus regain, or a dictation saved while the app is open.
         val saved by OverlayService.historyChanged.collectAsState()
         val tick = resumeTick.intValue + saved
@@ -5377,6 +5368,13 @@ class MainActivity : ComponentActivity() {
             histJob({}, reset = true)
         }
 
+        fixText?.let { text ->
+            val known = remember(text) { CoreBridge.getWords() }
+            WordDialog(stringResource(R.string.dict_add_from_history), "", remember(text) { wordsIn(text) },
+                taken = { w -> known.any { it.equals(w, ignoreCase = true) } }, onDismiss = { fixText = null }) { w ->
+                if (saveWord(w)) { fixText = null; toast(getString(R.string.dict_added, w)) }
+            }
+        }
         val statePrefs = getSharedPreferences("mw_state", MODE_PRIVATE)
         var issueKind by remember { mutableStateOf(DictationIssue.storedKind(statePrefs)) }
         var issueDetail by remember { mutableStateOf(statePrefs.getString(DictationIssue.PREF_DETAIL, null)) }
@@ -5455,19 +5453,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             item(key = "search") {
-                OutlinedTextField(
-                    value = histQuery, onValueChange = { histQuery = it },
-                    placeholder = { Text(stringResource(R.string.hist_search)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (histQuery.isNotEmpty()) IconButton(onClick = { histQuery = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_clear))
-                        }
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+                SearchField(histQuery, stringResource(R.string.hist_search)) { histQuery = it }
             }
             if (histError.value.isNotEmpty()) item(key = "histError") {
                 // The next resume / focus regain retries the load.
@@ -5497,6 +5483,7 @@ class MainActivity : ComponentActivity() {
                         onCopy = { copyText(h.text, getString(R.string.home_copied)) },
                         onToggleExpanded = { expanded = if (expanded == h.uuid) null else h.uuid },
                         onCopyOriginal = { copyText(h.rawText, getString(R.string.home_copied_original)) },
+                        onAddWord = { fixText = h.text },
                         onDelete = { deleteHist(h.uuid) },
                     )
                 }

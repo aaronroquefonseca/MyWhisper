@@ -346,7 +346,7 @@ internal fun HistoryDayHeader(label: String) {
  * One transcription: tap copies it, long-press expands to show the
  * original (pre-cleanup) transcription plus per-entry actions.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun HistoryEntryCard(
     text: String,
@@ -357,6 +357,7 @@ internal fun HistoryEntryCard(
     onCopy: () -> Unit,
     onToggleExpanded: () -> Unit,
     onCopyOriginal: () -> Unit,
+    onAddWord: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val view = LocalView.current
@@ -405,11 +406,12 @@ internal fun HistoryEntryCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (cleaned) TextButton(onClick = onCopyOriginal, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                        Text(stringResource(R.string.home_copy_original))
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Bottom) {
+                    // The buttons' own padding, taken back so their text lines up with the card's.
+                    FlowRow(Modifier.weight(1f).offset(x = (-12).dp)) {
+                        TextButton(onClick = onAddWord) { Text(stringResource(R.string.dict_add_from_history)) }
+                        if (cleaned) TextButton(onClick = onCopyOriginal) { Text(stringResource(R.string.home_copy_original)) }
                     }
-                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = onDelete, enabled = !busy,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                         Text(stringResource(R.string.action_delete))
