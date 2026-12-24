@@ -241,7 +241,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.appearance" => ("Appearance", "Apariencia"),
         "group.sound" => ("Sound", "Sonido"),
         "group.clipboard" => ("Clipboard", "Portapapeles"),
-        "group.paste" => ("Automatic paste", "Pegado automático"),
         "group.floating" => ("Recording indicator", "Indicador de grabación"),
         "group.language" => ("Language", "Idioma"),
         "group.microphone" => ("Microphone", "Micrófono"),
@@ -313,8 +312,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "hotkeys.add" => ("Add shortcut", "Añadir atajo"),
         "hotkeys.type" => ("Enter shortcut manually", "Escribir el atajo a mano"),
         "row.pastecombo" => ("Paste shortcut", "Atajo de pegado"),
-        "status.available" => ("Available", "Disponible"),
-        "status.missing" => ("Not found", "No encontrado"),
         "row.startpos" => ("Start position", "Posición inicial"),
         "row.uilang" => ("Interface language", "Idioma de la interfaz"),
         "row.sttlang" => ("Transcription language", "Idioma de transcripción"),
@@ -344,10 +341,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.gpu.cpu" => ("CPU", "CPU"),
         "stt.gpu.cuda" => ("CUDA (NVIDIA)", "CUDA (NVIDIA)"),
         "stt.gpu.vulkan" => ("Vulkan (AMD/Intel)", "Vulkan (AMD/Intel)"),
-        "copy.wlcopy" => (
-            "wl-copy (package wl-clipboard)",
-            "wl-copy (paquete wl-clipboard)",
-        ),
         "stt.gpu.detected" => (
             "NVIDIA: {gpu} · Vulkan tools: {vulkan}",
             "NVIDIA: {gpu} · Herramientas de Vulkan: {vulkan}",
@@ -1070,6 +1063,35 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Added “{word}” to your dictionary",
             "Se ha añadido «{word}» al diccionario",
         ),
+        "paste.auto" => ("Automatic", "Automático"),
+        "paste.auto.note" => (
+            "MyWhisper chooses a tool that works in your current session.",
+            "MyWhisper elige una herramienta compatible con tu sesión actual.",
+        ),
+        "paste.test" => ("Test pasting", "Probar el pegado"),
+        "paste.test.field" => (
+            "The test text should appear here",
+            "Aquí debería aparecer el texto de prueba",
+        ),
+        "paste.test.sample" => ("This is a test.", "Esto es una prueba."),
+        "paste.test.ok" => (
+            "Text pasted successfully.",
+            "El texto se ha pegado correctamente.",
+        ),
+        "paste.test.none" => (
+            "The tool ran, but no text appeared. Try another paste tool below.",
+            "La herramienta se ha ejecutado, pero no se ha pegado nada. Elige otra herramienta de pegado más abajo.",
+        ),
+        "paste.test.failed" => (
+            "The paste tool failed. {reason}",
+            "La herramienta de pegado ha fallado. {reason}",
+        ),
+        "paste.missing" => ("{tool} isn't installed.", "Falta instalar {tool}."),
+        "paste.needsservice" => (
+            "ydotool requires its background service to be running.",
+            "Para usar ydotool, su servicio debe estar activo en segundo plano.",
+        ),
+        "group.pastetools" => ("Copy and paste settings", "Ajustes de copiado y pegado"),
         "action.undo" => ("Undo", "Deshacer"),
         "feedback.undofailed" => (
             "Couldn't undo the deletion.",

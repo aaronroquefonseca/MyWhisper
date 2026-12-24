@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::app::{AppState, apply_theme, log_theme_state};
-use crate::clipboard::{BackendStatus, copy_backend_deps, paste_backend_deps, probe};
+use crate::clipboard::probe;
 use crate::i18n::{tr, trf};
 use crate::provider_test::valid_server_url;
 use crate::settings::{CopyBackend, PasteBackend, PasteCombo, Theme};
@@ -966,52 +966,6 @@ fn preferences_page(state: &Rc<AppState>, on_theme: &Rc<dyn Fn(Theme)>) -> GtkBo
 fn clipboard_page(state: &Rc<AppState>) -> GtkBox {
     let root = section_box(tr("settings.clipboard"), tr("settings.clipboard.sub"));
     let p = state.settings.borrow().preferences.clone();
-    let status: BackendStatus = probe();
-
-    // Visible dependency + availability note under a backend row.
-    fn dep_note(text: &str) -> Label {
-        let l = Label::new(Some(text));
-        l.add_css_class("page-subtitle");
-        l.set_xalign(0.0);
-        l.set_wrap(true);
-        l.set_max_width_chars(80);
-        l
-    }
-    fn avail(ok: bool) -> &'static str {
-        if ok {
-            tr("status.available")
-        } else {
-            tr("status.missing")
-        }
-    }
-    fn paste_note_text(backend: PasteBackend, status: &BackendStatus) -> String {
-        match backend {
-            PasteBackend::Wtype => {
-                format!("{} — {}", paste_backend_deps(backend), avail(status.wtype))
-            }
-            PasteBackend::Ydotool => format!(
-                "{} — {}, ydotoold: {}",
-                paste_backend_deps(backend),
-                avail(status.ydotool),
-                avail(status.ydotoold_socket)
-            ),
-            PasteBackend::Xdotool => {
-                format!(
-                    "{} — {}",
-                    paste_backend_deps(backend),
-                    avail(status.xdotool)
-                )
-            }
-        }
-    }
-    fn copy_note_text(backend: CopyBackend, status: &BackendStatus) -> String {
-        let ok = match backend {
-            CopyBackend::WlCopy => status.wl_copy,
-            CopyBackend::Xclip => status.xclip,
-        };
-        format!("{} — {}", copy_backend_deps(backend), avail(ok))
-    }
-
     let (card, rows) = group(tr("group.clipboard"));
     {
         let (b, _) = row(tr("row.autopaste"));
@@ -1050,37 +1004,6 @@ fn clipboard_page(state: &Rc<AppState>) -> GtkBox {
         rows.append(&b);
     }
     {
-        let (b, _) = row(tr("row.copybackend"));
-        let dd = DropDown::new(
-            Some(StringList::new(&["wl-copy", "xclip"])),
-            None::<gtk4::Expression>,
-        );
-        dd.set_selected(match p.copy_backend {
-            CopyBackend::WlCopy => 0,
-            CopyBackend::Xclip => 1,
-        });
-        dd.set_valign(gtk4::Align::Center);
-        dd.set_tooltip_text(Some(copy_backend_deps(p.copy_backend)));
-        let copy_note = dep_note(&copy_note_text(p.copy_backend, &status));
-        {
-            let state = state.clone();
-            let copy_note = copy_note.clone();
-            dd.connect_selected_notify(move |dd| {
-                let backend = match dd.selected() {
-                    1 => CopyBackend::Xclip,
-                    _ => CopyBackend::WlCopy,
-                };
-                state.settings.borrow_mut().preferences.copy_backend = backend;
-                dd.set_tooltip_text(Some(copy_backend_deps(backend)));
-                copy_note.set_text(&copy_note_text(backend, &status));
-                persist_prefs(state.clone())();
-            });
-        }
-        b.append(&dd);
-        rows.append(&b);
-        rows.append(&copy_note);
-    }
-    {
         let (b, _) = row(tr("row.hidehistory"));
         let sw = Switch::new();
         sw.set_active(p.hide_from_history);
@@ -1096,40 +1019,68 @@ fn clipboard_page(state: &Rc<AppState>) -> GtkBox {
         b.append(&sw);
         rows.append(&b);
     }
+    rows.append(&paste_test(state));
     root.append(&card);
 
-    let (card, rows) = group(tr("group.paste"));
-    {
-        let (b, _) = row(tr("row.pastebackend"));
-        let dd = DropDown::new(
-            Some(StringList::new(&["wtype", "ydotool", "xdotool"])),
-            None::<gtk4::Expression>,
-        );
-        dd.set_selected(match p.paste_backend {
-            PasteBackend::Wtype => 0,
-            PasteBackend::Ydotool => 1,
-            PasteBackend::Xdotool => 2,
-        });
-        dd.set_valign(gtk4::Align::Center);
-        dd.set_tooltip_text(Some(paste_backend_deps(p.paste_backend)));
-        let paste_note = dep_note(&paste_note_text(p.paste_backend, &status));
-        rows.append(&paste_note);
-        {
-            let state = state.clone();
-            dd.connect_selected_notify(move |dd| {
-                let backend = match dd.selected() {
-                    1 => PasteBackend::Ydotool,
-                    2 => PasteBackend::Xdotool,
-                    _ => PasteBackend::Wtype,
-                };
-                state.settings.borrow_mut().preferences.paste_backend = backend;
-                dd.set_tooltip_text(Some(paste_backend_deps(backend)));
-                paste_note.set_text(&paste_note_text(backend, &status));
-                persist_prefs(state.clone())();
-            });
+    let (card, rows) = group(tr("group.pastetools"));
+    let status = probe();
+    let note = move |tool: &str| {
+        let installed = match tool {
+            "wl-copy" => status.wl_copy,
+            "xclip" => status.xclip,
+            "wtype" => status.wtype,
+            "ydotool" => status.ydotool,
+            "xdotool" => status.xdotool,
+            _ => return tr("paste.auto.note").to_string(),
+        };
+        if !installed {
+            trf("paste.missing", &[("tool", tool)])
+        } else if tool == "ydotool" && !status.ydotoold_socket {
+            tr("paste.needsservice").to_string()
+        } else {
+            String::new()
         }
-        b.append(&dd);
-        rows.append(&b);
+    };
+    {
+        const TOOLS: [(CopyBackend, &str); 3] = [
+            (CopyBackend::Auto, ""),
+            (CopyBackend::WlCopy, "wl-copy"),
+            (CopyBackend::Xclip, "xclip"),
+        ];
+        let state = state.clone();
+        let current = TOOLS.iter().position(|tool| tool.0 == p.copy_backend);
+        tool_row(
+            &rows,
+            tr("row.copybackend"),
+            &TOOLS.map(|tool| tool.1),
+            current.unwrap_or(0),
+            note,
+            move |index| {
+                state.settings.borrow_mut().preferences.copy_backend = TOOLS[index].0;
+                persist_prefs(state.clone())();
+            },
+        );
+    }
+    {
+        const TOOLS: [(PasteBackend, &str); 4] = [
+            (PasteBackend::Auto, ""),
+            (PasteBackend::Wtype, "wtype"),
+            (PasteBackend::Ydotool, "ydotool"),
+            (PasteBackend::Xdotool, "xdotool"),
+        ];
+        let state = state.clone();
+        let current = TOOLS.iter().position(|tool| tool.0 == p.paste_backend);
+        tool_row(
+            &rows,
+            tr("row.pastebackend"),
+            &TOOLS.map(|tool| tool.1),
+            current.unwrap_or(0),
+            note,
+            move |index| {
+                state.settings.borrow_mut().preferences.paste_backend = TOOLS[index].0;
+                persist_prefs(state.clone())();
+            },
+        );
     }
     {
         let (b, _) = row(tr("row.pastecombo"));
@@ -1157,9 +1108,129 @@ fn clipboard_page(state: &Rc<AppState>) -> GtkBox {
         b.append(&dd);
         rows.append(&b);
     }
-    root.append(&card);
+    append_collapsible(&root, &card, tr("group.pastetools"));
 
     root
+}
+
+/// A menu of tools, "" being the automatic choice, with a line below when
+/// there is something to say about the chosen one.
+fn tool_row(
+    rows: &GtkBox,
+    label: &str,
+    tools: &[&'static str],
+    selected: usize,
+    note: impl Fn(&str) -> String + 'static,
+    choose: impl Fn(usize) + 'static,
+) {
+    let (b, _) = row(label);
+    let tools = tools.to_vec();
+    let names: Vec<_> = tools
+        .iter()
+        .map(|tool| {
+            if tool.is_empty() {
+                tr("paste.auto")
+            } else {
+                *tool
+            }
+        })
+        .collect();
+    let dd = DropDown::from_strings(&names);
+    dd.set_selected(selected as u32);
+    dd.set_valign(gtk4::Align::Center);
+    b.append(&dd);
+    rows.append(&b);
+    let line = Label::new(None);
+    line.add_css_class("page-subtitle");
+    line.set_xalign(0.0);
+    line.set_wrap(true);
+    rows.append(&line);
+    let describe = move |index: usize| {
+        let text = note(tools[index]);
+        line.set_visible(!text.is_empty());
+        line.set_text(&text);
+    };
+    describe(selected);
+    dd.connect_selected_notify(move |dd| {
+        let index = dd.selected() as usize;
+        describe(index);
+        choose(index);
+    });
+}
+
+/// Pastes a sentence into a field here with the tools dictation uses.
+fn paste_test(state: &Rc<AppState>) -> GtkBox {
+    let test = GtkBox::new(Orientation::Vertical, 8);
+    test.add_css_class("setting-row");
+    let top = GtkBox::new(Orientation::Horizontal, 8);
+    let button = Button::with_label(tr("paste.test"));
+    button.set_valign(gtk4::Align::Center);
+    let field = Entry::new();
+    field.set_widget_name("paste-test-field");
+    field.set_hexpand(true);
+    field.set_width_chars(6);
+    field.set_placeholder_text(Some(tr("paste.test.field")));
+    field.update_property(&[gtk4::accessible::Property::Label(tr("paste.test.field"))]);
+    // The chord terminals and editors use; GTK fields only know Ctrl+V.
+    let keys = EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let target = field.downgrade();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        use gtk4::gdk::ModifierType as M;
+        if key.to_lower() != gtk4::gdk::Key::v
+            || !modifiers.contains(M::CONTROL_MASK | M::SHIFT_MASK)
+        {
+            return gtk4::glib::Propagation::Proceed;
+        }
+        if let Some(text) = target.upgrade().and_then(|field| field.delegate()) {
+            text.emit_by_name::<()>("paste-clipboard", &[]);
+        }
+        gtk4::glib::Propagation::Stop
+    });
+    field.add_controller(keys);
+    top.append(&button);
+    top.append(&field);
+    test.append(&top);
+    let result = Label::new(None);
+    result.set_xalign(0.0);
+    result.set_wrap(true);
+    result.set_visible(false);
+    test.append(&result);
+    let state = state.clone();
+    button.connect_clicked(move |button| {
+        field.set_text("");
+        field.grab_focus();
+        result.set_visible(false);
+        button.set_sensitive(false);
+        let sample = tr("paste.test.sample");
+        let prefs = state.settings.borrow().preferences.clone();
+        let done = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sender = done.clone();
+        std::thread::spawn(move || {
+            let outcome = crate::clipboard::test_paste(sample, &prefs);
+            *sender.lock().unwrap() = Some(outcome);
+        });
+        let (button, field, result) = (button.downgrade(), field.clone(), result.clone());
+        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let Some(outcome) = done.lock().unwrap().take() else {
+                return gtk4::glib::ControlFlow::Continue;
+            };
+            let arrived = field.text().contains(sample);
+            let text = match outcome {
+                Ok(()) if arrived => tr("paste.test.ok").to_string(),
+                Ok(()) => tr("paste.test.none").to_string(),
+                Err(reason) => trf("paste.test.failed", &[("reason", &reason)]),
+            };
+            result.set_text(&text);
+            result.set_css_classes(&[if arrived { "cap-ok" } else { "cap-no" }]);
+            result.set_visible(true);
+            if let Some(button) = button.upgrade() {
+                button.set_sensitive(true);
+            }
+            gtk4::glib::ControlFlow::Break
+        });
+    });
+    test
 }
 
 /// Hotkeys section.
