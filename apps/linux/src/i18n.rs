@@ -377,6 +377,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Enter it as the API key on the other device. Audio and password travel unencrypted, so only share on networks you trust.",
             "Introdúcela como clave API en el otro dispositivo. El audio y la contraseña viajan sin cifrar, así que comparte solo en redes de confianza.",
         ),
+        "share.at_once" => ("Recordings at the same time", "Grabaciones a la vez"),
+        "share.at_once.about" => (
+            "From other devices. The rest wait their turn.",
+            "De otros dispositivos. El resto espera su turno.",
+        ),
         "share.address" => ("Address", "Dirección"),
         "share.starting" => ("Applying…", "Aplicando…"),
         "share.failed" => (

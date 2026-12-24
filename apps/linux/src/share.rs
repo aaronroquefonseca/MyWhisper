@@ -105,6 +105,8 @@ struct Shared {
     /// Hash of the password; `None` for this computer only.
     password: Option<[u8; 32]>,
     transcribe: Transcribe,
+    /// For the recordings that are transcribed at once.
+    slots: Arc<Semaphore>,
 }
 
 fn serve(settings: &SharingSettings, transcribe: Transcribe) -> std::io::Result<Server> {
@@ -120,6 +122,7 @@ fn serve(settings: &SharingSettings, transcribe: Transcribe) -> std::io::Result<
             .network
             .then(|| Sha256::digest(settings.password.trim()).into()),
         transcribe,
+        slots: Arc::new(Semaphore::new(settings.at_once.max(1))),
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -245,10 +248,13 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Reply {
         }
         _ => return refuse(StatusCode::BAD_REQUEST, "the audio did not arrive"),
     };
+    // First come, first served. Who hangs up leaves the line.
+    let slot = shared.slots.clone().acquire_owned().await;
     let transcribe = shared.transcribe.clone();
     // shortcut: a transcript goes on after its device hangs up; cancel it
     // when that turns out to block people.
     let work = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
         let job = read_job(&body, &boundary).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
         drop(body);
         transcribe(job).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
@@ -398,6 +404,7 @@ fn adopt_old_setting(store: &Store) {
             port
         },
         password: new_password(),
+        ..settings.sharing
     };
     match store.save_settings(&settings) {
         Ok(()) => eprintln!("[share] taken over from the earlier network setting"),

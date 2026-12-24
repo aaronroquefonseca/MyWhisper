@@ -9,7 +9,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::worker::{Model, Text};
+use super::worker::{Model, Session, Text};
 use crate::speculative::Segment;
 
 type Status = c_int;
@@ -133,6 +133,7 @@ api! {
     capabilities_init: fn(*mut Capabilities);
     session_init: fn(*mut c_void, *const c_void, *mut *mut c_void) -> Status;
     session_free: fn(*mut c_void);
+    set_abort_callback: fn(*mut c_void, extern "C" fn(*mut c_void) -> bool, *mut c_void);
     run_params_init: fn(*mut RunParams);
     run: fn(*mut c_void, *const f32, c_int, *const RunParams) -> Status;
     full_text: fn(*const c_void) -> *const c_char;
@@ -177,15 +178,60 @@ unsafe fn owned(text: *const c_char) -> String {
 pub(super) struct Library {
     api: Api,
     model: *mut c_void,
-    runs: *mut c_void,
-    stream: *mut c_void,
     languages: Vec<String>,
+}
+
+// SAFETY: the library allows using a model from any thread, and one
+// computation at a time, which `worker::TURNS` takes care of.
+unsafe impl Send for Library {}
+// SAFETY: as above.
+unsafe impl Sync for Library {}
+
+struct LibrarySession {
+    library: &'static Library,
+    session: *mut c_void,
+}
+
+// SAFETY: a session may move between threads that do not use it at once.
+unsafe impl Send for LibrarySession {}
+
+impl Drop for LibrarySession {
+    fn drop(&mut self) {
+        // SAFETY: made by `session`, and nothing points into it any more.
+        unsafe { (self.library.api.session_free)(self.session) };
+    }
+}
+
+/// The library calls this between windows and between the words it writes.
+/// It asks whether to give up; here others get their turn meanwhile.
+extern "C" fn pause(_: *mut c_void) -> bool {
+    super::worker::TURNS.pass();
+    false
+}
+
+impl Model for &'static Library {
+    fn session(&self) -> Result<Box<dyn Session>, String> {
+        let mut session = std::ptr::null_mut();
+        // SAFETY: a live model; the callback needs no data.
+        unsafe {
+            check(
+                &self.api,
+                "prepare the model",
+                (self.api.session_init)(self.model, std::ptr::null(), &mut session),
+            )?;
+            (self.api.set_abort_callback)(session, pause, std::ptr::null_mut());
+        }
+        Ok(Box::new(LibrarySession {
+            library: self,
+            session,
+        }))
+    }
 }
 
 impl Library {
     /// Open the pack in `dir` and load `model`. Returns the name of the
     /// device it runs on.
-    pub(super) fn load(dir: &Path, model: &Path) -> Result<(Self, String), String> {
+    pub(super) fn load(dir: &Path, model: &Path) -> Result<(&'static Self, String), String> {
         let library = c_path(&dir.join("libtranscribe.so"))?;
         // SAFETY: a NUL-terminated path; the pack is a verified download
         // and finds its own libraries next to itself.
@@ -212,11 +258,6 @@ impl Library {
                 "load the model",
                 (api.model_load_file)(c_path(model)?.as_ptr(), std::ptr::null(), &mut loaded),
             )?;
-            let mut runs = std::ptr::null_mut();
-            check(
-                "prepare the model",
-                (api.session_init)(loaded, std::ptr::null(), &mut runs),
-            )?;
             let mut caps = std::mem::zeroed::<Capabilities>();
             (api.capabilities_init)(&mut caps);
             check(
@@ -230,11 +271,9 @@ impl Library {
             let library = Self {
                 api,
                 model: loaded,
-                runs,
-                stream: std::ptr::null_mut(),
                 languages,
             };
-            Ok((library, device))
+            Ok((Box::leak(Box::new(library)), device))
         }
     }
 
@@ -270,18 +309,6 @@ impl Library {
         }
         f(&params)
     }
-
-    fn stream_text(&self) -> String {
-        // SAFETY: a live session and a struct filled by its own init.
-        unsafe {
-            let mut text = std::mem::zeroed::<StreamText>();
-            (self.api.stream_text_init)(&mut text);
-            if (self.api.stream_get_text)(self.stream, &mut text) != OK {
-                return String::new();
-            }
-            owned(text.full_text)
-        }
-    }
 }
 
 fn check(api: &Api, what: &str, status: Status) -> Result<(), String> {
@@ -310,30 +337,45 @@ fn samples(audio: &[f32]) -> Result<c_int, String> {
     c_int::try_from(audio.len()).map_err(|_| "recording too long".to_string())
 }
 
-impl Model for Library {
+impl LibrarySession {
+    fn stream_text(&self) -> String {
+        // SAFETY: a live session and a struct filled by its own init.
+        unsafe {
+            let mut text = std::mem::zeroed::<StreamText>();
+            (self.library.api.stream_text_init)(&mut text);
+            if (self.library.api.stream_get_text)(self.session, &mut text) != OK {
+                return String::new();
+            }
+            owned(text.full_text)
+        }
+    }
+}
+
+impl Session for LibrarySession {
     fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String> {
+        let api = &self.library.api;
         let len = samples(audio)?;
-        let status = self.with_params(language, words, |params| {
+        let status = self.library.with_params(language, words, |params| {
             // SAFETY: a live session, `len` valid samples, live params.
-            unsafe { (self.api.run)(self.runs, audio.as_ptr(), len, params) }
+            unsafe { (api.run)(self.session, audio.as_ptr(), len, params) }
         });
-        check_device(&self.api, status);
+        check_device(api, status);
         let cut = matches!(status, TRUNCATED | REPEATED);
         if status == TOO_SHORT {
             return Ok(Text::default());
         }
         if !cut {
-            check(&self.api, "transcribe", status)?;
+            check(api, "transcribe", status)?;
         }
         // SAFETY: the session holds the result of the run above; rows are
         // filled by their own init and copied before the next call.
         unsafe {
-            let text = owned((self.api.full_text)(self.runs));
+            let text = owned((api.full_text)(self.session));
             let mut segments = Vec::new();
-            for i in 0..(self.api.n_segments)(self.runs) {
+            for i in 0..(api.n_segments)(self.session) {
                 let mut row = std::mem::zeroed::<SegmentRow>();
-                (self.api.segment_init)(&mut row);
-                if (self.api.get_segment)(self.runs, i, &mut row) == OK {
+                (api.segment_init)(&mut row);
+                if (api.get_segment)(self.session, i, &mut row) == OK {
                     segments.push(Segment {
                         text: owned(row.text)
                             .split_whitespace()
@@ -353,55 +395,36 @@ impl Model for Library {
     }
 
     fn begin(&mut self, language: &str) -> Result<(), String> {
-        // SAFETY: `stream` is null or a session of this model; the new one
-        // replaces it. A null stream config means the model's defaults.
-        unsafe {
-            if !self.stream.is_null() {
-                (self.api.session_free)(self.stream);
-                self.stream = std::ptr::null_mut();
-            }
-            check(
-                &self.api,
-                "prepare the stream",
-                (self.api.session_init)(self.model, std::ptr::null(), &mut self.stream),
-            )?;
-        }
-        let status = self.with_params(language, &[], |params| {
-            // SAFETY: the session above; the library copies the params.
-            unsafe { (self.api.stream_begin)(self.stream, params, std::ptr::null()) }
+        let api = &self.library.api;
+        let status = self.library.with_params(language, &[], |params| {
+            // SAFETY: a live session; the library copies the params. A null
+            // stream config means the model's defaults.
+            unsafe { (api.stream_begin)(self.session, params, std::ptr::null()) }
         });
-        check_device(&self.api, status);
-        check(&self.api, "start the stream", status)
+        check_device(api, status);
+        check(api, "start the stream", status)
     }
 
     fn feed(&mut self, audio: &[f32]) -> Result<String, String> {
-        if self.stream.is_null() {
-            return Err("no stream is open".to_string());
-        }
+        let api = &self.library.api;
         if !audio.is_empty() {
             let len = samples(audio)?;
             // SAFETY: a live stream and `len` valid samples; the update
             // struct is optional.
             let status = unsafe {
-                (self.api.stream_feed)(self.stream, audio.as_ptr(), len, std::ptr::null_mut())
+                (api.stream_feed)(self.session, audio.as_ptr(), len, std::ptr::null_mut())
             };
-            check_device(&self.api, status);
-            check(&self.api, "transcribe the stream", status)?;
+            check_device(api, status);
+            check(api, "transcribe the stream", status)?;
         }
         Ok(self.stream_text())
     }
 
     fn finish(&mut self) -> Result<String, String> {
-        if self.stream.is_null() {
-            return Err("no stream is open".to_string());
-        }
+        let api = &self.library.api;
         // SAFETY: a live stream; the update struct is optional.
-        let status = unsafe { (self.api.stream_finalize)(self.stream, std::ptr::null_mut()) };
-        check_device(&self.api, status);
-        let text = check(&self.api, "finish the stream", status).map(|()| self.stream_text());
-        // SAFETY: the stream is over and no pointer into it is left.
-        unsafe { (self.api.session_free)(self.stream) };
-        self.stream = std::ptr::null_mut();
-        text
+        let status = unsafe { (api.stream_finalize)(self.session, std::ptr::null_mut()) };
+        check_device(api, status);
+        check(api, "finish the stream", status).map(|()| self.stream_text())
     }
 }

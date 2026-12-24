@@ -4,17 +4,22 @@
 //! and ends when the service closes the socket, stops it or dies.
 //!
 //! Frame: header length, body length (both u32, native order), JSON
-//! header, body (16 kHz mono f32 samples). One reply per request.
+//! header, body (16 kHz mono f32 samples). Requests are numbered and
+//! each reply has the number of its request, so several can be under way:
+//! each works in its own [`Session`] of the one model, and they take
+//! [`Turns`], because the library computes one thing at a time.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::lock;
 use crate::speculative::Segment;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -27,7 +32,7 @@ pub(super) enum Request {
         language: String,
         words: Vec<String>,
     },
-    /// Streams are numbered: feeding one that was replaced fails.
+    /// `stream` is a number the service picks.
     Begin {
         stream: u64,
         language: String,
@@ -36,6 +41,10 @@ pub(super) enum Request {
         stream: u64,
     },
     Finish {
+        stream: u64,
+    },
+    /// Forget a stream. The only request without a reply.
+    Close {
         stream: u64,
     },
 }
@@ -56,7 +65,14 @@ pub struct Text {
     pub cut: bool,
 }
 
-pub(super) trait Model {
+/// A loaded model.
+pub(super) trait Model: Send + Sync {
+    fn session(&self) -> Result<Box<dyn Session>, String>;
+}
+
+/// Work on one recording at a time. Only used, made and dropped by who has
+/// the turn; long work calls [`Turns::pass`] of [`TURNS`] on its way.
+pub(super) trait Session: Send {
     fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String>;
     fn begin(&mut self, language: &str) -> Result<(), String>;
     /// The text so far, after hearing `audio` too.
@@ -127,70 +143,146 @@ fn quit() -> ! {
     unsafe { libc::_exit(0) }
 }
 
-type Loaded = Result<(Box<dyn Model>, String), String>;
+/// Who computes: one at a time, first come first served.
+pub(super) struct Turns {
+    /// The next number to give out, and the one whose turn it is.
+    line: Mutex<(u64, u64)>,
+    moved: Condvar,
+}
 
-pub(super) fn serve(mut socket: UnixStream, load: impl Fn(&Path, &Path) -> Loaded) -> ! {
-    let mut requests = socket.try_clone().expect("engine socket");
-    let (tx, rx) = mpsc::channel();
-    // Its own thread, so losing the service ends a long decode at once.
-    std::thread::spawn(move || {
-        while let Ok(request) = read_frame::<Request>(&mut requests) {
-            let _ = tx.send(request);
-        }
-        quit()
-    });
-    let mut model: Option<Box<dyn Model>> = None;
-    let mut open = 0;
-    loop {
-        let Ok((request, audio)) = rx.recv() else {
-            quit();
-        };
-        let reply =
-            answer(&mut model, &mut open, &load, request, &audio).unwrap_or_else(Reply::Failed);
-        if write_frame(&mut socket, &reply, &[]).is_err() {
-            quit();
+pub(super) static TURNS: Turns = Turns {
+    line: Mutex::new((0, 0)),
+    moved: Condvar::new(),
+};
+
+pub(super) struct Turn<'a>(&'a Turns);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+impl Turns {
+    pub(super) fn wait(&self) -> Turn<'_> {
+        self.begin();
+        Turn(self)
+    }
+
+    fn begin(&self) {
+        let mut line = lock(&self.line);
+        let number = line.0;
+        line.0 += 1;
+        let _mine = self
+            .moved
+            .wait_while(line, |line| line.1 != number)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+
+    fn end(&self) {
+        lock(&self.line).1 += 1;
+        self.moved.notify_all();
+    }
+
+    /// Whoever has the turn lets the others go first, then goes on.
+    pub(super) fn pass(&self) {
+        let (next, now) = *lock(&self.line);
+        if next - now > 1 {
+            self.end();
+            self.begin();
         }
     }
 }
 
-fn answer(
-    model: &mut Option<Box<dyn Model>>,
-    open: &mut u64,
-    load: &impl Fn(&Path, &Path) -> Loaded,
-    request: Request,
-    audio: &[f32],
-) -> Result<Reply, String> {
-    let text = |text| {
-        Reply::Text(Text {
-            text,
-            ..Text::default()
-        })
-    };
-    if let Request::Load {
-        library,
-        model: path,
-    } = &request
-    {
-        let (loaded, device) = load(library, path)?;
-        *model = Some(loaded);
-        return Ok(Reply::Loaded { device });
+type Loaded = Result<(Box<dyn Model>, String), String>;
+type Load = fn(&Path, &Path) -> Loaded;
+
+struct Desk {
+    load: Load,
+    model: OnceLock<Box<dyn Model>>,
+    /// Sessions between recordings; as many as ever worked at once.
+    idle: Mutex<Vec<Box<dyn Session>>>,
+    streams: Mutex<HashMap<u64, Box<dyn Session>>>,
+}
+
+/// Runs on the main thread, so losing the service ends any work at once.
+pub(super) fn serve(mut requests: UnixStream, load: Load) -> ! {
+    let replies = Arc::new(Mutex::new(requests.try_clone().expect("engine socket")));
+    let desk = Arc::new(Desk {
+        load,
+        model: OnceLock::new(),
+        idle: Mutex::default(),
+        streams: Mutex::default(),
+    });
+    while let Ok(((id, request), audio)) = read_frame::<(u64, Request)>(&mut requests) {
+        let (desk, replies) = (desk.clone(), replies.clone());
+        let work = move || {
+            let silent = matches!(request, Request::Close { .. });
+            let answer = || desk.answer(request, &audio).unwrap_or_else(Reply::Failed);
+            // Without an answer the service would wait for a long time.
+            let Ok(reply) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(answer)) else {
+                quit()
+            };
+            if !silent && write_frame(&mut lock(&replies), &(id, reply), &[]).is_err() {
+                quit()
+            }
+        };
+        if std::thread::Builder::new().spawn(work).is_err() {
+            break;
+        }
     }
-    let model = model.as_mut().ok_or("no model is loaded")?;
-    match request {
-        Request::Load { .. } => unreachable!("handled above"),
-        Request::Run { language, words } => model.run(audio, &language, &words).map(Reply::Text),
-        Request::Begin { stream, language } => {
-            *open = stream;
-            model.begin(&language).map(|()| text(String::new()))
+    quit()
+}
+
+impl Desk {
+    fn answer(&self, request: Request, audio: &[f32]) -> Result<Reply, String> {
+        let text = |text| {
+            Reply::Text(Text {
+                text,
+                ..Text::default()
+            })
+        };
+        let _turn = TURNS.wait();
+        if let Request::Load { library, model } = &request {
+            let (model, device) = (self.load)(library, model)?;
+            let _ = self.model.set(model);
+            return Ok(Reply::Loaded { device });
         }
-        Request::Feed { stream } | Request::Finish { stream } if stream != *open => {
-            Err("another recording took over the stream".to_string())
-        }
-        Request::Feed { .. } => model.feed(audio).map(text),
-        Request::Finish { .. } => {
-            model.feed(audio)?;
-            *open = 0;
-            model.finish().map(text)
+        let model = self.model.get().ok_or("no model is loaded")?;
+        let open = |stream| {
+            let session = lock(&self.streams).remove(&stream);
+            session.ok_or_else(|| "this stream is not open".to_string())
+        };
+        match request {
+            Request::Load { .. } => unreachable!("handled above"),
+            Request::Run { language, words } => {
+                let idle = lock(&self.idle).pop();
+                let mut session = idle.map_or_else(|| model.session(), Ok)?;
+                let result = session.run(audio, &language, &words);
+                lock(&self.idle).push(session);
+                result.map(Reply::Text)
+            }
+            Request::Begin { stream, language } => {
+                let mut session = model.session()?;
+                session.begin(&language)?;
+                lock(&self.streams).insert(stream, session);
+                Ok(text(String::new()))
+            }
+            Request::Feed { stream } => {
+                let mut session = open(stream)?;
+                let heard = session.feed(audio);
+                lock(&self.streams).insert(stream, session);
+                heard.map(text)
+            }
+            Request::Finish { stream } => {
+                let mut session = open(stream)?;
+                session.feed(audio)?;
+                session.finish().map(text)
+            }
+            Request::Close { stream } => {
+                let _ = open(stream);
+                Ok(text(String::new()))
+            }
         }
     }
 }

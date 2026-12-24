@@ -2,13 +2,14 @@
 //! test binary, re-run as [`pretend_worker`]. The model's file name says
 //! how it behaves.
 
-use super::worker::{Model, serve};
+use super::worker::{Model, Session, TURNS, serve};
 use super::*;
 use std::os::fd::FromRawFd;
 use std::path::Path;
 
 const PRETEND: &str = "MYWHISPER_PRETEND_ENGINE";
 
+#[derive(Clone)]
 struct Pretend {
     name: String,
     device: String,
@@ -16,11 +17,24 @@ struct Pretend {
 }
 
 impl Model for Pretend {
+    fn session(&self) -> Result<Box<dyn Session>, String> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl Session for Pretend {
     fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String> {
         match self.name.as_str() {
             "slow" => std::thread::sleep(Duration::from_secs(30)),
             "crash" => std::process::abort(),
             "weak-card" if self.device == "gpu" => std::process::abort(),
+            "steps" => {
+                for _ in 0..audio.len() {
+                    std::thread::sleep(Duration::from_millis(1));
+                    TURNS.pass();
+                }
+            }
+            "panic" => panic!("a bug"),
             "refuse" => return Err("no".to_string()),
             _ => {}
         }
@@ -354,16 +368,60 @@ fn failures_are_reported_and_not_retried_until_asked() {
 }
 
 #[test]
-fn streams_report_text_as_it_comes_and_a_newer_one_wins() {
+fn streams_report_text_as_it_comes_next_to_other_work() {
     let engine = pretend();
     let mut first = engine.stream(&spec("a"), 0, "auto").unwrap();
     assert_eq!(first.feed(&[0.0; 5]).unwrap(), "heard 5");
-    // Someone else's recording in between does not disturb it.
+    // Neither a recording nor another stream disturbs it.
     assert_eq!(run(&engine, "a").unwrap(), "a 3 es ");
+    let mut second = engine.stream(&spec("a"), 0, "auto").unwrap();
+    assert_eq!(second.feed(&[0.0; 1]).unwrap(), "heard 1");
     assert_eq!(first.feed(&[0.0; 5]).unwrap(), "heard 10");
-    let second = engine.stream(&spec("a"), 0, "auto").unwrap();
-    assert!(first.feed(&[0.0; 5]).is_err());
-    assert_eq!(second.finish().unwrap(), "final 0");
+    drop(first);
+    assert_eq!(second.finish().unwrap(), "final 1");
+}
+
+#[test]
+fn a_short_recording_does_not_wait_for_a_long_one() {
+    let engine = pretend();
+    let steps = |n: usize| {
+        let ticket = engine.ticket();
+        let text = engine.transcribe(&spec("steps"), ticket, &vec![0.0; n], "es", &[]);
+        assert_eq!(text.unwrap().text, format!("steps {n} es "));
+        Instant::now()
+    };
+    steps(1);
+    std::thread::scope(|scope| {
+        let long = scope.spawn(|| steps(1000));
+        while engine.status().phase != Phase::Busy {
+            std::thread::yield_now();
+        }
+        let short: Vec<_> = (0..3).map(|_| scope.spawn(|| steps(20))).collect();
+        let short = short.into_iter().map(|s| s.join().unwrap()).max();
+        assert!(short.unwrap() + Duration::from_millis(500) < long.join().unwrap());
+    });
+}
+
+#[test]
+fn a_lost_process_does_not_lose_the_other_recordings() {
+    let engine = &pretend();
+    run(engine, "steps").unwrap();
+    std::thread::scope(|scope| {
+        let ticket = engine.ticket();
+        let long = move || engine.transcribe(&spec("steps"), ticket, &[0.0; 300], "es", &[]);
+        let both = [scope.spawn(long), scope.spawn(long)];
+        while engine.status().phase != Phase::Busy {
+            std::thread::yield_now();
+        }
+        let child = pid(engine).unwrap() as i32;
+        // SAFETY: our own child, still held by the engine.
+        unsafe { libc::kill(child, libc::SIGKILL) };
+        for long in both {
+            assert_eq!(long.join().unwrap().unwrap().text, "steps 300 es ");
+        }
+    });
+    // A bug in the engine process is reported at once.
+    assert!(run(engine, "panic").unwrap_err().contains("unexpectedly"));
 }
 
 #[test]

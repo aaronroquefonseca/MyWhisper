@@ -2844,6 +2844,13 @@ fn append_sharing(root: &GtkBox, state: &Rc<AppState>) {
     password_box.append(&note(tr("share.password.about")));
     details.append(&password_box);
 
+    let (b, _) = row(tr("share.at_once"));
+    let at_once = DropDown::from_strings(&["1", "2", "3", "4"]);
+    at_once.set_selected(saved.at_once.clamp(1, 4) as u32 - 1);
+    b.append(&at_once);
+    details.append(&b);
+    details.append(&note(tr("share.at_once.about")));
+
     let (b, _) = row(tr("share.address"));
     let address = Label::new(None);
     address.set_xalign(0.0);
@@ -2908,6 +2915,13 @@ fn append_sharing(root: &GtkBox, state: &Rc<AppState>) {
             }
             save();
             show();
+        }
+    });
+    at_once.connect_selected_notify({
+        let (state, save) = (state.clone(), save.clone());
+        move |at_once| {
+            state.settings.borrow_mut().sharing.at_once = at_once.selected() as usize + 1;
+            save();
         }
     });
     let save_port = {

@@ -314,9 +314,11 @@ fn capped_words(words: &[String], limit: usize) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Cohere writes about 1000 tokens at most, then it stops; fast speech
-/// needs 12 per second.
-const COHERE_WINDOW: usize = 80 * ENGINE_RATE as usize;
+/// Most audio in one go for models other than Whisper, which walks through
+/// any length by itself. They take it as a whole: others would wait for all
+/// of it, Parakeet needs 5 GB for 20 minutes, and Cohere stops writing after
+/// about 80 s of speech.
+const WHOLE_PART: usize = 40 * ENGINE_RATE as usize;
 /// Audio this short is not split any further.
 const SHORT_PART: usize = 20 * ENGINE_RATE as usize;
 
@@ -344,10 +346,10 @@ fn local_transcribe(
     engine_ticket: u64,
 ) -> Result<String, String> {
     let words = model_words(model, words);
-    let window = if model.id == COHERE_MODEL {
-        COHERE_WINDOW
-    } else {
+    let window = if model.kind == stt::ModelKind::Whisper {
         usize::MAX
+    } else {
+        WHOLE_PART
     };
     let mut text = String::new();
     let mut parts = vec![audio];
@@ -5324,9 +5326,9 @@ mod tests {
                 .filter_map(|word| word.parse::<usize>().ok())
                 .collect::<Vec<_>>()
         };
-        // Cohere never gets more than it can write down.
+        // Every model but Whisper gets it in parts.
         let parts = lengths(COHERE_MODEL, "a");
-        assert!(parts.len() > 2 && parts.iter().all(|n| *n <= COHERE_WINDOW));
+        assert!(parts.len() > 2 && parts.iter().all(|n| *n <= WHOLE_PART));
         assert_eq!(parts.iter().sum::<usize>(), audio.len());
         // Any model that stops early gets shorter parts until it does not.
         let parts = lengths("tiny", "forgetful");

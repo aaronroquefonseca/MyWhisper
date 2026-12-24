@@ -30,6 +30,8 @@ pub struct SharingSettings {
     pub port: u16,
     /// Asked of everyone on the network.
     pub password: String,
+    /// How many recordings of other devices are transcribed at once.
+    pub at_once: usize,
 }
 
 impl Default for SharingSettings {
@@ -39,6 +41,7 @@ impl Default for SharingSettings {
             network: true,
             port: 8080,
             password: String::new(),
+            at_once: 2,
         }
     }
 }
