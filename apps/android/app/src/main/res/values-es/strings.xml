@@ -34,7 +34,6 @@
     <string name="action_using">En uso</string>
     <string name="action_sync">Sincronizar</string>
     <string name="action_sync_now">Sincronizar ahora</string>
-    <string name="action_show_less">Mostrar menos</string>
     <string name="action_save_prompt">Guardar prompt</string>
 
     <!-- Setup -->
@@ -134,7 +133,6 @@
     <string name="stt_local_why">¿Por qué?</string>
     <string name="stt_local_title">Voz local</string>
     <string name="stt_local_body">La opción «Local» permite transcribir en este móvil sin conexión a internet. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
-    <string name="stt_pack_dest">Carpeta del pack:\n%1$s</string>
     <string name="stt_models_title">Modelos locales</string>
     <string name="stt_models_sub">Descarga un modelo y toca «Usar». La opción «Local» usará ese modelo para transcribir tus dictados.</string>
     <string name="stt_using_model">Modelo: %1$s</string>
@@ -142,32 +140,29 @@
     <string name="stt_lang_single">Solo %1$s</string>
     <string name="stt_dict_badge">✓ Diccionario</string>
     <string name="stt_small_cost_warn">Necesita ~1GB de RAM libre; la velocidad varía según el teléfono — la velocidad medida aparece tras la primera ejecución. Whisper Base sigue siendo la opción predeterminada.</string>
-    <string name="stt_speed_measured">%1$.1f× tiempo real en este teléfono</string>
-    <string name="stt_speed_unmeasured">La velocidad varía según el teléfono — se mide tras la primera ejecución</string>
-    <string name="stt_ram_gate">Requiere gama alta: %1$d MB+ de RAM total (este teléfono: %2$d MB)</string>
-    <string name="stt_ram_gate_unknown">Requiere gama alta: %1$d MB+ de RAM total (este teléfono: desconocido)</string>
-    <string name="stt_lang_follows">Sigue el idioma de captura (%1$s)</string>
-    <string name="stt_lang_fixed">Idioma fijo: %1$s</string>
+    <string name="stt_speed_measured">Este móvil transcribe %1$.1f min de audio por minuto.</string>
+    <string name="stt_ram_gate">Necesitas un móvil de gama alta con al menos %1$d MB de memoria. Este móvil tiene %2$d MB.</string>
+    <string name="stt_ram_gate_unknown">Necesitas un móvil de gama alta con al menos %1$d MB de memoria.</string>
     <string name="llm_ram_need">Necesita %1$d MB de RAM</string>
-    <string name="llm_ram_warn">Puede fallar en teléfonos con poca RAM — el modelo 1B es la opción segura.</string>
+    <string name="llm_ram_warn">Puede que este modelo no funcione en móviles con poca memoria.</string>
     <string name="local_delete_title">¿Eliminar el modelo descargado?</string>
     <string name="local_delete_body">Elimina %1$s de este dispositivo. Puedes descargarlo de nuevo más tarde.</string>
     <string name="local_deleted">Archivos del modelo eliminados.</string>
     <string name="local_downloading_mb">Descargando %1$s · %2$d / %3$d MB</string>
-    <string name="local_pack_present">Pack: presente y listo.</string>
-    <string name="local_pack_missing">Pack: ausente.</string>
-    <string name="local_pack_mismatch">Pack: presente pero SHA no coincide — descárgalo de nuevo.</string>
-    <string name="local_enable_blocked">Local sigue apagado: no hay pack verificado — descárgalo primero.</string>
+    <string name="local_pack_present">Descargado y listo para usar</string>
+    <string name="local_pack_missing">Sin descargar</string>
+    <string name="local_pack_mismatch">El archivo descargado está dañado. Vuelve a descargarlo.</string>
+    <string name="local_enable_blocked">La opción «Local» seguirá desactivada hasta que descargues un modelo.</string>
     <string name="local_download">Descargar modelo</string>
     <string name="local_resume">Continuar</string>
     <string name="local_downloading">Descargando %1$s…</string>
-    <string name="local_downloaded">%1$s descargado — pack verificado.</string>
+    <string name="local_downloaded">Ya se ha descargado %1$s y está listo para usar.</string>
     <string name="local_download_failed">Falló la descarga: %1$s</string>
-    <string name="local_checking">Comprobando pack…</string>
+    <string name="local_checking">Comprobando el archivo descargado…</string>
     <string name="llm_wait_wifi">Esperando Wi-Fi — conéctate a un Wi-Fi no medido y la descarga empezará sola.</string>
     <string name="llm_wait_offline">Esperando conexión de red…</string>
     <string name="llm_use_metered">Usar datos móviles (%1$s MB)</string>
-    <string name="keep_label">Mantener cargado:</string>
+    <string name="keep_label">Mantener el modelo en memoria</string>
     <string name="keep_immediate">Liberar memoria de inmediato</string>
     <string name="keep_1min">1 minuto</string>
     <string name="keep_10min">10 minutos</string>
@@ -189,14 +184,13 @@
     <string name="local_selected_needs_download">Has seleccionado %1$s. Descárgalo para usarlo en este móvil. Mientras tanto, MyWhisper usará los demás proveedores.</string>
     <string name="local_deleted_active">Eliminado %1$s — cambiado a %2$s.</string>
     <string name="local_deleted_active_none">Se ha eliminado %1$s. Ya no quedan modelos en este móvil, así que MyWhisper usará los demás proveedores.</string>
-    <string name="llm_no_pin">Aún no hay SHA fijado para este modelo — descarga desactivada hasta fijar un hash.</string>
+    <string name="llm_no_pin">Este modelo aún no se puede descargar.</string>
     <string name="llm_pack_dest">Archivo del modelo:\n%1$s</string>
-    <string name="stt_add">Añadir servicio</string>
+    <string name="stt_add">Añadir proveedor de voz</string>
     <string name="stt_selfhosted_compat">Autohospedado significa cualquier endpoint de voz compatible con OpenAI, incluido el servidor incluido con MyWhisper de escritorio (mismo protocolo de transcripción).</string>
     <string name="stt_capture">Captura</string>
     <string name="stt_language">Idioma</string>
-    <string name="stt_vad">Recorte por actividad de voz</string>
-    <string name="stt_vad_gate">Umbral VAD: %1$.2f</string>
+    <string name="stt_vad">Recortar silencios</string>
     <string name="stt_delay">Retraso extra de escucha</string>
     <string name="stt_delay_sub">Sigue grabando un momento tras soltar para no cortar el final.</string>
     <string name="stt_delay_off">Apagado</string>
@@ -216,22 +210,19 @@
     <string name="stt_dialog_title">Servicio de voz</string>
 
     <!-- Cleanup -->
-    <string name="cleanup_title">Limpieza</string>
-    <string name="cleanup_enable">Mejorar transcripciones con un LLM</string>
-    <string name="cleanup_default_state">Usando el prompt integrado.</string>
-    <string name="cleanup_custom_state">Usando tu prompt personalizado.</string>
+    <string name="cleanup_enable">Limpiar los dictados</string>
+    <string name="cleanup_default_state">Se usan las instrucciones predeterminadas.</string>
+    <string name="cleanup_custom_state">Se usan tus instrucciones personalizadas.</string>
     <string name="cleanup_show_all">Mostrar las %1$d líneas</string>
-    <string name="cleanup_customize">Personalizar</string>
-    <string name="cleanup_edit">Editar</string>
-    <string name="cleanup_reset">Volver al original</string>
-    <string name="cleanup_dialog_title">Prompt de limpieza</string>
-    <string name="cleanup_dialog_note">Se guarda como tu prompt personalizado. Restablecer vuelve al integrado.</string>
-    <string name="cleanup_models">Modelos (se prueban en orden, gana la primera respuesta)</string>
-    <string name="cleanup_models_sub">Si el primer modelo activado falla o no responde, se prueba el siguiente. La limpieza local es experimental y está apagada por defecto — sin su archivo verificado la entrada se omite.</string>
+    <string name="cleanup_reset">Restablecer</string>
+    <string name="cleanup_dialog_title">Editar instrucciones de limpieza</string>
+    <string name="cleanup_dialog_note">Los cambios se guardan como instrucciones personalizadas. Pulsa «Restablecer» para recuperar las predeterminadas.</string>
+    <string name="cleanup_models">Proveedores de limpieza</string>
+    <string name="cleanup_models_sub">MyWhisper prueba los proveedores por orden y pasa al siguiente si uno falla o no devuelve texto. «Local» funciona en este móvil, es experimental y requiere descargar un modelo.</string>
     <string name="cleanup_local_summary">Local · experimental</string>
     <string name="cleanup_local_title">Modelo de lenguaje local</string>
     <string name="cleanup_local_body">Con la opción «Local», la limpieza de texto se hace en este móvil. Es experimental y está desactivada por defecto. Si no has descargado ningún modelo, MyWhisper pasa al siguiente proveedor.</string>
-    <string name="cleanup_add">Añadir modelo</string>
+    <string name="cleanup_add">Añadir proveedor de limpieza</string>
     <string name="llm_kind">Tipo</string>
     <string name="llm_local_note">La opción «Local» es experimental y está desactivada por defecto. Cuando hayas descargado un modelo, actívala en la lista de proveedores.</string>
     <string name="llm_url">URL</string>
@@ -380,11 +371,11 @@
     <string name="notif_pref_sync_sub">Mostrar actividad durante la sincronización.</string>
     <string name="notif_pref_sync_ongoing">Estado fijado</string>
     <string name="notif_pref_sync_ongoing_sub">Mantener fijada la notificación de sincronización.</string>
-    <string name="local_need_full">Los modelos locales necesitan un móvil arm64. Este dispositivo no puede ejecutarlos, así que la voz y la limpieza usan tus proveedores de servidor.</string>
+    <string name="local_need_full">El procesador de este móvil no permite ejecutar modelos en el propio dispositivo. Usa un proveedor en la nube o tu propio servidor.</string>
     <string name="local_singleton_blocked">Solo se permite una entrada Local — ya existe. Cierra esto y usa la entrada Local existente.</string>
     <string name="local_name_locked">Las entradas Local siempre usan el nombre «Local».</string>
     <string name="local_show_existing">Mostrar existente</string>
-    <string name="local_arm64_note">La primera descarga también trae el motor de IA local (~17MB, una sola vez). Usa la GPU cuando en este móvil es más rápida; si no, la CPU.</string>
+    <string name="local_arm64_note">La primera descarga incluye también el motor que ejecuta los modelos en el móvil (unos 17 MB, una sola vez). El motor usa el chip gráfico si es más rápido y, si no, el procesador.</string>
     <string name="local_state_enabled">activado</string>
     <string name="local_state_disabled">desactivado</string>
     <string name="llm_local_models_title">Modelos locales</string>
@@ -393,7 +384,7 @@
     <string name="llm_selftest_unavailable">La prueba local no está disponible en esta versión — aún no hay puente de prueba local.</string>
     <string name="llm_selftest_running">Probando modelo local…</string>
     <string name="llm_selftest_pass">OK · %1$d ms · %2$s</string>
-    <string name="llm_selftest_fail">FALLO · %1$d ms · %2$s</string>
+    <string name="llm_selftest_fail">La prueba ha fallado · %1$d ms · %2$s</string>
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Probar</string>
     <string name="provider_test_testing">Probando…</string>
@@ -521,7 +512,6 @@
     <string name="ux_quiet_notifications_help">Para recuperar el botón enseguida tras pausarlo, permite las notificaciones y deja activados los «Controles del botón flotante». Si quieres recibir menos notificaciones, desactiva «Estado del dictado y la sincronización».</string>
     <string name="ux_notification_choices">Elegir notificaciones</string>
     <string name="ux_status_options_help">Las opciones siguientes afectan solo a las notificaciones de estado visibles. Mantén activada Estado del servicio en segundo plano para verlas.</string>
-    <string name="ux_read_prompt">Leer instrucciones completas</string>
     <string name="ux_notifications_intro">Elige si quieres tener un acceso directo para recuperar el botón durante la pausa u ocultar las notificaciones permanentes.</string>
     <string name="ux_resume_shortcut_title">Reanudar desde una notificación</string>
     <string name="ux_resume_shortcut_help">Opcional: permite las notificaciones para recuperar el botón flotante sin abrir MyWhisper.</string>
@@ -654,7 +644,7 @@
     <string name="local_need_build">Esta compilación no puede descargar el motor del dispositivo. Instala una versión oficial de MyWhisper para usar modelos en el dispositivo.</string>
     <string name="diag_intro">Detalles técnicos de la app y el dispositivo. Compártelos cuando informes de un problema.</string>
     <string name="diag_share">Compartir</string>
-    <string name="stt_advanced_sub">Recorte de silencios y puerta de ruido</string>
+    <string name="stt_advanced_sub">Recorte de silencios y volumen mínimo de la voz</string>
     <string name="stt_vad_help">Recorta el silencio al principio y al final de cada grabación</string>
     <string name="err_mic_revoked">MyWhisper ya no puede usar el micrófono. Abre MyWhisper para permitirlo de nuevo.</string>
     <string name="onb_try_point_1">Tócalo para empezar y otra vez para terminar.</string>
@@ -668,7 +658,7 @@
     <string name="lang_names_locale">es</string>
     <string name="lang_auto">Detección automática (cualquier idioma)</string>
     <string name="stt_needs_free_ram">Necesita ~%1$s de RAM libre</string>
-    <string name="cleanup_prompt_load_failed">No se pudo cargar el prompt integrado.</string>
+    <string name="cleanup_prompt_load_failed">No se han podido cargar las instrucciones predeterminadas.</string>
     <string name="sync_syncing">sincronizando…</string>
     <string name="sync_waiting_title">Esperando respuesta (%1$d)</string>
     <string name="sync_waiting_sub">Enviaste una solicitud de emparejamiento. Acéptala en el otro dispositivo; aquí solo puedes cancelarla.</string>
@@ -712,4 +702,8 @@
     <string name="float_set_up">Configurar</string>
     <string name="float_retry_copied">Texto copiado. Pégalo donde quieras.</string>
     <string name="onb_later">Configurar más tarde</string>
+    <string name="cleanup_enable_help">Tras la transcripción, la IA puede corregir la puntuación y quitar las muletillas.</string>
+    <string name="cleanup_instructions">Instrucciones para la IA</string>
+    <string name="stt_vad_gate_label">Volumen mínimo de la voz</string>
+    <string name="stt_vad_gate_help">Si subes el valor, se descarta más ruido de fondo, pero también se pueden perder palabras si hablas bajo.</string>
 </resources>

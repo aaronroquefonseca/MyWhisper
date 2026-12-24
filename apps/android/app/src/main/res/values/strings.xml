@@ -34,7 +34,6 @@
     <string name="action_using">Using</string>
     <string name="action_sync">Sync</string>
     <string name="action_sync_now">Sync now</string>
-    <string name="action_show_less">Show less</string>
     <string name="action_save_prompt">Save prompt</string>
 
     <!-- Setup -->
@@ -133,7 +132,6 @@
     <string name="stt_local_why">Why?</string>
     <string name="stt_local_title">On-device speech</string>
     <string name="stt_local_body">“Local” transcribes on this phone without an internet connection. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
-    <string name="stt_pack_dest">Pack dir:\n%1$s</string>
     <string name="stt_models_title">On-device models</string>
     <string name="stt_models_sub">Download a model and tap Use. “Local” will use that model to transcribe your dictations.</string>
     <string name="stt_using_model">Model: %1$s</string>
@@ -141,32 +139,29 @@
     <string name="stt_lang_single">%1$s only</string>
     <string name="stt_dict_badge">✓ Dictionary</string>
     <string name="stt_small_cost_warn">Needs ~1GB free RAM; speed varies by phone — measured speed appears after the first run. Whisper Base stays the default.</string>
-    <string name="stt_speed_measured">%1$.1f× realtime on this phone</string>
-    <string name="stt_speed_unmeasured">Speed varies by phone — measured after the first run</string>
-    <string name="stt_ram_gate">Requires flagship: %1$d MB+ total RAM (this phone: %2$d MB)</string>
-    <string name="stt_ram_gate_unknown">Requires flagship: %1$d MB+ total RAM (this phone: unknown)</string>
-    <string name="stt_lang_follows">Follows Capture language (%1$s)</string>
-    <string name="stt_lang_fixed">Fixed language: %1$s</string>
+    <string name="stt_speed_measured">This phone transcribes %1$.1f min of audio per minute.</string>
+    <string name="stt_ram_gate">Requires a high-end phone with at least %1$d MB of memory. This phone has %2$d MB.</string>
+    <string name="stt_ram_gate_unknown">Requires a high-end phone with at least %1$d MB of memory.</string>
     <string name="llm_ram_need">Needs %1$d MB RAM</string>
-    <string name="llm_ram_warn">May fail on low-RAM phones — the 1B model is the safe pick.</string>
+    <string name="llm_ram_warn">This model may not work on phones with little memory.</string>
     <string name="local_delete_title">Delete downloaded model?</string>
     <string name="local_delete_body">Removes %1$s from this device. You can re-download it later.</string>
     <string name="local_deleted">Model files deleted.</string>
     <string name="local_downloading_mb">Downloading %1$s · %2$d / %3$d MB</string>
-    <string name="local_pack_present">Pack: present and ready.</string>
-    <string name="local_pack_missing">Pack: missing.</string>
-    <string name="local_pack_mismatch">Pack: present but SHA mismatch — re-download.</string>
-    <string name="local_enable_blocked">Local stays off: no verified model pack — download it first.</string>
+    <string name="local_pack_present">Downloaded and ready to use</string>
+    <string name="local_pack_missing">Not downloaded</string>
+    <string name="local_pack_mismatch">The downloaded file is damaged. Download it again.</string>
+    <string name="local_enable_blocked">“Local” stays off until you download a model.</string>
     <string name="local_download">Download model</string>
     <string name="local_resume">Resume</string>
     <string name="local_downloading">Downloading %1$s…</string>
-    <string name="local_downloaded">Downloaded %1$s — pack verified.</string>
+    <string name="local_downloaded">%1$s is downloaded and ready to use.</string>
     <string name="local_download_failed">Download failed: %1$s</string>
-    <string name="local_checking">Checking pack…</string>
+    <string name="local_checking">Checking downloaded file…</string>
     <string name="llm_wait_wifi">Waiting for Wi-Fi — connect to unmetered Wi-Fi and the download starts on its own.</string>
     <string name="llm_wait_offline">Waiting for a network connection…</string>
     <string name="llm_use_metered">Use mobile data (%1$s MB)</string>
-    <string name="keep_label">Keep loaded:</string>
+    <string name="keep_label">Keep model in memory</string>
     <string name="keep_immediate">Unload immediately</string>
     <string name="keep_1min">1 minute</string>
     <string name="keep_10min">10 minutes</string>
@@ -187,14 +182,13 @@
     <string name="local_selected_needs_download">%1$s is selected. Download it to use it on this phone. Until then, MyWhisper will use your other providers.</string>
     <string name="local_deleted_active">Deleted %1$s — switched to %2$s.</string>
     <string name="local_deleted_active_none">%1$s deleted. There are no models left on this phone, so MyWhisper will use your other providers.</string>
-    <string name="llm_no_pin">No SHA pinned for this model yet — download disabled until a hash is pinned.</string>
+    <string name="llm_no_pin">This model isn\'t available to download yet.</string>
     <string name="llm_pack_dest">Model file:\n%1$s</string>
-    <string name="stt_add">Add service</string>
+    <string name="stt_add">Add speech provider</string>
     <string name="stt_selfhosted_compat">Self-hosted means any OpenAI-compatible speech endpoint, including the server bundled with MyWhisper desktop (same transcriptions protocol).</string>
     <string name="stt_capture">Capture</string>
     <string name="stt_language">Language</string>
-    <string name="stt_vad">Voice activity trim</string>
-    <string name="stt_vad_gate">VAD gate: %1$.2f</string>
+    <string name="stt_vad">Trim silence</string>
     <string name="stt_delay">Extra listening delay</string>
     <string name="stt_delay_sub">Keeps recording briefly after release so final sounds aren\'t cut.</string>
     <string name="stt_delay_off">Off</string>
@@ -214,22 +208,19 @@
     <string name="stt_dialog_title">Speech service</string>
 
     <!-- Cleanup -->
-    <string name="cleanup_title">Cleanup</string>
-    <string name="cleanup_enable">Polish transcripts with an LLM</string>
-    <string name="cleanup_default_state">Using the built-in default prompt.</string>
-    <string name="cleanup_custom_state">Using your customized prompt.</string>
+    <string name="cleanup_enable">Clean up dictations</string>
+    <string name="cleanup_default_state">Using the default instructions.</string>
+    <string name="cleanup_custom_state">Using your custom instructions.</string>
     <string name="cleanup_show_all">Show all %1$d lines</string>
-    <string name="cleanup_customize">Customize</string>
-    <string name="cleanup_edit">Edit</string>
-    <string name="cleanup_reset">Reset to default</string>
-    <string name="cleanup_dialog_title">Cleanup prompt</string>
-    <string name="cleanup_dialog_note">Saved as your custom prompt. Reset returns to the built-in default.</string>
-    <string name="cleanup_models">Models (tried in order, first answer wins)</string>
-    <string name="cleanup_models_sub">If the first enabled model fails or returns nothing, the next one is tried. Local on-device cleanup is experimental and off by default — without its verified model file the entry is skipped.</string>
+    <string name="cleanup_reset">Reset</string>
+    <string name="cleanup_dialog_title">Edit cleanup instructions</string>
+    <string name="cleanup_dialog_note">Your changes are saved as custom instructions. Choose Reset to restore the default instructions.</string>
+    <string name="cleanup_models">Cleanup providers</string>
+    <string name="cleanup_models_sub">MyWhisper tries providers from top to bottom, skipping any that fail or return no text. “Local” runs on this phone, is experimental and requires a downloaded model.</string>
     <string name="cleanup_local_summary">Local · experimental</string>
     <string name="cleanup_local_title">Local language model</string>
     <string name="cleanup_local_body">“Local” cleans up text on this phone. It\'s experimental and off by default. If you haven\'t downloaded a model, MyWhisper skips to the next provider.</string>
-    <string name="cleanup_add">Add model</string>
+    <string name="cleanup_add">Add cleanup provider</string>
     <string name="llm_kind">Kind</string>
     <string name="llm_local_note">“Local” is experimental and off by default. Once you\'ve downloaded a model, turn it on in the provider list.</string>
     <string name="llm_url">URL</string>
@@ -375,11 +366,11 @@
     <string name="notif_pref_sync_sub">Show activity while a sync round runs.</string>
     <string name="notif_pref_sync_ongoing">Pinned sync status</string>
     <string name="notif_pref_sync_ongoing_sub">Keep the sync notification pinned while sync runs.</string>
-    <string name="local_need_full">On-device models need an arm64 phone. This device can\'t run them, so speech and cleanup use your server providers.</string>
+    <string name="local_need_full">This phone\'s processor can\'t run models on the device. Use a cloud provider or your own server.</string>
     <string name="local_singleton_blocked">Only one Local entry is allowed — it already exists. Close this and use the existing Local entry.</string>
     <string name="local_name_locked">Local entries always use the name “Local”.</string>
     <string name="local_show_existing">Show existing</string>
-    <string name="local_arm64_note">The first download also fetches the on-device AI runtime (~17MB, once). It runs on the GPU when that is faster on this phone, otherwise on the CPU.</string>
+    <string name="local_arm64_note">The first download also includes the engine that runs models on your phone (about 17 MB, downloaded once). It uses the graphics chip when that\'s faster and the processor otherwise.</string>
     <string name="local_state_enabled">enabled</string>
     <string name="local_state_disabled">disabled</string>
     <string name="llm_local_models_title">On-device models</string>
@@ -388,7 +379,7 @@
     <string name="llm_selftest_unavailable">Local test isn\'t available in this build — no on-device test bridge yet.</string>
     <string name="llm_selftest_running">Testing local model…</string>
     <string name="llm_selftest_pass">Works · %1$d ms · %2$s</string>
-    <string name="llm_selftest_fail">FAIL · %1$d ms · %2$s</string>
+    <string name="llm_selftest_fail">Test failed · %1$d ms · %2$s</string>
     <!-- Provider tests: ONE pattern for every chain row (STT + LLM, local + remote) -->
     <string name="provider_test_run">Test</string>
     <string name="provider_test_testing">Testing…</string>
@@ -516,7 +507,6 @@
     <string name="ux_quiet_notifications_help">To bring the button back quickly after a pause, allow notifications and keep “Floating button controls” on. For fewer notifications, turn off “Dictation and sync status”.</string>
     <string name="ux_notification_choices">Choose notifications</string>
     <string name="ux_status_options_help">Options below affect visible status notifications only. Keep Background service status enabled to see them.</string>
-    <string name="ux_read_prompt">Read full instructions</string>
     <string name="ux_notifications_intro">Choose whether to keep a shortcut to bring back the paused button or hide persistent notifications.</string>
     <string name="ux_resume_shortcut_title">Resume from a notification</string>
     <string name="ux_resume_shortcut_help">Optional: allow notifications to bring the floating button back without opening MyWhisper.</string>
@@ -649,7 +639,7 @@
     <string name="local_need_build">This build can’t download the on-device runtime. Install an official MyWhisper build to use on-device models.</string>
     <string name="diag_intro">Technical details about this app and device. Share them when you report a problem.</string>
     <string name="diag_share">Share</string>
-    <string name="stt_advanced_sub">Silence trimming and noise gate</string>
+    <string name="stt_advanced_sub">Silence trimming and minimum speech volume</string>
     <string name="stt_vad_help">Cut silence at the start and end of each recording</string>
     <string name="err_mic_revoked">MyWhisper can’t use the microphone anymore. Open MyWhisper to allow it again.</string>
     <string name="onb_try_point_1">Tap it to start, tap again to finish.</string>
@@ -664,7 +654,7 @@
     <string name="lang_names_locale">en</string>
     <string name="lang_auto">Auto-detect (any language)</string>
     <string name="stt_needs_free_ram">Needs ~%1$s free RAM</string>
-    <string name="cleanup_prompt_load_failed">Couldn\u2019t load the built-in prompt.</string>
+    <string name="cleanup_prompt_load_failed">Couldn\'t load the default instructions.</string>
     <string name="sync_syncing">syncing…</string>
     <string name="sync_waiting_title">Waiting for response (%1$d)</string>
     <string name="sync_waiting_sub">You sent a pairing request. Accept it on the other device; no action needed here except cancel.</string>
@@ -708,4 +698,8 @@
     <string name="float_set_up">Set up</string>
     <string name="float_retry_copied">Text copied. Paste it wherever you need it.</string>
     <string name="onb_later">Set up later</string>
+    <string name="cleanup_enable_help">After transcription, AI can fix punctuation and remove filler words.</string>
+    <string name="cleanup_instructions">Instructions for the AI</string>
+    <string name="stt_vad_gate_label">Minimum speech volume</string>
+    <string name="stt_vad_gate_help">A higher setting filters out more background noise but may cut off quiet speech.</string>
 </resources>
