@@ -358,7 +358,7 @@ fn outcome_text(r: &crate::provider_test::TestResult) -> String {
     }
 }
 
-fn data_dir(state: &AppState) -> std::path::PathBuf {
+pub(crate) fn data_dir(state: &AppState) -> std::path::PathBuf {
     state
         .db_path
         .parent()

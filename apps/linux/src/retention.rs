@@ -15,6 +15,7 @@ static WAKE: OnceLock<SyncSender<()>> = OnceLock::new();
 /// Apply both retention windows once. Audio retention covers whatever
 /// the vault holds, even after the keep-audio switch was turned off.
 pub(crate) fn apply(store: &crate::store::Store, data_dir: &Path) {
+    crate::audio::purge_deleted_audio(data_dir, Duration::from_secs(60));
     let privacy = store.load_settings().privacy;
     if privacy.audio_retention_days > 0 {
         let n = crate::audio::purge_old_audio(data_dir, privacy.audio_retention_days);

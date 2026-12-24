@@ -359,9 +359,26 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     .expect("raw-only search match");
                 let dictations = || state.store.load_history(100, false).unwrap();
                 let before = dictations();
+                let vault =
+                    mywhisper::audio::audio_vault_dir(state.db_path.parent().expect("data folder"));
+                std::fs::create_dir_all(&vault).unwrap();
+                for entry in &before {
+                    std::fs::write(
+                        vault.join(format!("{}.wav", entry.uuid)),
+                        entry.uuid.as_bytes(),
+                    )
+                    .unwrap();
+                }
+                let recorded = |entries: &[mywhisper::settings::HistoryEntry]| {
+                    entries
+                        .iter()
+                        .filter(|e| vault.join(format!("{}.wav", e.uuid)).exists())
+                        .count()
+                };
                 more.popup();
                 button_in(&more.popover().expect("menu"), "home.delete").emit_clicked();
                 assert_eq!(dictations().len(), before.len() - 1);
+                assert_eq!(recorded(&before), before.len() - 1);
                 button_in(&root, "action.undo").emit_clicked();
                 let texts = |entries: &[mywhisper::settings::HistoryEntry]| {
                     let mut texts: Vec<_> = entries.iter().map(|e| e.text.clone()).collect();
@@ -369,6 +386,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     texts
                 };
                 assert_eq!(texts(&dictations()), texts(&before));
+                assert_eq!(recorded(&dictations()), before.len());
                 // The list was built again, so this is another button.
                 let more = descendants(&root)
                     .into_iter()
