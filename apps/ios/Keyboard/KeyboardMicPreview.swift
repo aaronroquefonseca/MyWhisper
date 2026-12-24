@@ -770,7 +770,7 @@ final class KeyboardWebMic: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNa
     private var stopped: (() -> Void)?
     private var stopCount = 0
     private var webView: WKWebView?
-    private var ready = false
+    private(set) var ready = false
     private var wanted = false
     private var heartbeat: Timer?
 
