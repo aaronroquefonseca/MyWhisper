@@ -79,7 +79,9 @@ pub enum MicSelection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CopyBackend {
+    /// `wl-copy` on Wayland, `xclip` on X11.
     #[default]
+    Auto,
     WlCopy,
     /// X11 selection (X11 sessions; XWayland bridges it on Wayland).
     Xclip,
@@ -99,7 +101,9 @@ fn default_spec_overlap() -> f32 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PasteBackend {
+    /// The first tool that works in this session.
     #[default]
+    Auto,
     Wtype,
     Ydotool,
     /// X11 XTEST (X11 sessions, or XWayland windows only).
@@ -182,9 +186,9 @@ impl Default for Preferences {
             pause_media_on_dictation: false,
             auto_paste: true,
             keep_transcription_in_clipboard: false,
-            copy_backend: CopyBackend::WlCopy,
+            copy_backend: CopyBackend::Auto,
             hide_from_history: true,
-            paste_backend: PasteBackend::Wtype,
+            paste_backend: PasteBackend::Auto,
             paste_combo: PasteCombo::CtrlShiftV,
             pill: PillPrefs::default(),
             ui_language: "system".to_string(),

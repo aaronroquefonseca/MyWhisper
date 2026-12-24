@@ -22,21 +22,31 @@ fn have(binary: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Dependency strings for the settings UI, per backend.
-pub fn copy_backend_deps(backend: CopyBackend) -> &'static str {
-    match backend {
-        CopyBackend::WlCopy => crate::i18n::tr("copy.wlcopy"),
-        CopyBackend::Xclip => "xclip (xclip package; X11 selection, no history hiding)",
+/// Whether this session is Wayland. XWayland alone does not count: X11
+/// tools reach only some windows there.
+fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
+}
+
+impl CopyBackend {
+    fn resolve(self, wayland: bool) -> Self {
+        match self {
+            Self::Auto if wayland => Self::WlCopy,
+            Self::Auto => Self::Xclip,
+            chosen => chosen,
+        }
     }
 }
 
-pub fn paste_backend_deps(backend: PasteBackend) -> &'static str {
-    match backend {
-        PasteBackend::Wtype => "wtype (wtype package; Wayland virtual-keyboard protocol)",
-        PasteBackend::Ydotool => {
-            "ydotool (ydotool package) + running ydotoold service + input group"
+impl PasteBackend {
+    /// What to try, in order. GNOME and KDE refuse `wtype`, which says so
+    /// before typing anything, so the next one can take over.
+    fn candidates(self, wayland: bool) -> Vec<Self> {
+        match self {
+            Self::Auto if wayland => vec![Self::Wtype, Self::Ydotool],
+            Self::Auto => vec![Self::Xdotool, Self::Ydotool],
+            chosen => vec![chosen],
         }
-        PasteBackend::Xdotool => "xdotool (xdotool package; X11 sessions or XWayland windows)",
     }
 }
 
@@ -52,10 +62,9 @@ pub struct BackendStatus {
 }
 
 pub fn probe() -> BackendStatus {
-    let socket = std::env::var("XDG_RUNTIME_DIR")
-        .map(|d| std::path::PathBuf::from(format!("{d}/.ydotool_socket")))
-        .map(|p| p.exists())
-        .unwrap_or(false);
+    let socket = std::env::var("YDOTOOL_SOCKET")
+        .or_else(|_| std::env::var("XDG_RUNTIME_DIR").map(|d| format!("{d}/.ydotool_socket")))
+        .is_ok_and(|path| std::path::Path::new(&path).exists());
     BackendStatus {
         wl_copy: have("wl-copy"),
         xclip: have("xclip"),
@@ -138,7 +147,9 @@ struct Snapshot {
 
 fn paste_type(run: Run, backend: CopyBackend, mime: &str) -> Option<Vec<u8>> {
     match backend {
-        CopyBackend::WlCopy => run("wl-paste", &["--no-newline", "--type", mime], None),
+        CopyBackend::Auto | CopyBackend::WlCopy => {
+            run("wl-paste", &["--no-newline", "--type", mime], None)
+        }
         CopyBackend::Xclip => run(
             "xclip",
             &["-selection", "clipboard", "-o", "-t", mime],
@@ -153,7 +164,7 @@ fn paste_type(run: Run, backend: CopyBackend, mime: &str) -> Option<Vec<u8>> {
 /// restore then clears instead of leaving the transcript behind.
 fn snapshot(run: Run, backend: CopyBackend) -> Option<Snapshot> {
     let listed = match backend {
-        CopyBackend::WlCopy => run("wl-paste", &["--list-types"], None),
+        CopyBackend::Auto | CopyBackend::WlCopy => run("wl-paste", &["--list-types"], None),
         CopyBackend::Xclip => run(
             "xclip",
             &["-selection", "clipboard", "-o", "-t", "TARGETS"],
@@ -220,21 +231,22 @@ fn set_clipboard(
 fn restore(run: Run, backend: CopyBackend, saved: Option<&Snapshot>) -> Result<(), String> {
     match (saved, backend) {
         (Some(s), _) => set_clipboard(run, backend, s.mime.as_deref(), &s.bytes, s.sensitive),
-        (None, CopyBackend::WlCopy) => run("wl-copy", &["--clear"], None).map(|_| ()),
         // xclip has no clear: own the selection with empty text instead.
         (None, CopyBackend::Xclip) => set_clipboard(run, backend, None, b"", false),
+        (None, _) => run("wl-copy", &["--clear"], None).map(|_| ()),
     }
 }
 
 /// Write text to the clipboard; Ok only once the backend owns it.
 pub fn copy_text(text: &str, hide_from_history: bool, backend: CopyBackend) -> Result<(), String> {
+    let backend = backend.resolve(wayland());
     set_clipboard(&mut exec, backend, None, text.as_bytes(), hide_from_history)
 }
 
 /// Inject the configured paste chord into the focused window.
 fn paste(run: Run, backend: PasteBackend, combo: PasteCombo) -> Result<(), String> {
     match backend {
-        PasteBackend::Wtype => {
+        PasteBackend::Auto | PasteBackend::Wtype => {
             let args: &[&str] = match combo {
                 PasteCombo::CtrlShiftV => &[
                     "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl",
@@ -284,7 +296,7 @@ fn paste(run: Run, backend: PasteBackend, combo: PasteCombo) -> Result<(), Strin
 ///
 /// PRIMARY is never written, so there is nothing to restore there.
 pub fn run_pipeline(text: &str, prefs: &Preferences) -> Result<(), &'static str> {
-    match deliver_with(&mut exec, text, prefs) {
+    match deliver_with(&mut exec, text, prefs, wayland()) {
         Ok(msg) => {
             eprintln!("[clipboard] {msg}");
             Ok(())
@@ -293,6 +305,20 @@ pub fn run_pipeline(text: &str, prefs: &Preferences) -> Result<(), &'static str>
             eprintln!("[clipboard] {e}");
             failure_tag(&e).map_or(Ok(()), Err)
         }
+    }
+}
+
+/// Paste for real into the focused window, whatever the switches say, and
+/// put the clipboard back. The error is for display.
+pub fn test_paste(text: &str, prefs: &Preferences) -> Result<(), String> {
+    let prefs = Preferences {
+        auto_paste: true,
+        keep_transcription_in_clipboard: false,
+        ..prefs.clone()
+    };
+    match deliver_with(&mut exec, text, &prefs, wayland()) {
+        Err(e) if failure_tag(&e).is_some() => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -311,12 +337,17 @@ fn failure_tag(error: &str) -> Option<&'static str> {
     }
 }
 
-fn deliver_with(run: Run, text: &str, prefs: &Preferences) -> Result<&'static str, String> {
+fn deliver_with(
+    run: Run,
+    text: &str,
+    prefs: &Preferences,
+    wayland: bool,
+) -> Result<&'static str, String> {
     if !prefs.auto_paste && !prefs.keep_transcription_in_clipboard {
         return Ok("nothing to do");
     }
     let borrowed = !prefs.keep_transcription_in_clipboard;
-    let backend = prefs.copy_backend;
+    let backend = prefs.copy_backend.resolve(wayland);
     let saved = if borrowed {
         snapshot(run, backend)
     } else {
@@ -339,9 +370,25 @@ fn deliver_with(run: Run, text: &str, prefs: &Preferences) -> Result<&'static st
     // Let the hotkey release settle so its modifiers don't leak into
     // the injected chord.
     std::thread::sleep(Duration::from_millis(120));
-    paste(run, prefs.paste_backend, prefs.paste_combo)
-        .map_err(|e| format!("{PASTE_FAILED}: {e} (text stays in clipboard)"))?;
-    eprintln!("[clipboard] pasted via {:?}", prefs.paste_backend);
+    let mut errors = Vec::new();
+    let pasted = prefs
+        .paste_backend
+        .candidates(wayland)
+        .into_iter()
+        .find(|tool| match paste(run, *tool, prefs.paste_combo) {
+            Ok(()) => true,
+            Err(e) => {
+                errors.push(e);
+                false
+            }
+        });
+    let Some(tool) = pasted else {
+        let errors = errors.join(", ");
+        return Err(format!(
+            "{PASTE_FAILED}: {errors} (text stays in clipboard)"
+        ));
+    };
+    eprintln!("[clipboard] pasted via {tool:?}");
     if !borrowed {
         return Ok("transcription kept in clipboard");
     }
@@ -351,8 +398,8 @@ fn deliver_with(run: Run, text: &str, prefs: &Preferences) -> Result<&'static st
     // Restore only while we still own the clipboard: a newer copy wins.
     // shortcut: check-then-set, a copy inside that window is overwritten.
     let own_type = match backend {
-        CopyBackend::WlCopy => "text/plain",
         CopyBackend::Xclip => "UTF8_STRING",
+        _ => "text/plain",
     };
     if paste_type(run, backend, own_type).as_deref() != Some(text.as_bytes()) {
         return Ok("clipboard changed since paste; not restoring");
@@ -364,15 +411,6 @@ fn deliver_with(run: Run, text: &str, prefs: &Preferences) -> Result<&'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backend_dep_strings_present() {
-        assert!(copy_backend_deps(CopyBackend::WlCopy).contains("wl-copy"));
-        assert!(copy_backend_deps(CopyBackend::Xclip).contains("xclip"));
-        assert!(paste_backend_deps(PasteBackend::Wtype).contains("wtype"));
-        assert!(paste_backend_deps(PasteBackend::Ydotool).contains("ydotool"));
-        assert!(paste_backend_deps(PasteBackend::Xdotool).contains("xdotool"));
-    }
 
     /// In-memory clipboard standing in for wl-copy/wl-paste/wtype.
     #[derive(Default)]
@@ -454,7 +492,7 @@ mod tests {
         }
 
         fn deliver(&mut self, prefs: &Preferences) -> Result<&'static str, String> {
-            deliver_with(&mut |p, a, s| self.run(p, a, s), "dictated", prefs)
+            deliver_with(&mut |p, a, s| self.run(p, a, s), "dictated", prefs, true)
         }
 
         fn pasted(&self) -> bool {
@@ -487,11 +525,41 @@ mod tests {
     fn failed_paste_reports_error() {
         let mut fake = Fake::holding(&["text/plain"], b"old");
         fake.fail = Some("wtype");
+        let prefs = Preferences {
+            paste_backend: PasteBackend::Wtype,
+            ..borrowed(true)
+        };
         assert!(
-            fake.deliver(&borrowed(true))
+            fake.deliver(&prefs)
                 .unwrap_err()
                 .starts_with("paste failed")
         );
+        // A tool the user chose is the only one tried.
+        assert!(!fake.calls.iter().any(|c| c.starts_with("ydotool")));
+    }
+
+    #[test]
+    fn automatic_tools_follow_the_session_and_fall_back() {
+        let tools = |fake: &Fake| -> Vec<String> {
+            fake.calls
+                .iter()
+                .map(|call| call.split(' ').next().unwrap().to_string())
+                .filter(|tool| !tool.starts_with("wl-") && tool != "xclip")
+                .collect()
+        };
+        let auto = borrowed(true);
+        // GNOME and KDE refuse wtype.
+        let mut wayland = Fake {
+            fail: Some("wtype"),
+            ..Fake::default()
+        };
+        assert!(wayland.deliver(&auto).is_ok());
+        assert_eq!(tools(&wayland), ["wtype", "ydotool"]);
+        let mut x11 = Fake::default();
+        deliver_with(&mut |p, a, s| x11.run(p, a, s), "dictated", &auto, false).unwrap();
+        assert_eq!(tools(&x11), ["xdotool"]);
+        assert!(x11.calls.iter().any(|call| call.starts_with("xclip")));
+        assert!(!x11.calls.iter().any(|call| call.starts_with("wl-")));
     }
 
     #[test]
