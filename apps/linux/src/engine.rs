@@ -14,6 +14,8 @@
 //! - Whatever turned a model off on purpose (Stop, being idle, a
 //!   failure) is remembered in `resting`, so [`tidy`](Engine::tidy) does
 //!   not bring it back by itself.
+//! - A model that fell back to the processor returns to the graphics card
+//!   after a while without use, at a growing distance if that fails.
 
 mod library;
 mod worker;
@@ -45,6 +47,8 @@ const STUCK: &str = "the speech engine took too long";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// On top of [`Duration`] of the audio itself, twice.
 const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+/// Before a failed graphics card is tried again; doubles each time.
+const CARD_REST: Duration = Duration::from_secs(600);
 
 /// What to run: replacing any part of it needs a new process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +98,12 @@ struct State {
     spec: Option<Spec>,
     worker: Option<Arc<Worker>>,
     device: Option<String>,
+    /// The card held this model at least once.
+    card_seen: bool,
+    /// Falls back to the processor since the card last did its work.
+    card_failures: u32,
+    /// When to try the card again after those.
+    card_retry: Instant,
     used: Instant,
     /// Model to leave off until something asks for it.
     resting: Option<Spec>,
@@ -203,6 +213,21 @@ impl State {
         self.worker.as_ref().is_some_and(|w| Arc::ptr_eq(w, worker))
     }
 
+    fn on_processor(&self) -> bool {
+        self.device
+            .as_deref()
+            .is_some_and(|device| device.eq_ignore_ascii_case("cpu"))
+    }
+
+    /// Fell back to the processor, the card had time to recover, and
+    /// nobody needs the model at the moment.
+    fn card_is_due(&self) -> bool {
+        self.card_failures > 0
+            && self.on_processor()
+            && self.card_retry <= Instant::now()
+            && self.used.elapsed() >= CARD_REST
+    }
+
     fn unload(&mut self) {
         self.device = None;
         if let Some(worker) = self.worker.take() {
@@ -236,6 +261,9 @@ impl Engine {
                 spec: None,
                 worker: None,
                 device: None,
+                card_seen: false,
+                card_failures: 0,
+                card_retry: Instant::now(),
                 used: Instant::now(),
                 resting: None,
                 streams: 0,
@@ -302,14 +330,15 @@ impl Engine {
     }
 
     /// Bring the engine in line with the settings while nothing uses it:
-    /// unload a model that is idle or no longer `wanted`, and with `warm`
-    /// load the wanted one ahead of time.
+    /// unload a model that is idle, no longer `wanted` or due to return to
+    /// the graphics card, and with `warm` load the wanted one ahead of time.
     pub fn tidy(&self, wanted: Option<&Spec>, warm: bool, idle: Option<Duration>) {
         let Ok(_changing) = self.changing.try_lock() else {
             return;
         };
-        let ticket = {
+        let (ticket, unused_since) = {
             let mut state = lock(&self.state);
+            let mut unused_since = None;
             if let Some(worker) = state.worker.clone() {
                 if worker.jobs.load(Ordering::SeqCst) > 0 {
                     return;
@@ -317,16 +346,19 @@ impl Engine {
                 let expired = idle.is_some_and(|limit| state.used.elapsed() >= limit);
                 if !worker.alive() {
                     self.fail(&mut state, "the speech engine closed unexpectedly");
-                } else if expired || state.spec.as_ref() != wanted {
+                } else if expired || state.spec.as_ref() != wanted || state.card_is_due() {
                     if expired {
                         state.resting = state.spec.clone();
+                    } else if state.spec.as_ref() == wanted {
+                        unused_since = Some(state.used);
                     }
                     self.enter(&mut state, Phase::Stopping);
                     state.unload();
                     self.enter(&mut state, Phase::Off);
                 }
             }
-            if !warm {
+            // A model that only tries the card again was loaded already.
+            if !warm && unused_since.is_none() {
                 // Turning it back on is a new request to start.
                 state.resting = None;
                 return;
@@ -334,12 +366,16 @@ impl Engine {
             if state.worker.is_some() || state.resting.as_ref() == wanted {
                 return;
             }
-            self.ticket()
+            (self.ticket(), unused_since)
         };
         if let Some(spec) = wanted
             && let Err(e) = self.load(spec, ticket, false)
         {
             eprintln!("[engine] {}: {e}", spec.id);
+        }
+        if let Some(used) = unused_since {
+            // Trying the card again is not use of the model.
+            lock(&self.state).used = used;
         }
     }
 
@@ -360,6 +396,7 @@ impl Engine {
             if state.spec.as_ref() == Some(spec)
                 && let Some(worker) = &state.worker
                 && worker.alive()
+                && (!processor || state.on_processor())
             {
                 return Ok(self.job(&state, worker));
             }
@@ -398,6 +435,10 @@ impl Engine {
                 if self.ticket() != ticket {
                     return Err(STOPPED.to_string());
                 }
+                if state.spec.as_ref() != Some(spec) {
+                    state.card_seen = false;
+                    state.card_failures = 0;
+                }
                 state.spec = Some(spec.clone());
                 match Worker::spawn((self.command)(), cpu_only) {
                     Ok(worker) => {
@@ -425,6 +466,17 @@ impl Engine {
                 Ok(Reply::Loaded { device }) => {
                     eprintln!("[engine] {} ready on {device}", spec.id);
                     state.device = Some(device);
+                    // Loading on the card proves little: it can still fail
+                    // at work, so only `worked` clears the count.
+                    if !state.on_processor() {
+                        state.card_seen = true;
+                    } else if !spec.cpu_only
+                        && (cpu_only || state.card_seen || state.card_failures > 0)
+                    {
+                        state.card_retry =
+                            Instant::now() + CARD_REST * (1 << state.card_failures.min(6));
+                        state.card_failures += 1;
+                    }
                     state.resting = None;
                     state.used = Instant::now();
                     state.phase = Phase::Ready;
@@ -442,6 +494,14 @@ impl Engine {
         }
         self.fail(&mut state, &error);
         Err(error)
+    }
+
+    /// `worker` answered with `text`. Nothing heard proves nothing.
+    fn worked(&self, worker: &Arc<Worker>, text: &Text) {
+        let mut state = lock(&self.state);
+        if !text.text.is_empty() && state.is_current(worker) && !state.on_processor() {
+            state.card_failures = 0;
+        }
     }
 
     /// `worker` stopped answering. False when it was replaced or stopped
@@ -472,12 +532,12 @@ impl Engine {
         let mut losses = 0;
         loop {
             let job = self.acquire(spec, ticket, losses == 2)?;
-            let on_card = !lock(&self.state)
-                .device
-                .as_deref()
-                .is_some_and(|device| device.eq_ignore_ascii_case("cpu"));
+            let on_card = !lock(&self.state).on_processor();
             match job.worker.text(&request, audio) {
-                Ok(text) => return Ok(text),
+                Ok(text) => {
+                    self.worked(&job.worker, &text);
+                    return Ok(text);
+                }
                 Err(Fault::Refused(e)) => return Err(e),
                 Err(Fault::Lost(e)) if self.lost(&job.worker, &e) => {
                     // A graphics card may work again in a new process;
@@ -522,7 +582,10 @@ pub struct Stream<'a> {
 impl Stream<'_> {
     fn ask(&self, request: &Request, audio: &[f32]) -> Result<String, String> {
         match self.job.worker.text(request, audio) {
-            Ok(text) => Ok(text.text),
+            Ok(text) => {
+                self.job.engine.worked(&self.job.worker, &text);
+                Ok(text.text)
+            }
             Err(Fault::Refused(e)) => Err(e),
             Err(Fault::Lost(e)) if self.job.engine.lost(&self.job.worker, &e) => Err(e),
             Err(Fault::Lost(_)) => Err(STOPPED.to_string()),
