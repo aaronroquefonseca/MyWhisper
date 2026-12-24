@@ -35,7 +35,8 @@ language, [request it](https://github.com/aaronroquefonseca/MyWhisper/issues).
 
 On Arch, sign in to the GitHub CLI and run
 `./apps/linux/packaging/arch/update.sh` from a clone of this repo.
-The Nix flake is `github:aaronroquefonseca/MyWhisper?dir=apps/linux/packaging/nixos`.
+On NixOS, add the flake `github:aaronroquefonseca/MyWhisper` and
+[enable its module](apps/linux/README.md#install).
 
 MyWhisper isn't on Google Play or the App Store.
 

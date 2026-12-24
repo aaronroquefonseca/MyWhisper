@@ -138,22 +138,19 @@ The script downloads the tarball, bumps the PKGBUILD, runs
 systemctl --user enable --now mywhisper.service
 ```
 
-NixOS — flake input (HTTPS + token, no SSH needed):
+NixOS, as a flake input:
 
 ```nix
-mywhisper.url = "github:aaronroquefonseca/MyWhisper?dir=apps/linux/packaging/nixos";
-```
-
-SSH alternative:
-
-```nix
-mywhisper.url = "git+ssh://git@github.com/aaronroquefonseca/MyWhisper?dir=apps/linux/packaging/nixos";
+mywhisper.url = "github:aaronroquefonseca/MyWhisper";
 ```
 
 ```nix
 imports = [ mywhisper.nixosModules.default ];
 services.mywhisper.enable = true;
 ```
+
+To look at the app without installing it, run
+`nix run github:aaronroquefonseca/MyWhisper`.
 
 ## Build
 
