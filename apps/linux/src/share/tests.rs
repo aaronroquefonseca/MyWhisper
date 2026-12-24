@@ -11,7 +11,7 @@ fn settings(network: bool) -> SharingSettings {
         enabled: true,
         network,
         port: free_port(),
-        password: "correct horse".into(),
+        password: "contraseña buena".into(),
     }
 }
 
@@ -70,12 +70,13 @@ fn the_network_needs_the_password() {
     for path in ["/v1/audio/transcriptions", "/inference"] {
         let url = format!("{base}{path}");
         let status = |request: reqwest::blocking::RequestBuilder| request.send().unwrap().status();
-        assert_eq!(status(upload(&url, one_second())), 401);
+        // Also when the upload is far larger than what a socket holds.
+        assert_eq!(status(upload(&url, vec![0; 20_000_000])), 401);
         assert_eq!(status(upload(&url, one_second()).bearer_auth("wrong")), 401);
         assert!(seen.try_recv().is_err(), "nothing reached the model");
 
         let answer = upload(&url, one_second())
-            .bearer_auth("correct horse")
+            .bearer_auth("contraseña buena")
             .send()
             .unwrap();
         assert_eq!(answer.status(), 200);
@@ -89,7 +90,7 @@ fn the_network_needs_the_password() {
     let get = |path: &str| {
         client()
             .get(format!("{base}{path}"))
-            .bearer_auth("correct horse")
+            .bearer_auth("contraseña buena")
             .send()
             .unwrap()
             .status()
@@ -98,7 +99,11 @@ fn the_network_needs_the_password() {
     assert_eq!(get("/"), 404);
     let noise = upload(&format!("{base}/inference"), b"not a sound".to_vec());
     assert_eq!(
-        noise.bearer_auth("correct horse").send().unwrap().status(),
+        noise
+            .bearer_auth("contraseña buena")
+            .send()
+            .unwrap()
+            .status(),
         400
     );
 

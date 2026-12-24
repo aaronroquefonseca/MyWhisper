@@ -194,21 +194,28 @@ fn refuse(status: StatusCode, message: &str) -> Reply {
 }
 
 fn admitted(request: &Request<Incoming>, password: Option<&[u8; 32]>) -> bool {
-    let header = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+    // Bytes, not text: passwords can have accents.
+    let header = |name| request.headers().get(name).map(|value| value.as_bytes());
     let Some(password) = password else {
         // This computer only: keep web pages in its browser out.
         return header(header::ORIGIN).is_none();
     };
     header(header::AUTHORIZATION)
-        .and_then(|value| value.split_once(' '))
-        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .and_then(|value| value.split_at_checked(7))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case(b"bearer "))
         // Comparing hashes tells nothing about the password by its timing.
-        .is_some_and(|(_, given)| Sha256::digest(given.trim())[..] == password[..])
+        .is_some_and(|(_, given)| Sha256::digest(given.trim_ascii())[..] == password[..])
 }
 
 async fn answer(request: Request<Incoming>, shared: &Shared) -> Reply {
     if !admitted(&request, shared.password.as_ref()) {
         tokio::time::sleep(REFUSAL_DELAY).await;
+        // Most apps read the answer only after they sent everything.
+        let mut body = request.into_body();
+        let _ = tokio::time::timeout(HEAD_TIMEOUT, async {
+            while let Some(Ok(_)) = body.frame().await {}
+        })
+        .await;
         return refuse(StatusCode::UNAUTHORIZED, "wrong or missing password");
     }
     match (request.method(), request.uri().path()) {
@@ -404,7 +411,7 @@ pub fn spawn_watcher(db_path: PathBuf, state_dir: &Path) {
     let status_file = state_dir.join(STATUS_FILE);
     let publish = move |status: Status| {
         if let Ok(json) = serde_json::to_vec(&status) {
-            let _ = std::fs::write(&status_file, json);
+            crate::engine::write_status(&status_file, &json);
         }
     };
     let data_dir = db_path.parent().map(Path::to_path_buf).unwrap_or_default();
