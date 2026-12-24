@@ -169,8 +169,8 @@ pub(crate) struct History {
     scroll: glib::WeakRef<gtk4::ScrolledWindow>,
     scroller: Rc<Scroller>,
     days: RefCell<Vec<Day>>,
-    /// What the rows on screen were built for.
-    shown: RefCell<(String, bool)>,
+    /// What the rows on screen were built for: search, canceled, compact.
+    shown: RefCell<(String, bool, bool)>,
     compact: Cell<bool>,
     /// The adjustment is being changed from here.
     busy: Cell<bool>,
@@ -179,6 +179,10 @@ pub(crate) struct History {
     sample: GtkBox,
     /// The list width the waiting days were measured for.
     measured: Cell<i32>,
+    /// The day being read, see `anchor`, and the width and places it was
+    /// noted with: a resize must not lead to another day.
+    reading: Cell<Option<(i64, f64, f64)>>,
+    noted_with: Cell<(i32, f64, f64)>,
     /// Told which day is at the top of the list.
     on_day: RefCell<Option<DayListener>>,
 }
@@ -209,6 +213,8 @@ impl History {
             settling: Default::default(),
             sample,
             measured: Default::default(),
+            reading: Default::default(),
+            noted_with: Default::default(),
             on_day: Default::default(),
         });
         let adjustment = scroll.vadjustment();
@@ -265,7 +271,6 @@ impl History {
     /// Day names go above the entries instead of beside them.
     pub fn set_compact(self: &Rc<Self>, compact: bool) {
         if self.compact.replace(compact) != compact {
-            self.clear();
             if let Some(sample) = self.sample.first_child() {
                 self.sample.remove(&sample);
             }
@@ -274,6 +279,10 @@ impl History {
     }
 
     fn clear(&self) {
+        // GTK would give the focus to another entry, and scroll there.
+        if self.list.focus_child().is_some() {
+            self.scroller.area.grab_focus();
+        }
         self.days.borrow_mut().clear();
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
@@ -379,15 +388,32 @@ impl History {
         })
     }
 
+    /// The day, or the one that takes its place when it is not in the list.
+    fn day_at_or_before(&self, day: i64) -> Option<usize> {
+        let days = self.days.borrow();
+        days.iter()
+            .position(|shown| shown.day <= day)
+            .or(days.len().checked_sub(1))
+    }
+
     /// Heights changed: what was at the top of the screen goes back there.
     fn restore(&self, anchor: Option<(i64, f64, f64)>, place: impl Fn(f64, f64, f64) -> f64) {
         let (Some(adjustment), Some((key, y, height))) = (self.adjustment(), anchor) else {
             return;
         };
-        let n = self.days.borrow().iter().position(|day| day.day == key);
-        let Some(n) = n else { return };
-        let now = self.height(&self.days.borrow()[n]);
-        let value = self.value_for(self.first_entry_of(n)) + place(y, height, now);
+        let Some(n) = self.day_at_or_before(key) else {
+            return;
+        };
+        let (day, now) = {
+            let days = self.days.borrow();
+            (days[n].day, self.height(&days[n]))
+        };
+        let into = if day == key {
+            place(y, height, now)
+        } else {
+            0.0
+        };
+        let value = self.value_for(self.first_entry_of(n)) + into;
         // Less than a pixel is rounding, and would stop a running animation.
         if (value - adjustment.value()).abs() >= 1.0 {
             self.set_value(&adjustment, value);
@@ -403,6 +429,7 @@ impl History {
             return;
         };
         self.busy.set(true);
+        self.reading.set(None);
         let first = self.day_of(entry).unwrap_or(0);
         let mut height = 0.0;
         let days = self.days.borrow().len();
@@ -502,7 +529,16 @@ impl History {
             self.measure_soon();
         }
         self.busy.set(true);
+        let places = (self.list.width(), self.list_top(), self.covered());
+        if self.noted_with.replace(places) != places {
+            // A name held far down keeps its day as high as it was.
+            for day in self.days.borrow().iter() {
+                day.heading.set_margin_top(0);
+            }
+            self.restore(self.reading.get(), |y, old, new| y / old * new);
+        }
         self.build_near(&adjustment);
+        self.reading.set(self.anchor());
         let entry = self.entry_at(adjustment.value());
         let current = self.day_of(entry);
         self.hold_heading(current, &adjustment);
@@ -658,10 +694,14 @@ impl History {
                 return;
             }
         };
-        if self.shown.replace((query.clone(), discarded)) != (query.clone(), discarded) {
+        let shown = (query.clone(), discarded, self.compact.get());
+        let before = self.shown.replace(shown.clone());
+        let new_search = before.0 != query;
+        let rebuilt = before != shown;
+        let anchor = if new_search { None } else { self.anchor() };
+        if rebuilt {
             self.clear();
         }
-        let anchor = self.anchor();
         let mut old = self.days.take();
         let today = crate::dates::today();
         let mut days: Vec<Day> = Vec::new();
@@ -720,14 +760,26 @@ impl History {
         self.days.replace(days);
 
         self.busy.set(true);
-        if let Some(n) =
-            anchor.and_then(|(key, ..)| self.days.borrow().iter().position(|day| day.day == key))
-        {
+        if let Some(n) = anchor.and_then(|(key, ..)| self.day_at_or_before(key)) {
             self.build(n);
         }
-        // New entries come in above what is being read.
-        self.restore(anchor, |y, old, new| y + (new - old).max(0.0));
+        self.restore(anchor, |y, old, new| {
+            if rebuilt {
+                y / old * new
+            } else {
+                // New entries come in above what is being read.
+                y + (new - old).max(0.0)
+            }
+        });
         self.busy.set(false);
+        // Another search starts with its newest result.
+        if new_search
+            && self
+                .adjustment()
+                .is_some_and(|adjustment| adjustment.value() > self.value_for(0.0))
+        {
+            self.go_to(0.0);
+        }
         // Now, so the list isn't empty for a moment.
         self.settle();
     }

@@ -1857,6 +1857,19 @@ pub fn download_state(id: &str) -> Option<DlSnapshot> {
         .map(|(snap, _)| snap.clone())
 }
 
+/// Show `id` as downloading without a download, for the interface tests.
+#[doc(hidden)]
+pub fn preview_download(id: &str, received: u64, total: u64) {
+    let snapshot = DlSnapshot {
+        received,
+        total: Some(total),
+        phase: DlPhase::Downloading,
+    };
+    if let Ok(mut map) = downloads().lock() {
+        map.insert(id.to_string(), (snapshot, Arc::default()));
+    }
+}
+
 /// A download or verification of `id` is running.
 fn busy(id: &str) -> bool {
     download_state(id)

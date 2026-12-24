@@ -81,6 +81,8 @@ fn level_class(cell: &GtkBox, level: i32) {
 struct Calendar {
     cells: RefCell<HashMap<i64, GtkBox>>,
     marked: Cell<Option<i64>>,
+    /// The day the arrow keys are at.
+    cursor: Cell<Option<i64>>,
 }
 
 impl Calendar {
@@ -97,6 +99,44 @@ impl Calendar {
             cell.add_css_class("current");
             self.marked.set(Some(day));
         }
+    }
+
+    /// Move the arrow keys' day, and say it to a screen reader.
+    fn point(&self, column: &GtkBox, day: i64) {
+        let cells = self.cells.borrow();
+        let Some(cell) = cells.get(&day) else { return };
+        if let Some(old) = self
+            .cursor
+            .replace(Some(day))
+            .and_then(|old| cells.get(&old))
+        {
+            old.remove_css_class("cursor");
+        }
+        cell.add_css_class("cursor");
+        column.update_property(&[
+            gtk4::accessible::Property::ValueMin(cell_epoch_day(0, 0) as f64),
+            gtk4::accessible::Property::ValueMax(dates::today() as f64),
+            gtk4::accessible::Property::ValueNow(day as f64),
+            gtk4::accessible::Property::ValueText(&cell.tooltip_text().unwrap_or_default()),
+        ]);
+    }
+
+    /// Arrow keys, on a grid with a column for each week.
+    fn key(&self, column: &GtkBox, key: gtk4::gdk::Key) -> bool {
+        use gtk4::gdk::Key;
+        let (first, today) = (cell_epoch_day(0, 0), dates::today());
+        let at = self.cursor.get().unwrap_or(today);
+        let day = match key {
+            Key::Up => at - 1,
+            Key::Down => at + 1,
+            Key::Left => at - 7,
+            Key::Right => at + 7,
+            Key::Home => first,
+            Key::End => today,
+            _ => return false,
+        };
+        self.point(column, day.clamp(first, today));
+        true
     }
 
     /// (Re)build the month row and the day grid from live aggregates.
@@ -171,6 +211,9 @@ impl Calendar {
         if let Some(day) = marked {
             self.mark(day);
         }
+        if let Some(day) = self.cursor.take() {
+            self.point(column, day);
+        }
     }
 
     fn day_at(&self, column: &GtkBox, x: f64, y: f64) -> Option<i64> {
@@ -215,11 +258,18 @@ pub fn panel(state: &Rc<AppState>, open_day: Rc<dyn Fn(i64)>) -> (GtkBox, Rc<dyn
     panel.append(&rail_section(tr("insights.usage"), &[totals.upcast_ref()]));
 
     let calendar = Rc::new(Calendar::default());
-    let column = GtkBox::new(Orientation::Vertical, 0);
-    column.set_halign(gtk4::Align::Start);
+    let column = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .accessible_role(gtk4::AccessibleRole::Slider)
+        .focusable(true)
+        .halign(gtk4::Align::Start)
+        .build();
+    column.set_widget_name("activity-calendar");
+    column.add_css_class("calendar");
+    column.update_property(&[gtk4::accessible::Property::Label(tr("insights.activity"))]);
     let click = gtk4::GestureClick::new();
     click.connect_released({
-        let calendar = calendar.clone();
+        let (calendar, open_day) = (calendar.clone(), open_day.clone());
         move |click, _, x, y| {
             let day = click
                 .widget()
@@ -231,6 +281,36 @@ pub fn panel(state: &Rc<AppState>, open_day: Rc<dyn Fn(i64)>) -> (GtkBox, Rc<dyn
         }
     });
     column.add_controller(click);
+    let focus = gtk4::EventControllerFocus::new();
+    focus.connect_enter({
+        let calendar = calendar.clone();
+        move |focus| {
+            if let Some(column) = focus.widget().and_downcast::<GtkBox>() {
+                let day = calendar.cursor.get().or(calendar.marked.get());
+                calendar.point(&column, day.unwrap_or_else(dates::today));
+            }
+        }
+    });
+    column.add_controller(focus);
+    let keys = gtk4::EventControllerKey::new();
+    keys.connect_key_pressed({
+        let calendar = calendar.clone();
+        move |keys, key, _, _| {
+            use gtk4::gdk::Key;
+            let Some(column) = keys.widget().and_downcast::<GtkBox>() else {
+                return gtk4::glib::Propagation::Proceed;
+            };
+            if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
+                if let Some(day) = calendar.cursor.get() {
+                    open_day(day);
+                }
+            } else if !calendar.key(&column, key) {
+                return gtk4::glib::Propagation::Proceed;
+            }
+            gtk4::glib::Propagation::Stop
+        }
+    });
+    column.add_controller(keys);
 
     let legend = GtkBox::new(Orientation::Horizontal, 4);
     legend.add_css_class("calendar-legend");

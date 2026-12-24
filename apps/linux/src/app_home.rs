@@ -490,6 +490,15 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
         })
     });
     history.connect_day(mark_day);
+    let column = super::app::rail();
+    // There is nothing to unfold before the first dictation.
+    usage.connect_visible_notify(glib::clone!(
+        #[weak]
+        folded,
+        #[weak]
+        column,
+        move |usage| folded.set_visible(usage.get_visible() && !column.get_visible())
+    ));
     let rail = GtkBox::new(Orientation::Vertical, 0);
     rail.append(&usage);
     let privacy = Button::with_label(tr("home.privacy"));
@@ -497,7 +506,6 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
     privacy.set_halign(gtk4::Align::Start);
     privacy.connect_clicked(|button| super::app::navigate(button, "settings", "Privacy & Data"));
     rail.append(&privacy);
-    let column = super::app::rail();
     panes.append(&column);
 
     let arrange: Rc<dyn Fn(Room)> = Rc::new({
@@ -513,7 +521,7 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
                 folded.set_child(Some(&rail));
             }
             column.set_visible(room == Room::Wide);
-            folded.set_visible(room != Room::Wide);
+            folded.set_visible(room != Room::Wide && usage.get_visible());
             let compact = room == Room::Compact;
             let direction = if compact {
                 Orientation::Vertical

@@ -368,7 +368,119 @@ pub fn run_history(
                 assert!(!beside || below_search(&name) > 0.0, "the name is hidden");
             }
         }
-        println!("History smoke passed: scroller keys, search, calendar, new entries, rows.");
+
+        // The arrow keys of the calendar go to a day too.
+        let calendar: gtk4::Widget = named(&root, "activity-calendar");
+        let calendar_key = |key: gtk4::gdk::Key| {
+            controller::<gtk4::EventControllerKey>(&calendar).emit_by_name::<bool>(
+                "key-pressed",
+                &[
+                    &gtk4::glib::translate::IntoGlib::into_glib(key),
+                    &0u32,
+                    &gtk4::gdk::ModifierType::empty(),
+                ],
+            )
+        };
+        calendar_key(gtk4::gdk::Key::End);
+        calendar_key(gtk4::gdk::Key::Left);
+        calendar_key(gtk4::gdk::Key::Down);
+        // The first days of the made-up history always have dictations.
+        for _ in 0..3 {
+            calendar_key(gtk4::gdk::Key::Down);
+        }
+        let cursor = with_class("cursor").pop().unwrap();
+        assert_eq!(with_class("cursor").len(), 1);
+        assert!(!cursor.has_css_class("current"));
+        calendar_key(gtk4::gdk::Key::Return);
+        wait(200).await;
+        assert!(cursor.has_css_class("current"), "Enter opens the day");
+
+        // The day at the top of the list, and how much of it has passed.
+        let reading = || {
+            with_class("history-day")
+                .into_iter()
+                .find(|day| below_search(day) + day.height() as f32 > 1.0)
+                .map(|day| {
+                    let name = day.first_child().unwrap();
+                    let name = descendants(&name)
+                        .into_iter()
+                        .filter_map(|widget| widget.downcast::<gtk4::Label>().ok())
+                        .map(|label| label.text().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    (name, -below_search(&day) / day.height() as f32)
+                })
+                .unwrap()
+        };
+        let near = |what: &str, before: &(String, f32)| {
+            let after = reading();
+            assert!(
+                after.0 == before.0 && (after.1 - before.1).abs() < 0.15,
+                "{what}: {before:?} became {after:?}"
+            );
+        };
+
+        // Another search starts with its newest result, also from far down.
+        press(gtk4::gdk::Key::End);
+        wait(200).await;
+        search.set_text("the");
+        search.emit_by_name::<()>("search-changed", &[]);
+        wait(200).await;
+        let first = with_class("history-day").remove(0);
+        assert!(end() > 1000.0, "too few results to tell");
+        assert!(below_search(&first).abs() < 2.0, "{}", below_search(&first));
+        search.set_text("");
+        search.emit_by_name::<()>("search-changed", &[]);
+        wait(200).await;
+
+        // Canceled recordings and another width keep the day being read.
+        press(gtk4::gdk::Key::End);
+        wait(200).await;
+        page.set_value(page.value() / 2.0);
+        wait(200).await;
+        let before = reading();
+        let canceled: gtk4::CheckButton = named(&root, "activity-discarded");
+        for active in [true, false] {
+            canceled.set_active(active);
+            wait(200).await;
+            near("canceled recordings", &before);
+        }
+        // Also with the focus in an entry that is made again.
+        let entry = with_class("history-text")
+            .into_iter()
+            .find(|text| text.compute_bounds(&scroll).unwrap().y() > 200.0)
+            .unwrap();
+        entry.grab_focus();
+        wait(200).await;
+        let before = reading();
+        let window = root.clone().downcast::<gtk4::ApplicationWindow>().unwrap();
+        let size = (root.width(), root.height());
+        for width in [900, 420, size.0] {
+            window.set_default_size(width, size.1);
+            wait(700).await;
+            assert!((root.width() - width).abs() < 40, "{} wide", root.width());
+            near(&format!("{width} wide"), &before);
+        }
+
+        // The bar of a model download moves.
+        named::<gtk4::Stack>(&root, "main-pages").set_visible_child_name("providers");
+        wait(300).await;
+        let models: gtk4::Widget = named(&root, "speech-models");
+        let model = descendants(&models)
+            .into_iter()
+            .map(|widget| widget.widget_name())
+            .find(|name| mywhisper::stt::find_model(name).is_some())
+            .expect("a model");
+        for received in [10_000_000, 60_000_000] {
+            mywhisper::stt::preview_download(&model, received, 100_000_000);
+            wait(1800).await;
+            let bar = descendants(&models)
+                .into_iter()
+                .find_map(|widget| widget.downcast::<gtk4::ProgressBar>().ok())
+                .expect("a progress bar");
+            assert_eq!(bar.fraction(), received as f64 / 1e8);
+        }
+        println!("History smoke passed: scroller, search, calendar, rows, resize, download.");
         app.quit();
     });
 }

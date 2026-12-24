@@ -119,7 +119,9 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .heat-1 { background: @app_heat_1; }
 .heat-2 { background: @app_heat_2; }
 .heat-3 { background: @app_accent; }
+.calendar { border-radius: 3px; }
 .heat:hover, .heat.current { outline: 2px solid @app_fg; }
+.calendar:focus-visible .heat.cursor { outline: 2px solid @app_accent; }
 
 /* Providers. The titles are the tabs. */
 .provider-header { padding: 14px 28px 0 36px; }
@@ -203,7 +205,9 @@ button.flat:active { background: @app_selection; }
 headerbar windowcontrols button { background: transparent; border: none; box-shadow: none; padding: 0; min-width: 32px; min-height: 32px; border-radius: 50%; }
 headerbar windowcontrols button:hover, headerbar windowcontrols button:active { background: transparent; }
 button:disabled { opacity: 0.5; }
-button:focus-visible, entry:focus-within, dropdown:focus-visible, textview:focus-within { outline: 2px solid @app_accent; outline-offset: 2px; }
+button:focus-visible, entry:focus-within, dropdown:focus-visible, textview:focus-within, .calendar:focus-visible { outline: 2px solid @app_accent; outline-offset: 2px; }
+/* It reaches the edge of the window. */
+.history-scroller:focus-visible { outline: 2px solid @app_accent; outline-offset: -2px; }
 entry, spinbutton, textview { background: @app_entry_bg; color: @app_fg; border: 1px solid @app_entry_border; border-radius: 8px; }
 entry, spinbutton { min-height: 34px; box-shadow: none; }
 entry { padding: 0 10px; }

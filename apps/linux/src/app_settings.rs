@@ -1898,7 +1898,7 @@ fn fill_stt_models(
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_stt_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2190,29 +2190,27 @@ fn set_bar_state(bar: &gtk4::ProgressBar, dl: &crate::stt::DlSnapshot) {
 }
 
 /// Refresh visible progress bars from live download states.
-fn update_stt_progress(container: &GtkBox) {
-    use crate::stt;
-    let mut child = container.first_child();
-    while let Some(c) = child {
-        child = c.next_sibling();
-        let Ok(card) = c.downcast::<GtkBox>() else {
-            continue;
-        };
-        let Some(dl) = stt::download_state(&card.widget_name()) else {
-            continue;
-        };
-        let mut inner = card.first_child();
-        while let Some(w) = inner {
-            inner = w.next_sibling();
-            if let Ok(col) = w.clone().downcast::<GtkBox>() {
-                let mut leaf = col.first_child();
-                while let Some(l) = leaf {
-                    leaf = l.next_sibling();
-                    if let Ok(bar) = l.downcast::<gtk4::ProgressBar>() {
-                        set_bar_state(&bar, &dl);
-                    }
-                }
+fn update_progress(container: &GtkBox) {
+    fn bar_in(widget: &gtk4::Widget) -> Option<gtk4::ProgressBar> {
+        if let Some(bar) = widget.downcast_ref() {
+            return Some(gtk4::ProgressBar::clone(bar));
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            if let Some(bar) = bar_in(&c) {
+                return Some(bar);
             }
+            child = c.next_sibling();
+        }
+        None
+    }
+    let mut child = container.first_child();
+    while let Some(card) = child {
+        child = card.next_sibling();
+        if let Some(dl) = crate::stt::download_state(&card.widget_name())
+            && let Some(bar) = bar_in(&card)
+        {
+            set_bar_state(&bar, &dl);
         }
     }
 }
@@ -2245,7 +2243,7 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_gpu_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2365,7 +2363,7 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_gpu_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2489,7 +2487,7 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
         .first_child()
         .and_then(|c| c.tooltip_text().map(|t| t.to_string()));
     if current_sig.as_deref() == Some(sig.as_str()) {
-        update_gpu_progress(container);
+        update_progress(container);
         return;
     }
     while let Some(child) = container.first_child() {
@@ -2643,34 +2641,6 @@ fn refresh_needle_action(container: &GtkBox, state: &Rc<AppState>) {
         }
         container.append(&dl_btn);
         append_remove_incomplete(container, state, stt::NEEDLE_ENGINE_ID);
-    }
-}
-
-/// Refresh visible GPU progress bars from live download states.
-fn update_gpu_progress(container: &GtkBox) {
-    use crate::stt;
-    let mut child = container.first_child();
-    while let Some(c) = child {
-        child = c.next_sibling();
-        let Ok(card) = c.downcast::<GtkBox>() else {
-            continue;
-        };
-        let Some(dl) = stt::download_state(&card.widget_name()) else {
-            continue;
-        };
-        let mut inner = card.first_child();
-        while let Some(w) = inner {
-            inner = w.next_sibling();
-            if let Ok(col) = w.clone().downcast::<GtkBox>() {
-                let mut leaf = col.first_child();
-                while let Some(l) = leaf {
-                    leaf = l.next_sibling();
-                    if let Ok(bar) = l.downcast::<gtk4::ProgressBar>() {
-                        set_bar_state(&bar, &dl);
-                    }
-                }
-            }
-        }
     }
 }
 
