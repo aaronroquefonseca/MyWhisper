@@ -1879,7 +1879,7 @@ fn fill_stt_models(
             "{}:{}:{}:{};",
             m.id,
             stt::is_installed(&data_dir, m),
-            stt::has_stale_staging(&data_dir, m),
+            stt::has_incomplete(&data_dir, m.id),
             phase
         ));
     }
@@ -1980,29 +1980,7 @@ fn fill_stt_models(
             let col = GtkBox::new(Orientation::Vertical, 4);
             match &dl.phase {
                 stt::DlPhase::Failed(e) => {
-                    let l = Label::new(Some(&trf("stt.dl.failed", &[("err", e)])));
-                    l.add_css_class("dim");
-                    l.set_wrap(true);
-                    l.set_max_width_chars(60);
-                    col.append(&l);
-                    let retry = Button::with_label(tr("action.retry"));
-                    {
-                        let state = state.clone();
-                        let id = m.id;
-                        retry.connect_clicked(move |_| {
-                            let data_dir = state
-                                .db_path
-                                .parent()
-                                .map(|p| p.to_path_buf())
-                                .unwrap_or_default();
-                            stt::start_download(data_dir, id);
-                        });
-                    }
-                    col.append(&retry);
-                    // Failed Bark installs keep staged files for reuse.
-                    if stt::has_stale_staging(&data_dir, m) {
-                        col.append(&model_delete_button(state, m.id));
-                    }
+                    fill_failed_download(&col, state, m.id, e, stt::start_download);
                 }
                 _ => {
                     let bar = gtk4::ProgressBar::new();
@@ -2076,17 +2054,68 @@ fn fill_stt_models(
                 });
             }
             card.append(&dl_btn);
-            if stt::has_stale_staging(&data_dir, m) {
-                card.append(&model_delete_button(state, m.id));
-            }
+            append_remove_incomplete(&card, state, m.id);
         }
         center_controls(&card);
         container.append(&card);
     }
 }
 
-/// Delete (with confirmation) an installed model, or a Bark model's
-/// staged files left by a failed or cancelled install.
+/// A failed download: what went wrong, Retry, and a way out that removes
+/// the unfinished files.
+fn fill_failed_download(
+    col: &GtkBox,
+    state: &Rc<AppState>,
+    id: &'static str,
+    error: &str,
+    start: impl Fn(std::path::PathBuf, &'static str) + 'static,
+) {
+    let message = Label::new(Some(&trf("stt.dl.failed", &[("err", error)])));
+    message.add_css_class("dim");
+    message.set_wrap(true);
+    message.set_max_width_chars(60);
+    col.append(&message);
+    let Some(data_dir) = state.db_path.parent().map(|p| p.to_path_buf()) else {
+        return;
+    };
+    let retry = Button::with_label(tr("action.retry"));
+    let label = if crate::stt::has_incomplete(&data_dir, id) {
+        "stt.dl.discard"
+    } else {
+        "overlay.dismiss"
+    };
+    let discard = discard_button(state, id, label);
+    retry.connect_clicked(move |_| start(data_dir.clone(), id));
+    let buttons = GtkBox::new(Orientation::Horizontal, 8);
+    buttons.set_halign(gtk4::Align::End);
+    buttons.append(&retry);
+    buttons.append(&discard);
+    col.append(&buttons);
+}
+
+/// Unfinished files from an earlier run of the app can be removed too.
+fn append_remove_incomplete(row: &GtkBox, state: &Rc<AppState>, id: &'static str) {
+    if let Some(data_dir) = state.db_path.parent()
+        && crate::stt::has_incomplete(data_dir, id)
+    {
+        row.append(&discard_button(state, id, "stt.dl.discard"));
+    }
+}
+
+fn discard_button(state: &Rc<AppState>, id: &'static str, label: &str) -> Button {
+    let button = Button::with_label(tr(label));
+    let state = state.clone();
+    button.connect_clicked(move |_| {
+        if let Some(data_dir) = state.db_path.parent()
+            && let Err(error) = crate::stt::discard_incomplete(data_dir, id)
+        {
+            report_download_delete_error(&error);
+        }
+    });
+    button
+}
+
+/// Delete (with confirmation) an installed model.
 fn model_delete_button(state: &Rc<AppState>, id: &'static str) -> Button {
     let del = Button::with_label(tr("action.delete"));
     let state = state.clone();
@@ -2165,9 +2194,10 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
             None => "-".to_string(),
         };
         sig.push_str(&format!(
-            "{}:{}:{};",
+            "{}:{}:{}:{};",
             pack.id,
             stt::sherpa_installed(&data_dir, pack),
+            stt::has_incomplete(&data_dir, pack.id),
             phase
         ));
     }
@@ -2211,25 +2241,7 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
             let col = GtkBox::new(Orientation::Vertical, 4);
             match &dl.phase {
                 stt::DlPhase::Failed(e) => {
-                    let l = Label::new(Some(&trf("stt.dl.failed", &[("err", e)])));
-                    l.add_css_class("dim");
-                    l.set_wrap(true);
-                    l.set_max_width_chars(60);
-                    col.append(&l);
-                    let retry = Button::with_label(tr("action.retry"));
-                    {
-                        let state = state.clone();
-                        let id = pack.id;
-                        retry.connect_clicked(move |_| {
-                            let data_dir = state
-                                .db_path
-                                .parent()
-                                .map(|p| p.to_path_buf())
-                                .unwrap_or_default();
-                            stt::start_sherpa_download(data_dir, id);
-                        });
-                    }
-                    col.append(&retry);
+                    fill_failed_download(&col, state, pack.id, e, stt::start_sherpa_download);
                 }
                 _ => {
                     let bar = gtk4::ProgressBar::new();
@@ -2278,6 +2290,7 @@ fn fill_sherpa_packs(container: &GtkBox, state: &Rc<AppState>) {
                 });
             }
             card.append(&dl_btn);
+            append_remove_incomplete(&card, state, pack.id);
         }
         center_controls(&card);
         container.append(&card);
@@ -2301,9 +2314,10 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
             None => "-".to_string(),
         };
         sig.push_str(&format!(
-            "{}:{}:{};",
+            "{}:{}:{}:{};",
             pack.id,
             stt::qwen_installed(&data_dir, pack),
+            stt::has_incomplete(&data_dir, pack.id),
             phase
         ));
     }
@@ -2354,62 +2368,8 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
         if let Some(dl) = stt::download_state(pack.id) {
             let col = GtkBox::new(Orientation::Vertical, 4);
             match &dl.phase {
-                stt::DlPhase::Failed(e) if e == "cancelled" => {
-                    let l = Label::new(Some(tr("stt.dl.cancelled")));
-                    l.add_css_class("dim");
-                    l.set_wrap(true);
-                    col.append(&l);
-                    let retry = Button::with_label(tr("action.retry"));
-                    {
-                        let state = state.clone();
-                        let id = pack.id;
-                        retry.connect_clicked(move |_| {
-                            let data_dir = state
-                                .db_path
-                                .parent()
-                                .map(|p| p.to_path_buf())
-                                .unwrap_or_default();
-                            stt::start_qwen_runtime_download(data_dir, id);
-                        });
-                    }
-                    col.append(&retry);
-                }
                 stt::DlPhase::Failed(e) => {
-                    let l = Label::new(Some(&trf("stt.dl.failed", &[("err", e)])));
-                    l.add_css_class("dim");
-                    l.set_wrap(true);
-                    l.set_max_width_chars(60);
-                    col.append(&l);
-                    let row_btns = GtkBox::new(Orientation::Horizontal, 8);
-                    let retry = Button::with_label(tr("action.retry"));
-                    {
-                        let state = state.clone();
-                        let id = pack.id;
-                        retry.connect_clicked(move |_| {
-                            let data_dir = state
-                                .db_path
-                                .parent()
-                                .map(|p| p.to_path_buf())
-                                .unwrap_or_default();
-                            stt::start_qwen_runtime_download(data_dir, id);
-                        });
-                    }
-                    row_btns.append(&retry);
-                    let remove = Button::with_label(tr("action.remove"));
-                    {
-                        let state = state.clone();
-                        let id = pack.id;
-                        connect_download_delete(&remove, move || {
-                            if let Some(data_dir) = state.db_path.parent()
-                                && let Some(pack) = stt::QWEN_PACKS.iter().find(|p| p.id == id)
-                            {
-                                return stt::delete_qwen_runtime(data_dir, pack);
-                            }
-                            Ok(())
-                        });
-                    }
-                    row_btns.append(&remove);
-                    col.append(&row_btns);
+                    fill_failed_download(&col, state, pack.id, e, stt::start_qwen_runtime_download);
                 }
                 _ => {
                     let bar = gtk4::ProgressBar::new();
@@ -2458,6 +2418,7 @@ fn fill_qwen_packs(container: &GtkBox, state: &Rc<AppState>) {
                 });
             }
             card.append(&dl_btn);
+            append_remove_incomplete(&card, state, pack.id);
         }
         center_controls(&card);
         container.append(&card);
@@ -2477,9 +2438,10 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
             None => "-".to_string(),
         };
         sig.push_str(&format!(
-            "{}:{}:{};",
+            "{}:{}:{}:{};",
             pack.id,
             stt::gpu_installed(&data_dir, pack),
+            stt::has_incomplete(&data_dir, pack.id),
             phase
         ));
     }
@@ -2531,25 +2493,7 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
             let col = GtkBox::new(Orientation::Vertical, 4);
             match &dl.phase {
                 stt::DlPhase::Failed(e) => {
-                    let l = Label::new(Some(&trf("stt.dl.failed", &[("err", e)])));
-                    l.add_css_class("dim");
-                    l.set_wrap(true);
-                    l.set_max_width_chars(60);
-                    col.append(&l);
-                    let retry = Button::with_label(tr("action.retry"));
-                    {
-                        let state = state.clone();
-                        let id = pack.id;
-                        retry.connect_clicked(move |_| {
-                            let data_dir = state
-                                .db_path
-                                .parent()
-                                .map(|p| p.to_path_buf())
-                                .unwrap_or_default();
-                            stt::start_gpu_download(data_dir, id);
-                        });
-                    }
-                    col.append(&retry);
+                    fill_failed_download(&col, state, pack.id, e, stt::start_gpu_download);
                 }
                 _ => {
                     let bar = gtk4::ProgressBar::new();
@@ -2594,6 +2538,7 @@ fn fill_gpu_packs(container: &GtkBox, state: &Rc<AppState>) {
                 });
             }
             card.append(&dl_btn);
+            append_remove_incomplete(&card, state, pack.id);
         }
         center_controls(&card);
         container.append(&card);
@@ -2617,24 +2562,9 @@ fn refresh_needle_action(container: &GtkBox, state: &Rc<AppState>) {
         let col = GtkBox::new(Orientation::Vertical, 4);
         match &dl.phase {
             stt::DlPhase::Failed(e) => {
-                let l = Label::new(Some(&trf("stt.dl.failed", &[("err", e)])));
-                l.add_css_class("dim");
-                l.set_wrap(true);
-                l.set_max_width_chars(60);
-                col.append(&l);
-                let retry = Button::with_label(tr("action.retry"));
-                {
-                    let state = state.clone();
-                    retry.connect_clicked(move |_| {
-                        let data_dir = state
-                            .db_path
-                            .parent()
-                            .map(|p| p.to_path_buf())
-                            .unwrap_or_default();
-                        stt::start_needle_download(data_dir);
-                    });
-                }
-                col.append(&retry);
+                fill_failed_download(&col, state, stt::NEEDLE_ENGINE_ID, e, |dir, _| {
+                    stt::start_needle_download(dir)
+                });
             }
             _ => {
                 let bar = gtk4::ProgressBar::new();
@@ -2672,6 +2602,7 @@ fn refresh_needle_action(container: &GtkBox, state: &Rc<AppState>) {
             });
         }
         container.append(&dl_btn);
+        append_remove_incomplete(container, state, stt::NEEDLE_ENGINE_ID);
     }
 }
 
