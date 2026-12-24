@@ -2,7 +2,6 @@
 
 /* Activity */
 "Activity" = "Actividad";
-"Your saved dictations, calculated on this device. Deleting history also updates these totals." = "Tus dictados guardados, calculados en este dispositivo. Borrar el historial también cambia estos totales.";
 "Words spoken" = "Palabras dictadas";
 "Saved history" = "Historial guardado";
 "Words per minute" = "Palabras por minuto";
@@ -12,25 +11,14 @@
 "1 day" = "1 día";
 "%lld days" = "%lld días";
 "Consecutive active days" = "Días consecutivos con actividad";
-"Speaking activity" = "Actividad de habla";
+"Speaking activity" = "Tu actividad";
 "Nothing yet — dictate something first." = "Nada todavía — dicta algo primero.";
 "%lld words · %lld dictations" = "%lld palabras · %lld dictados";
 "Less" = "Menos";
 "More" = "Más";
 "Close" = "Cerrar";
-"Privacy & retention" = "Privacidad y retención";
-"Saving your dictations on this device" = "Guardando tus dictados en este dispositivo";
-"History is off; nothing is saved" = "Historial desactivado; no se guarda nada";
-"Keep history" = "Guardar historial";
-"Off = dictate without storing." = "Apagado = dicta sin guardar.";
 "Keep cancelled dictations" = "Guardar dictados cancelados";
-"Store rows for cancelled recordings." = "Guarda filas de grabaciones canceladas.";
-"Auto-delete after days (0 = keep)" = "Borrar tras N días (0 = guardar)";
-"Delete older now" = "Borrar antiguas ahora";
-"Set the number of days first." = "Indica el número de días primero.";
-"Deleted %lld old entries." = "%lld entradas antiguas borradas.";
 "Clear all history" = "Borrar todo el historial";
-"Saved." = "Guardado.";
 "History" = "Historial";
 "History unavailable" = "Historial no disponible";
 "Today" = "Hoy";
@@ -40,20 +28,15 @@
 "%lld entries" = "%lld entradas";
 "Clear history" = "Borrar historial";
 "History actions" = "Acciones del historial";
-"No saved dictations yet." = "Aún no hay dictados guardados.";
 "No matches." = "Sin resultados.";
 "Original" = "Original";
 "Same as the saved text: cleanup changed nothing." = "Igual que el texto guardado: la limpieza no cambió nada.";
 "Original transcription" = "Transcripción original";
-"Hide original" = "Ocultar original";
-"Show original" = "Ver original";
 "Copy" = "Copiar";
 "Copied" = "Copiado";
 "Copy original" = "Copiar original";
-"Delete all saved dictations?" = "¿Borrar todos los dictados guardados?";
 "Delete everything" = "Borrar todo";
 "Set up speech provider" = "Configurar proveedor de voz";
-"Enable microphone" = "Activar micrófono";
 "Search transcripts" = "Buscar transcripciones";
 "1 word" = "1 palabra";
 "%lld words" = "%lld palabras";
@@ -62,6 +45,26 @@
 "Couldn't start the speech engine." = "No se pudo iniciar el motor de voz.";
 "Retry" = "Reintentar";
 "Delete" = "Borrar";
+"Statistics" = "Estadísticas";
+"History and privacy" = "Historial y privacidad";
+"Your dictations are saved on this device" = "Tus dictados se guardan en este dispositivo";
+"History is off. Your dictations aren't saved." = "El historial está desactivado. No se guardan tus dictados.";
+"Your totals will appear after your first dictation." = "Verás las estadísticas después de tu primer dictado.";
+"%@ words" = "%@ palabras";
+"1 dictation" = "1 dictado";
+"%lld dictations" = "%lld dictados";
+"Your dictations will show up here." = "Tus dictados aparecerán aquí.";
+"Show all" = "Ver todo";
+"These totals are calculated on this device using your saved dictations. Deleting dictations also updates the totals." = "Las estadísticas se calculan en este dispositivo a partir de los dictados guardados. Si borras dictados del historial, las estadísticas también se actualizan.";
+"Save dictation history" = "Guardar el historial de dictados";
+"When this is off, MyWhisper types what you dictate without saving it." = "Si desactivas esta opción, MyWhisper escribe lo que dictas sin guardarlo.";
+"Also saves the text of dictations you cancel." = "Guarda también el texto de los dictados que canceles.";
+"Delete old dictations" = "Borrar dictados antiguos";
+"Delete older dictations?" = "¿Borrar los dictados más antiguos?";
+"Dictations older than 1 day will be deleted now from this device and your other synced devices. This can't be undone." = "Los dictados de hace más de 1 día se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.";
+"Dictations older than %lld days will be deleted now from this device and your other synced devices. This can't be undone." = "Los dictados de hace más de %lld días se borrarán ahora de este dispositivo y de los demás dispositivos sincronizados. Esta acción no se puede deshacer.";
+"Clear all history?" = "¿Borrar todo el historial?";
+"This will delete all saved dictations from this device and your other synced devices. This can't be undone." = "Se borrarán todos los dictados guardados en este dispositivo y en los demás dispositivos sincronizados. Esta acción no se puede deshacer.";
 
 /* Providers */
 "Language" = "Idioma";
