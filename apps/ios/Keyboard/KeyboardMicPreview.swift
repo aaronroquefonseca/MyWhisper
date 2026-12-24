@@ -14,6 +14,13 @@ protocol KeyboardDictating: AnyObject {
     func cancel()
 }
 
+/// Picks the text in the phone's language. The keyboard declares only English, so
+/// `Locale.current` is always English here; the phone's own language list is not.
+func keyboardText(_ english: String, _ spanish: String,
+                  languages: [String] = Locale.preferredLanguages) -> String {
+    Bundle.preferredLocalizations(from: ["en", "es"], forPreferences: languages).first == "es" ? spanish : english
+}
+
 /// Why a dictation gave no text, and what tapping the message does about it.
 struct KeyboardDictationFailure: Error, Equatable {
     enum Fix: Equatable { case retry, open(String), none }
@@ -21,7 +28,7 @@ struct KeyboardDictationFailure: Error, Equatable {
     let fix: Fix
 
     private init(_ english: String, _ spanish: String, _ fix: Fix) {
-        message = Locale.current.language.languageCode?.identifier == "es" ? spanish : english
+        message = keyboardText(english, spanish)
         self.fix = fix
     }
 

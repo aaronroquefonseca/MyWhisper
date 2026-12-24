@@ -405,6 +405,12 @@ final class KeyboardSwipeTests: XCTestCase {
         XCTAssertFalse(mic.isDictating)
     }
 
+    func testKeyboardTextFollowsThePhoneLanguage() {
+        XCTAssertEqual(keyboardText("Yes", "Sí", languages: ["es-ES", "en-GB"]), "Sí")
+        XCTAssertEqual(keyboardText("Yes", "Sí", languages: ["en-GB", "es-ES"]), "Yes")
+        XCTAssertEqual(keyboardText("Yes", "Sí", languages: ["fr-FR"]), "Yes")
+    }
+
     @MainActor
     func testFailedDictationStaysInTheStripAndRetries() throws {
         let controller = TestKeyboardController()
