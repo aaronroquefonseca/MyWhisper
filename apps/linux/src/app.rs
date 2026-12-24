@@ -387,14 +387,28 @@ pub fn devices_destination() -> libadwaita::ActionRow {
 
 /// Brief feedback stays attached to the window where the action occurred.
 pub fn toast(from: &impl IsA<gtk4::Widget>, message: &str) {
+    show_toast(from, libadwaita::Toast::new(message));
+}
+
+/// Says what was deleted and offers it back for a few seconds.
+pub fn undo_toast(from: &impl IsA<gtk4::Widget>, message: &str, undo: impl Fn() + 'static) {
+    let toast = libadwaita::Toast::new(message);
+    toast.set_use_markup(false);
+    toast.set_button_label(Some(tr("action.undo")));
+    // Not behind older messages: it has to be there right after deleting.
+    toast.set_priority(libadwaita::ToastPriority::High);
+    toast.connect_button_clicked(move |_| undo());
+    show_toast(from, toast);
+}
+
+fn show_toast(from: &impl IsA<gtk4::Widget>, toast: libadwaita::Toast) {
     use libadwaita::prelude::*;
-    let mut widget = Some(from.as_ref().clone());
-    while let Some(current) = widget {
-        if let Ok(overlay) = current.clone().downcast::<libadwaita::ToastOverlay>() {
-            overlay.add_toast(libadwaita::Toast::new(message));
-            return;
-        }
-        widget = current.parent();
+    if let Some(overlay) = from
+        .as_ref()
+        .ancestor(libadwaita::ToastOverlay::static_type())
+        .and_downcast::<libadwaita::ToastOverlay>()
+    {
+        overlay.add_toast(toast);
     }
 }
 

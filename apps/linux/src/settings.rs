@@ -967,7 +967,7 @@ pub struct UsageStats {
     pub streak_days: u32,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct HistoryEntry {
     pub uuid: String,
     pub text: String,

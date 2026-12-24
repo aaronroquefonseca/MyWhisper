@@ -25,6 +25,15 @@ pub fn expand(window: &gtk4::ApplicationWindow, snippets: bool) {
     }
 }
 
+/// For buttons outside the page: menus and toasts.
+fn button_in(root: &impl IsA<gtk4::Widget>, tag: &str) -> gtk4::Button {
+    descendants(root.as_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk4::Button>().ok())
+        .find(|button| button.label().as_deref() == Some(tr(tag)))
+        .unwrap_or_else(|| panic!("missing button {tag}"))
+}
+
 fn button(root: &gtk4::Widget, tag: &str) -> gtk4::Button {
     let main: gtk4::Stack = named(root, "main-pages");
     let mut page = main.visible_child().unwrap();
@@ -341,15 +350,32 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 let more = descendants(&root)
                     .into_iter()
                     .find_map(|widget| {
-                        widget.downcast::<gtk4::Button>().ok().filter(|button| {
-                            button.is_mapped()
-                                && button.tooltip_text().as_deref() == Some(tr("home.more"))
+                        widget.downcast::<gtk4::MenuButton>().ok().filter(|more| {
+                            more.is_mapped()
+                                && more.tooltip_text().as_deref() == Some(tr("home.more"))
                         })
                     })
                     .expect("raw-only search match");
-                more.emit_clicked();
-                button(&root, "home.viewraw").emit_clicked();
-                assert!(button(&root, "home.copyraw").is_mapped());
+                let dictations = || state.store.load_history(100, false).unwrap();
+                let before = dictations();
+                more.popup();
+                button_in(&more.popover().expect("menu"), "home.delete").emit_clicked();
+                assert_eq!(dictations().len(), before.len() - 1);
+                button_in(&root, "action.undo").emit_clicked();
+                let texts = |entries: &[mywhisper::settings::HistoryEntry]| {
+                    let mut texts: Vec<_> = entries.iter().map(|e| e.text.clone()).collect();
+                    texts.sort();
+                    texts
+                };
+                assert_eq!(texts(&dictations()), texts(&before));
+                // The list was built again, so this is another button.
+                let more = descendants(&root)
+                    .into_iter()
+                    .find_map(|widget| widget.downcast::<gtk4::MenuButton>().ok())
+                    .expect("restored dictation");
+                more.popup();
+                button_in(&more.popover().expect("menu"), "home.viewraw").emit_clicked();
+                assert!(button(&root, "home.copyraw").is_visible());
                 search.set_text("no dictation matches this query");
             }
             13 => {

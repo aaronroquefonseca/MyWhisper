@@ -562,7 +562,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Resuming dictation shortcuts",
             "Reanudando los atajos de dictado",
         ),
-        "home.svc.on" => ("Dictation service running", "Servicio de dictado activo"),
+        "home.svc.on" => ("Ready to dictate", "Ya puedes dictar"),
         "home.svc.off" => ("Dictation service stopped", "Servicio de dictado detenido"),
         "home.svc.unhealthy" => (
             "Transcription needs attention",
@@ -1049,9 +1049,25 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Se restablecieron tus datos. Aún quedan descargas o grabaciones por eliminar.",
         ),
         "feedback.cleared" => ("Saved data cleared", "Datos guardados borrados"),
-        "home.history" => ("Recent dictations", "Dictados recientes"),
-        "home.history.jump" => ("Go to recent dictations", "Ir a los dictados recientes"),
-        "home.search" => ("Search recent dictations", "Buscar dictados recientes"),
+        "home.history" => ("Dictation history", "Historial de dictados"),
+        "home.changeshortcut" => ("Change shortcut", "Cambiar atajo"),
+        "home.deleted" => ("Dictation deleted", "Dictado eliminado"),
+        "home.addword" => ("Add to dictionary", "Añadir al diccionario"),
+        "home.addword.menu" => ("Add to dictionary…", "Añadir al diccionario…"),
+        "home.addword.help" => (
+            "Click a misspelled word, then correct it in the field below.",
+            "Haz clic en la palabra mal escrita y corrígela en el campo de abajo.",
+        ),
+        "home.addword.done" => (
+            "Added “{word}” to your dictionary",
+            "Se ha añadido «{word}» al diccionario",
+        ),
+        "action.undo" => ("Undo", "Deshacer"),
+        "feedback.undofailed" => (
+            "Couldn't undo the deletion.",
+            "No se ha podido deshacer el cambio.",
+        ),
+        "home.search" => ("Search dictations", "Buscar en los dictados"),
         "home.noresults" => ("No matching dictations", "No hay dictados que coincidan"),
         "home.noresults.hint" => (
             "Try another search or clear the search field.",
@@ -1060,7 +1076,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.more" => ("More actions", "Más acciones"),
         "home.hideraw" => ("Hide original", "Ocultar original"),
         "home.setup" => ("Set up dictation", "Configurar dictado"),
-        "home.shortcuts" => ("Shortcuts", "Atajos"),
         "home.privacy" => ("History settings", "Ajustes del historial"),
         "home.historyoff" => ("History is turned off", "El historial está desactivado"),
         "home.historyoff.hint" => (
