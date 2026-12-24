@@ -600,12 +600,19 @@ fn status_card(overview: &GtkBox, state: &Rc<AppState>) -> Rc<dyn Fn()> {
             let result = std::sync::Arc::new(std::sync::Mutex::new(None));
             let sender = result.clone();
             std::thread::spawn(move || {
-                let success = std::process::Command::new("systemctl")
-                    .args(["--user", "start", "mywhisper.service"])
-                    .stdin(std::process::Stdio::null())
-                    .output()
-                    .map(|o| o.status.success())
-                    .unwrap_or(false);
+                let run = |action| {
+                    std::process::Command::new("systemctl")
+                        .args(["--user", action, "mywhisper.service"])
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+                };
+                let success = run("start");
+                // Packages install the service disabled. Without this, dictation
+                // would be gone after the next login. NixOS manages it itself.
+                if success && !run("enable") {
+                    eprintln!("[home] the service won't start by itself at login");
+                }
                 *sender.lock().unwrap() = Some(success);
             });
             let button = button.clone();
