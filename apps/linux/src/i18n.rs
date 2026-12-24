@@ -361,10 +361,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "vLLM (GPU NVIDIA, streaming)",
         ),
         "stt.qwen.installed" => ("Installed", "Instalado"),
-        "stt.dl.cancelled" => (
-            "Cancelled (Retry to resume)",
-            "Cancelado (Reintentar para continuar)",
-        ),
+        "stt.dl.discard" => ("Remove incomplete download", "Eliminar descarga incompleta"),
         "group.sttchain" => ("Transcription priority", "Prioridad de transcripción"),
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
         "stt.models.full" => ("Fully supported", "Totalmente compatible"),

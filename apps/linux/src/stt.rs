@@ -1007,6 +1007,9 @@ pub fn download_model(
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// What a job returns when the user cancelled it and nothing is left over.
+const CANCELLED: &str = "cancelled";
+
 /// Marker the installer writes once every pinned file hashed clean.
 const MARKER: &str = ".verified";
 
@@ -1193,22 +1196,37 @@ impl Asset {
     /// `{url}/{name}`, or extracted from the pinned archive at `url`),
     /// must match their exact size and SHA-256, and the staging dir is
     /// renamed onto `dir` only once all of them verified. `.part`
-    /// files are removed on every error; verified files stay staged
-    /// and are re-hashed before reuse. Blocking; run on a worker thread.
+    /// files are removed on every error; after a failure verified files
+    /// stay staged and are re-hashed before reuse. A cancel removes the
+    /// staging dir. Blocking; run on a worker thread.
     fn install(
         &self,
         read_timeout: std::time::Duration,
         cancel: &AtomicBool,
         on_event: &DownloadCallback,
     ) -> Result<(), String> {
-        let cancelled = || cancel.load(Ordering::SeqCst);
-        let cancel_err = || "cancelled".to_string();
-        if cancelled() {
-            return Err(cancel_err());
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CANCELLED.to_string());
         }
         let _locks = self
             .lock_for_change()
             .map_err(|e| format!("asset lock: {e}"))?;
+        let result = self.install_locked(read_timeout, cancel, on_event);
+        if result.as_ref().is_err_and(|e| e == CANCELLED) {
+            remove_dir_if_present(&self.staging())
+                .map_err(|e| format!("remove incomplete download: {e}"))?;
+        }
+        result
+    }
+
+    fn install_locked(
+        &self,
+        read_timeout: std::time::Duration,
+        cancel: &AtomicBool,
+        on_event: &DownloadCallback,
+    ) -> Result<(), String> {
+        let cancelled = || cancel.load(Ordering::SeqCst);
+        let cancel_err = || CANCELLED.to_string();
         if self.dir.join(MARKER).is_file() && self.installed() {
             on_event(DownloadEvent::Done);
             return Ok(());
@@ -1551,10 +1569,48 @@ fn publish_install(
     Ok(())
 }
 
-/// Leftover staged files (failed or cancelled install) that no running
-/// download owns; Settings offers to discard them.
-pub fn has_stale_staging(data_dir: &Path, entry: &ModelEntry) -> bool {
-    model_asset(data_dir, entry).staging().exists() && !busy(entry.id)
+/// Staging dir of the model or runtime pack `id`.
+fn staging_of(data_dir: &Path, id: &str) -> Option<PathBuf> {
+    let pack = QWEN_PACKS.iter().find(|p| p.id == id);
+    pack.map(|p| crate::qwen_runtime::staging_dir(data_dir, p.subdir))
+        .or_else(|| find_asset(data_dir, id).map(|a| a.staging()))
+}
+
+/// Leftover staged files (failed or interrupted install) that no running
+/// download owns; Settings offers to remove them.
+pub fn has_incomplete(data_dir: &Path, id: &str) -> bool {
+    staging_of(data_dir, id).is_some_and(|dir| dir.exists()) && !busy(id)
+}
+
+/// Remove the unfinished files of `id` and forget its failed attempt.
+/// A working install stays. Refused while a job owns the files.
+pub fn discard_incomplete(data_dir: &Path, id: &str) -> std::io::Result<()> {
+    if busy(id) {
+        return Err(std::io::ErrorKind::WouldBlock.into());
+    }
+    let _locks = lock_asset_change(data_dir, id)?;
+    if let Some(pack) = QWEN_PACKS.iter().find(|p| p.id == id) {
+        restore_qwen_backup(data_dir, pack)?;
+        let _ = std::fs::remove_file(crate::qwen_runtime::failed_log(data_dir, pack.subdir));
+    }
+    if let Some(staging) = staging_of(data_dir, id) {
+        remove_dir_if_present(&staging)?;
+    }
+    if let Ok(mut map) = downloads().lock()
+        && map
+            .get(id)
+            .is_some_and(|(s, _)| matches!(s.phase, DlPhase::Failed(_)))
+    {
+        map.remove(id);
+    }
+    Ok(())
+}
+
+fn remove_dir_if_present(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Verified files of an unfinished install, beside the final dir.
@@ -1824,7 +1880,7 @@ fn claim(id: &'static str, total: Option<u64>) -> Option<Arc<AtomicBool>> {
 }
 
 /// Run a claimed job, mirroring its events into the state map: removed
-/// on success, `Failed` on error.
+/// on success or cancel, `Failed` on error.
 fn run_claimed(id: &'static str, cancel: &AtomicBool, job: Job) {
     let cb: DownloadCallback = Arc::new(move |ev| {
         if let Ok(mut map) = downloads().lock()
@@ -1845,6 +1901,9 @@ fn run_claimed(id: &'static str, cancel: &AtomicBool, job: Job) {
     if let Ok(mut map) = downloads().lock() {
         match result {
             Ok(()) => {
+                map.remove(id);
+            }
+            Err(e) if e == CANCELLED => {
                 map.remove(id);
             }
             Err(e) => {
@@ -1892,6 +1951,19 @@ pub fn cancel_download(id: &str) {
     {
         cancel.store(true, Ordering::SeqCst);
     }
+}
+
+fn find_asset(data_dir: &Path, id: &str) -> Option<Asset> {
+    if let Some(model) = find_model(id) {
+        return Some(model_asset(data_dir, model));
+    }
+    if let Some(pack) = GPU_PACKS.iter().find(|p| p.id == id) {
+        return Some(gpu_asset(data_dir, pack));
+    }
+    if let Some(pack) = SHERPA_PACKS.iter().find(|p| p.id == id) {
+        return Some(sherpa_asset(data_dir, pack));
+    }
+    needle_asset(data_dir).ok().filter(|a| a.id == id)
 }
 
 /// Every installable with its asset view (models, then runtime packs).
@@ -2384,9 +2456,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, "cancelled");
         assert!(!dest.exists());
-        assert!(staging.join("encoder.int8.onnx").exists());
+        assert!(!staging.exists());
 
         // Cancel after every file verified still blocks the publish.
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("encoder.int8.onnx"), b"weights").unwrap();
+        std::fs::write(staging.join("tokens.txt"), b"a 0\n").unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let cb: DownloadCallback = Arc::new(move |ev| {
@@ -2820,6 +2895,46 @@ mod tests {
     }
 
     #[test]
+    fn cancel_returns_to_download_and_failures_can_be_removed() {
+        let data = tempfile::tempdir().unwrap();
+        // A model, one pack of each runtime, and the Qwen environment.
+        for id in [
+            "small",
+            GPU_PACKS[0].id,
+            SHERPA_PACKS[0].id,
+            NEEDLE_ENGINE_ID,
+            QWEN_PACKS[1].id,
+        ] {
+            let staging = staging_of(data.path(), id).expect(id);
+            let run = |error: &'static str| {
+                let cancel = claim(id, None).expect(id);
+                assert!(
+                    !has_incomplete(data.path(), id),
+                    "{id}: a job owns the files"
+                );
+                assert!(discard_incomplete(data.path(), id).is_err());
+                run_claimed(id, &cancel, Box::new(move |_, _| Err(error.to_string())));
+            };
+            run(CANCELLED);
+            assert!(download_state(id).is_none(), "{id}: cancel is not an error");
+
+            std::fs::create_dir_all(&staging).unwrap();
+            std::fs::write(staging.join("weights"), b"half").unwrap();
+            // The previous install must survive removing the leftovers.
+            let live = find_asset(data.path(), id).map(|_| fake_install(data.path(), id));
+            run("http status: 500");
+            assert!(has_incomplete(data.path(), id));
+            let locks = lock_asset_change(data.path(), id).unwrap();
+            assert!(discard_incomplete(data.path(), id).is_err());
+            assert!(download_state(id).is_some(), "{id}: still offers removal");
+            drop(locks);
+            discard_incomplete(data.path(), id).unwrap();
+            assert!(!staging.exists() && download_state(id).is_none(), "{id}");
+            assert!(live.is_none_or(|dir| dir.join(MARKER).is_file()), "{id}");
+        }
+    }
+
+    #[test]
     fn precancelled_tiny_reinstall_keeps_verified_model() {
         let data = tempfile::tempdir().unwrap();
         let entry = find_model("tiny").unwrap();
@@ -2829,7 +2944,7 @@ mod tests {
         assert_eq!(err, "cancelled");
         assert!(is_installed(data.path(), entry));
         assert_eq!(std::fs::read(dir.join(MARKER)).unwrap(), marker);
-        assert!(!has_stale_staging(data.path(), entry));
+        assert!(!has_incomplete(data.path(), entry.id));
     }
 
     #[test]
@@ -2999,13 +3114,13 @@ mod tests {
         assert!(!is_installed(data.path(), entry));
         assert_eq!(std::fs::read(&sidecar).unwrap(), b"legacy sidecar");
         assert!(dir.join("whistle.cact").is_file());
-        assert!(!has_stale_staging(data.path(), entry));
+        assert!(!has_incomplete(data.path(), entry.id));
         match download_state(entry.id).map(|d| d.phase) {
             Some(DlPhase::Failed(e)) => assert!(e.contains("failed verification"), "{e}"),
             other => panic!("unexpected {other:?}"),
         }
         delete_model(data.path(), entry).unwrap();
-        assert!(!has_stale_staging(data.path(), entry));
+        assert!(!has_incomplete(data.path(), entry.id));
         downloads().lock().unwrap().remove(entry.id);
     }
 
@@ -3223,11 +3338,6 @@ pub fn start_gpu_download(data_dir: PathBuf, id: &'static str) {
         Some(pack.archive.file.bytes),
         Box::new(move |cancel, cb| download_gpu_pack(&data_dir, pack, cancel, cb)),
     );
-}
-
-/// Cancel an in-flight GPU download.
-pub fn cancel_gpu_download(id: &str) {
-    cancel_download(id);
 }
 
 // ---------------------------------------------------------------- sherpa runtimes
@@ -3794,14 +3904,7 @@ pub fn download_qwen_runtime(
     let staging = qr::staging_dir(data_dir, pack.subdir);
     let runtime = qr::runtime_dir(data_dir, pack.subdir);
     let backup = qr::backup_dir(data_dir, pack.subdir);
-    // A killed installer can leave the old runtime in backup and an
-    // unverified replacement at its original path.
-    if backup.exists() && !qwen_installed(data_dir, pack) {
-        if runtime.exists() {
-            std::fs::remove_dir_all(&runtime).map_err(|e| format!("clear partial runtime: {e}"))?;
-        }
-        std::fs::rename(&backup, &runtime).map_err(|e| format!("restore previous runtime: {e}"))?;
-    }
+    restore_qwen_backup(data_dir, pack).map_err(|e| format!("restore previous runtime: {e}"))?;
     // Stale staging from an interrupted (SIGKILL) run: owned, drop it.
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| format!("mkdir staging: {e}"))?;
@@ -4028,6 +4131,18 @@ pub fn download_qwen_runtime(
     }
 }
 
+/// A killed installer can leave the old runtime in backup and an
+/// unverified replacement at its original path.
+fn restore_qwen_backup(data_dir: &Path, pack: &QwenPack) -> std::io::Result<()> {
+    let backup = crate::qwen_runtime::backup_dir(data_dir, pack.subdir);
+    if backup.exists() && !qwen_installed(data_dir, pack) {
+        let runtime = qwen_runtime_dir(data_dir, pack);
+        remove_dir_if_present(&runtime)?;
+        std::fs::rename(&backup, &runtime)?;
+    }
+    Ok(())
+}
+
 /// Remove a Qwen runtime + its staging/backup. Refuses while an
 /// install is in flight (cancel first): deleting files out from
 /// under the installer worker must not recreate them afterward.
@@ -4057,7 +4172,7 @@ pub fn delete_qwen_runtime(data_dir: &Path, pack: &QwenPack) -> std::io::Result<
 
 /// Start a Qwen runtime provision on a worker thread. No-op if running.
 /// Shares the download state map with model downloads (Retry after
-/// failure re-enters here; Cancel sets the flag the installer polls).
+/// failure re-enters here; `cancel_download` sets the flag it polls).
 pub fn start_qwen_runtime_download(data_dir: PathBuf, id: &'static str) {
     let Some(pack) = QWEN_PACKS.iter().find(|p| p.id == id) else {
         return;
@@ -4067,13 +4182,6 @@ pub fn start_qwen_runtime_download(data_dir: PathBuf, id: &'static str) {
         Some(pack.size_bytes),
         Box::new(move |cancel, on_event| download_qwen_runtime(&data_dir, pack, cancel, on_event)),
     );
-}
-
-/// Cancel an in-flight Qwen runtime provision. Distinct from
-/// failure: the worker reports `"cancelled"` and the UI offers
-/// Retry (not Remove-only).
-pub fn cancel_qwen_runtime_download(id: &str) {
-    cancel_download(id);
 }
 
 #[cfg(test)]
