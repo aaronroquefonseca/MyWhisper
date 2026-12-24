@@ -164,6 +164,20 @@ authoritative digest into a temporary recipe before installing. For direct
 `makepkg` use, use the release-attached recipe, not the source template's old
 artifact checksum. Never move an existing published version tag.
 
+## AUR package
+
+`mywhisper-bin` is made from the same recipe and the published archive:
+`apps/linux/packaging/arch/aur.sh render VERSION FOLDER` writes the `PKGBUILD`,
+`.SRCINFO` and install message. The **AUR package** workflow builds and installs
+it in a clean Arch container on every change to the recipe, and **release
+checks** publishes it after each stable release.
+
+Publishing needs the repository secret `AUR_SSH_PRIVATE_KEY`, the private half
+of an SSH key registered in the AUR account. Without it the workflow only warns.
+To publish an existing version, run **AUR package** by hand with `publish`
+selected. The first push creates the package. Older versions than the one on
+the AUR are refused.
+
 ## CI triggers
 
 - PR opened/reopened/new commits: formatting, strict lint, Rust tests,

@@ -58,6 +58,7 @@ jobs:
         working-directory: apps/linux
     outputs:
       tag: ${{ steps.candidate.outputs.tag }}
+      version: ${{ steps.candidate.outputs.version }}
       source-sha: ${{ steps.candidate.outputs.source-sha }}
     steps:
       - name: Native prerequisites
@@ -145,7 +146,7 @@ jobs:
           from pathlib import Path
           metadata = json.loads(Path('.release-candidate/release.json').read_text())
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f"tag={metadata['tag']}\nsource-sha={metadata['source_sha']}\n")
+              output.write(f"tag={metadata['tag']}\nversion={metadata['version']}\nsource-sha={metadata['source_sha']}\n")
           PY
           cp security-audit.json .release-candidate/security-audit.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -196,3 +197,14 @@ jobs:
             arguments+=(--latest)
           fi
           gh release create "$RELEASE_TAG" "mywhisper-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz" PKGBUILD SHA256SUMS security-audit.json release.json "${arguments[@]}"
+
+  aur:
+    needs: [checks, publish]
+    # Prereleases stay off the AUR.
+    if: ${{ !contains(needs.checks.outputs.tag, '-') }}
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ needs.checks.outputs.version }}
+      publish: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
