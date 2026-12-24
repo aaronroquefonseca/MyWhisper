@@ -21,7 +21,7 @@ mod worker;
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -38,6 +38,8 @@ pub const WORKER_ARG: &str = "--engine-worker";
 pub const STATUS_FILE: &str = "engine.json";
 /// Error of work that Stop interrupted.
 pub const STOPPED: &str = "the speech engine was stopped";
+
+const STUCK: &str = "the speech engine took too long";
 
 /// Big models from a slow disk.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
@@ -114,6 +116,13 @@ enum Fault {
     Lost(String),
 }
 
+/// The settings window reads these files at any moment, so they are
+/// replaced whole.
+pub(crate) fn write_status(path: &Path, json: &[u8]) {
+    let fresh = path.with_extension("tmp");
+    let _ = std::fs::write(&fresh, json).and_then(|()| std::fs::rename(&fresh, path));
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -140,9 +149,7 @@ impl Worker {
     fn call(&self, request: &Request, audio: &[f32], limit: Duration) -> Result<Reply, Fault> {
         let lost = |e: std::io::Error| {
             Fault::Lost(match e.kind() {
-                ErrorKind::WouldBlock | ErrorKind::TimedOut => {
-                    "the speech engine took too long".to_string()
-                }
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => STUCK.to_string(),
                 _ => "the speech engine closed unexpectedly".to_string(),
             })
         };
@@ -253,7 +260,7 @@ impl Engine {
         if let Some(path) = self.status_file.get()
             && let Ok(json) = serde_json::to_vec(&state.status())
         {
-            let _ = std::fs::write(path, json);
+            write_status(path, &json);
         }
     }
 
@@ -269,7 +276,17 @@ impl Engine {
 
     /// Load `spec` unless it is loaded. Blocks until it can transcribe.
     pub fn start(&self, spec: &Spec, ticket: u64) -> Result<(), String> {
-        self.acquire(spec, ticket).map(drop)
+        self.acquire(spec, ticket, false).map(drop)
+    }
+
+    /// [`start`](Self::start) for a recording that has begun, unless a
+    /// load is under way: its transcript waits for that one anyway.
+    pub fn head_start(&self, spec: &Spec, ticket: u64) -> Result<(), String> {
+        let loading = self.changing.try_lock().is_err();
+        if loading {
+            return Ok(());
+        }
+        self.start(spec, ticket)
     }
 
     /// Turn the engine off now, whatever it is doing, and free its memory.
@@ -320,7 +337,7 @@ impl Engine {
             self.ticket()
         };
         if let Some(spec) = wanted
-            && let Err(e) = self.load(spec, ticket)
+            && let Err(e) = self.load(spec, ticket, false)
         {
             eprintln!("[engine] {}: {e}", spec.id);
         }
@@ -332,7 +349,8 @@ impl Engine {
         self.enter(state, Phase::Failed(error.to_string()));
     }
 
-    fn acquire(&self, spec: &Spec, ticket: u64) -> Result<Job<'_>, String> {
+    /// The running engine, or a new one, on the `processor` if asked.
+    fn acquire(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
         let _changing = lock(&self.changing);
         {
             let state = lock(&self.state);
@@ -346,7 +364,7 @@ impl Engine {
                 return Ok(self.job(&state, worker));
             }
         }
-        self.load(spec, ticket)
+        self.load(spec, ticket, processor)
     }
 
     fn job<'a>(&'a self, state: &State, worker: &Arc<Worker>) -> Job<'a> {
@@ -361,14 +379,14 @@ impl Engine {
     /// Replace the process by one that holds `spec`. The caller holds
     /// `changing`. A graphics card that fails (driver, memory) is retried
     /// on the processor.
-    fn load(&self, spec: &Spec, ticket: u64) -> Result<Job<'_>, String> {
+    fn load(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
         let old = lock(&self.state).worker.clone();
         if let Some(old) = old {
             // Let the request that is running finish first.
             let _idle = lock(&old.link);
             lock(&self.state).unload();
         }
-        let attempts: &[bool] = if spec.cpu_only {
+        let attempts: &[bool] = if spec.cpu_only || processor {
             &[true]
         } else {
             &[false, true]
@@ -451,13 +469,25 @@ impl Engine {
             language: language.to_string(),
             words: words.to_vec(),
         };
+        let mut losses = 0;
         loop {
-            let job = self.acquire(spec, ticket)?;
+            let job = self.acquire(spec, ticket, losses == 2)?;
+            let on_card = !lock(&self.state)
+                .device
+                .as_deref()
+                .is_some_and(|device| device.eq_ignore_ascii_case("cpu"));
             match job.worker.text(&request, audio) {
                 Ok(text) => return Ok(text),
                 Err(Fault::Refused(e)) => return Err(e),
+                Err(Fault::Lost(e)) if self.lost(&job.worker, &e) => {
+                    // A graphics card may work again in a new process;
+                    // after that the processor has to do.
+                    if !on_card || losses == 2 || e == STUCK {
+                        return Err(e);
+                    }
+                    losses += 1;
+                }
                 // Replaced under us: ask the new one.
-                Err(Fault::Lost(e)) if self.lost(&job.worker, &e) => return Err(e),
                 Err(Fault::Lost(_)) => {}
             }
         }
@@ -465,7 +495,7 @@ impl Engine {
 
     /// Start a live transcript. Only for models that can stream.
     pub fn stream(&self, spec: &Spec, ticket: u64, language: &str) -> Result<Stream<'_>, String> {
-        let job = self.acquire(spec, ticket)?;
+        let job = self.acquire(spec, ticket, false)?;
         let id = {
             let mut state = lock(&self.state);
             state.streams += 1;

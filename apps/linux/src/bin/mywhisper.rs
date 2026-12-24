@@ -266,39 +266,42 @@ fn run_headless(
                             // Press: arm the RAM capture tap (+ open a
                             // streaming session when the engine does
                             // realtime). Prefs read fresh so UI edits
-                            // apply to the very next utterance. Pooled:
-                            // saturation drops the press, never the app.
+                            // apply to the very next utterance. Its own
+                            // thread: jobs that wait for a model to load
+                            // must not hold up a recording.
                             // Ticket taken here, in GTK event order, so a
-                            // release that beats the pooled arm cancels it.
+                            // release that beats the arming cancels it.
                             let ticket = mywhisper::transcribe::register_press();
                             let tx_failed = tx_done.clone();
-                            if let Err(e) = mywhisper::runtime::submit("press-arm", move || {
-                                let failure = match mywhisper::paths::AppPaths::create()
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|paths| {
-                                        mywhisper::store::Store::open(&paths.db_file())
-                                            .map(|store| (paths.data_dir.clone(), store))
-                                            .map_err(|e| e.to_string())
-                                    }) {
-                                    Ok((data_dir, store)) => {
-                                        let settings = store.load_settings();
-                                        mywhisper::transcribe::begin_utterance_for(
-                                            ticket,
-                                            settings.stt,
-                                            settings.privacy.keep_audio_recordings,
-                                            &data_dir,
-                                            settings.preferences.mic_release_delay_ms,
-                                        )
+                            if let Err(e) =
+                                mywhisper::runtime::spawn_dedicated("press-arm", move || {
+                                    let failure = match mywhisper::paths::AppPaths::create()
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|paths| {
+                                            mywhisper::store::Store::open(&paths.db_file())
+                                                .map(|store| (paths.data_dir.clone(), store))
+                                                .map_err(|e| e.to_string())
+                                        }) {
+                                        Ok((data_dir, store)) => {
+                                            let settings = store.load_settings();
+                                            mywhisper::transcribe::begin_utterance_for(
+                                                ticket,
+                                                settings.stt,
+                                                settings.privacy.keep_audio_recordings,
+                                                &data_dir,
+                                                settings.preferences.mic_release_delay_ms,
+                                            )
+                                        }
+                                        Err(e) => {
+                                            eprintln!("[stt] press: {e}");
+                                            Some("dictation.err.lost")
+                                        }
+                                    };
+                                    if let Some(tag) = failure {
+                                        let _ = tx_failed.send(PillCmd::Failed(press, tag));
                                     }
-                                    Err(e) => {
-                                        eprintln!("[stt] press: {e}");
-                                        Some("dictation.err.lost")
-                                    }
-                                };
-                                if let Some(tag) = failure {
-                                    let _ = tx_failed.send(PillCmd::Failed(press, tag));
-                                }
-                            }) {
+                                })
+                            {
                                 eprintln!("[stt] press: {e}");
                                 let _ = tx_done.send(PillCmd::Failed(press, "dictation.err.lost"));
                             }
