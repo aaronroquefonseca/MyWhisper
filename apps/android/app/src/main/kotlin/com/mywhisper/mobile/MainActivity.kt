@@ -240,8 +240,12 @@ class MainActivity : ComponentActivity() {
          * vendor default, which requires an API key). Pure for unit tests.
          */
         @JvmStatic
-        internal fun isServerConfigured(s: JSONObject?): Boolean {
-            val entries = s?.optJSONObject("stt")?.optJSONArray("entries") ?: return false
+        internal fun isServerConfigured(s: JSONObject?): Boolean = firstReadyServer(s) != null
+
+        /** The cloud or server speech provider that is tried first. */
+        @JvmStatic
+        internal fun firstReadyServer(s: JSONObject?): JSONObject? {
+            val entries = s?.optJSONObject("stt")?.optJSONArray("entries") ?: return null
             for (i in 0 until entries.length()) {
                 val e = entries.optJSONObject(i) ?: continue
                 if (!e.optBoolean("enabled", true)) continue
@@ -249,9 +253,9 @@ class MainActivity : ComponentActivity() {
                 if (e.optString("model").isBlank()) continue
                 if (e.optString("kind") == "SelfHosted" && e.optString("url").isBlank()) continue
                 if (cloudCredentialsMissing(e.optString("kind"), e.optString("url"), e.optString("api_key"))) continue
-                return true
+                return e
             }
-            return false
+            return null
         }
 
         /**
@@ -1062,6 +1066,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Downloads show their progress as a notification: ask once, when the first one starts. */
+    private fun askNotificationsForDownload() {
+        val asked = getSharedPreferences("mw_state", MODE_PRIVATE).getBoolean("notification_requested", false)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !asked) requestNotificationPermission()
+    }
+
     private fun requestNotificationPermission() {
         refreshPermStates()
         if (notificationsAllowed.value) return
@@ -1742,7 +1752,8 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             0 -> ActivityHome(s, onNavigate = ::navigate, onOpenProviders = { tab = it })
                             9 -> BubbleScreen(s, onBehavior = { navigate(10) })
-                            16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) }, onLater = { finishOnboarding() })
+                            16 -> OnboardingScreen(s, onFinish = { finishOnboarding(); navigate(9) }, onLater = { finishOnboarding() },
+                                onProviders = { finishOnboarding(); tab = 1 })
                             18 -> SetupScreen(s)
                             1, 2 -> ProvidersScreen(s, tab) { tab = it }
                             3 -> DictionaryScreen(onSync = { navigate(6) })
@@ -2285,12 +2296,12 @@ class MainActivity : ComponentActivity() {
 
     /**
      * First run: welcome, button setup (required: the pager stops there until
-     * microphone, overlay and dictation service are granted), optional
-     * notifications, then practice with the real floating button. Finishing
+     * microphone, overlay and dictation service are granted), where speech is
+     * transcribed (optional), then practice with the real floating button. Finishing
      * lands on the floating button settings.
      */
     @Composable
-    private fun OnboardingScreen(s: JSONObject, onFinish: () -> Unit, onLater: () -> Unit) {
+    private fun OnboardingScreen(s: JSONObject, onFinish: () -> Unit, onLater: () -> Unit, onProviders: () -> Unit) {
         val setup = bubbleSetupState(s)
         val permissionsDone = setup.microphone && setup.overlay && setup.dictationService
         val pages = if (permissionsDone) 4 else 2
@@ -2314,8 +2325,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         1 -> ButtonSetupContent(setup)
-                        2 -> OnboardingNotificationsPage()
-                        else -> OnboardingPracticePage(active = pager.currentPage == 3, s = s)
+                        2 -> OnboardingSpeechPage(s, setup.speech, onProviders)
+                        else -> OnboardingPracticePage(active = pager.currentPage == 3, s = s, speechReady = setup.speech)
                     }
                     Spacer(Modifier.height(24.dp))
                 } }
@@ -2430,13 +2441,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Practice with the real floating button over a real text field. Only
-     * the transcription is fake ([OverlayService.practiceMode]), and only
-     * while this page is visible and the app is in the foreground.
+     * Practice with the real floating button over a real text field. Until
+     * speech is set up the transcription is fake ([OverlayService.practiceMode]),
+     * and only while this page is visible and the app is in the foreground.
      */
     @Composable
-    private fun OnboardingPracticePage(active: Boolean, s: JSONObject) {
+    private fun OnboardingPracticePage(active: Boolean, s: JSONObject, speechReady: Boolean) {
         val floatOn = s.optJSONObject("preferences")?.optBoolean("float_enabled", true) ?: true
+        androidx.compose.runtime.SideEffect { OverlayService.practiceReal = speechReady }
         if (active) {
             androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
                 OverlayService.practiceMode = true
@@ -2472,8 +2484,7 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
-        Text(getString(R.string.onb_try_note), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!speechReady) HelpText(getString(R.string.onb_try_note))
         val shown by OverlayService.practiceButtonShown.collectAsState()
         if (!shown) {
             Text(getString(R.string.onb_try_locked), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
@@ -2481,41 +2492,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Where dictations are transcribed. Optional: [onProviders] leaves for the full list, where on-device models are. */
     @Composable
-    private fun OnboardingNotificationsPage() {
-        @Suppress("UNUSED_EXPRESSION") resumeTick.intValue // re-read the channel after returning from Android settings
-        val hidden = statusChannelHidden()
-        OnboardingHeading(getString(R.string.onb_notif_title))
-        Text(getString(R.string.onb_notif_body), style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.height(12.dp))
-        listOf(R.string.onb_notif_point_1, R.string.onb_notif_point_2, R.string.onb_notif_point_3).forEach {
-            Row(Modifier.padding(vertical = 4.dp)) {
-                Text("•", Modifier.width(20.dp), color = MaterialTheme.colorScheme.primary)
-                Text(getString(it), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        if (!notificationsAllowed.value) {
-            Button(onClick = { requestNotificationPermission() }) { Text(getString(R.string.new_enable_notifications)) }
-            Text(getString(R.string.onb_notif_optional), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            Text("✓ " + getString(R.string.new_notifications_enabled), color = MaterialTheme.colorScheme.primary)
-            SettingsGroup(getString(R.string.onb_notif_quiet_title)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(getString(R.string.onb_notif_quiet_body), style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(12.dp))
-                    if (hidden) {
-                        Text("✓ " + getString(R.string.onb_notif_quiet_done), color = MaterialTheme.colorScheme.primary)
-                    } else {
-                        OutlinedButton(onClick = { openSettingsAndReturn(SettingsGuide.Step.STATUS_CHANNEL) }) {
-                            Text(getString(R.string.onb_notif_quiet_action))
-                        }
-                        SettingsHint(R.string.guide_hint_channel)
-                    }
+    private fun OnboardingSpeechPage(s: JSONObject, ready: Boolean, onProviders: () -> Unit) {
+        var form by remember { mutableStateOf<JSONObject?>(null) }
+        OnboardingHeading(getString(R.string.onb_speech_title))
+        Text(getString(R.string.onb_speech_body), style = MaterialTheme.typography.bodyLarge)
+        val current = firstReadyServer(s)
+        when {
+            current != null -> SettingsGroup {
+                SettingsBlock {
+                    // An unnamed server is stored as "Server"; say what it is instead.
+                    val name = current.optString("name").takeUnless { it.isBlank() || it == ProviderJob.SPEECH.autoName(ProviderJob.SPEECH.serverKind, "") }
+                        ?: if (current.optString("kind") == "Cloud") current.optString("provider") else getString(R.string.onb_speech_server)
+                    Text("✓ " + getString(R.string.onb_speech_done, name),
+                        color = MaterialTheme.colorScheme.primary)
                 }
+                DestinationRow(getString(R.string.onb_speech_change), null) { form = current }
+            }
+            ready -> SettingsGroup {
+                SettingsBlock { Text("✓ " + getString(R.string.onb_speech_local), color = MaterialTheme.colorScheme.primary) }
+            }
+            else -> {
+                SettingsGroup {
+                    DestinationRow(getString(R.string.onb_speech_cloud), getString(R.string.onb_speech_cloud_sub)) { form = newProvider("stt") }
+                    DestinationRow(getString(R.string.onb_speech_server), getString(R.string.onb_speech_server_sub)) {
+                        form = newProvider("stt", ProviderJob.SPEECH.serverKind)
+                    }
+                    if (sttRunnerSupported()) DestinationRow(getString(R.string.onb_speech_local), getString(R.string.onb_speech_local_sub), onProviders)
+                }
+                HelpText(getString(R.string.onb_speech_skip), Modifier.padding(PAGE_MARGIN))
             }
         }
+        form?.let { SpeechProviderForm(s, it, onClose = { form = null }) { form = null } }
     }
 
     @Composable
@@ -3124,6 +3133,7 @@ class MainActivity : ComponentActivity() {
             // Background path: bytes move in WorkManager (app-open not
             // required, own progress notification + Cancel); the row
             // tracks the unique work below for in-place progress.
+            askNotificationsForDownload()
             ModelDownloadManager.enqueueSttModel(this@MainActivity, m.id)
             trackModelDownload(m, resume = false)
         }
@@ -3717,30 +3727,35 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
-        dialog?.let {
-            ProviderForm(
-                ProviderJob.SPEECH, it, isNew = hasNoEntry(stt, it), localSupported = sttRunnerSupported(),
-                testAllowed = ::sttServerTestAllowed,
-                test = { draft, done -> testDraft("stt", draft, done) },
-                testRow = { kind, url, model, busy, result, enabled, onTest ->
-                    ProviderTestRow(busy, result, enabled, onTest, sttTestDisabledReason(kind, url, model))
-                },
-                onClose = { dialog = null },
-                onSave = { edited ->
-                    upsertEntry(stt, "entries", edited)
-                    save(); version++; dialog = null
-                },
-                hasOtherLocal = entryList(entriesOf(stt, "entries")).any { other ->
-                    other.optString("kind") == "Local" && other.optString("id") != it.optString("id")
-                },
-            )
-        }
+        dialog?.let { SpeechProviderForm(s, it, onClose = { dialog = null }) { version++; dialog = null } }
     }
 
-    /** A blank cloud provider; the form fills in the rest. */
-    private fun newProvider(prefix: String): JSONObject = JSONObject()
+    /** Adds or edits [entry] in the speech list; saving it is done when [onSaved] runs. */
+    @Composable
+    private fun SpeechProviderForm(s: JSONObject, entry: JSONObject, onClose: () -> Unit, onSaved: () -> Unit) {
+        val stt = sttObj(s)
+        ProviderForm(
+            ProviderJob.SPEECH, entry, isNew = hasNoEntry(stt, entry), localSupported = sttRunnerSupported(),
+            testAllowed = ::sttServerTestAllowed,
+            test = { draft, done -> testDraft("stt", draft, done) },
+            testRow = { kind, url, model, busy, result, enabled, onTest ->
+                ProviderTestRow(busy, result, enabled, onTest, sttTestDisabledReason(kind, url, model))
+            },
+            onClose = onClose,
+            onSave = { edited ->
+                upsertEntry(stt, "entries", edited)
+                save(); onSaved()
+            },
+            hasOtherLocal = entryList(entriesOf(stt, "entries")).any { other ->
+                other.optString("kind") == "Local" && other.optString("id") != entry.optString("id")
+            },
+        )
+    }
+
+    /** A blank provider; the form fills in the rest. */
+    private fun newProvider(prefix: String, kind: String = "Cloud"): JSONObject = JSONObject()
         .put("id", "$prefix-${UUID.randomUUID()}")
-        .put("kind", "Cloud")
+        .put("kind", kind)
         .put("enabled", true)
 
     private fun hasNoEntry(parent: JSONObject, entry: JSONObject): Boolean =
@@ -3905,6 +3920,7 @@ class MainActivity : ComponentActivity() {
             // Background path: bytes move in WorkManager (app-open not
             // required, own progress notification + Cancel); the row
             // tracks the unique work below for in-place progress.
+            askNotificationsForDownload()
             ModelDownloadManager.enqueueLlmAsset(this@MainActivity, a)
             trackLlmDownload(a, resume = false)
         }

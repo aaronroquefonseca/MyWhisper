@@ -587,25 +587,15 @@
     <string name="onb_welcome_body">MyWhisper adds a small floating button next to wherever you type. Talk, and your words appear as text.</string>
     <string name="onb_welcome_point_1">Works in any app: messages, notes, email, search.</string>
     <string name="onb_welcome_point_2">Fixes punctuation and filler words for you, if you want.</string>
-    <string name="onb_welcome_point_3">You choose where your voice is turned into text.</string>
+    <string name="onb_welcome_point_3">You choose where your recordings are transcribed.</string>
     <string name="onb_try_title">Try the button</string>
     <string name="onb_try_body">Tap the box below. The floating button appears next to the keyboard, just like in any other app.</string>
-    <string name="onb_try_note">Practice mode: whatever you say, it types an example sentence. Set up a transcription provider in Providers and it will type what you actually say.</string>
+    <string name="onb_try_note">In practice mode, the same example sentence appears no matter what you say.</string>
     <string name="onb_setup_title">Set up the button</string>
     <string name="onb_setup_body">Three permissions let the button appear over other apps and type for you. MyWhisper only listens while you hold or tap the button.</string>
     <string name="onb_setup_complete">All set! The button is ready to use.</string>
-    <string name="onb_notif_title">Notifications (optional)</string>
-    <string name="onb_notif_body">MyWhisper works without them. If you allow them, you also get:</string>
-    <string name="onb_notif_point_1">A quick way to bring the button back after you snooze it.</string>
-    <string name="onb_notif_point_2">Progress while on-device models download.</string>
-    <string name="onb_notif_point_3">A heads-up when your devices sync.</string>
-    <string name="onb_notif_optional">You can change this anytime in Settings.</string>
-    <string name="onb_notif_quiet_title">Prefer fewer notifications?</string>
-    <string name="onb_notif_quiet_body">While the button is on, Android keeps a small notification visible. You can hide it; the button keeps working.</string>
-    <string name="onb_notif_quiet_done">The always-on notification is hidden</string>
-    <string name="onb_notif_quiet_action">Hide the always-on notification</string>
     <string name="onb_next">Next</string>
-    <string name="onb_finish">Customize the button</string>
+    <string name="onb_finish">Customize</string>
     <string name="dict_sync_hint">Keep your words and snippets on all your devices</string>
     <string name="dict_snippet_say">Say “%1$s”</string>
     <string-array name="tutorial_samples">
@@ -644,7 +634,6 @@
     <string name="sync_waiting_sub">You sent a pairing request. Accept it on the other device; no action needed here except cancel.</string>
     <!-- Settings guide (#125): one line before a Settings jump, and the picture-in-picture card. -->
     <string name="guide_hint_overlay">Find MyWhisper and turn on “Allow display over other apps”.</string>
-    <string name="guide_hint_channel">Turn off the switch at the top.</string>
     <string name="guide_hint_a11y">Android will show a warning: tap Allow.</string>
     <string name="guide_a11y_title">Turn on dictation</string>
     <!-- Accessibility steps by manufacturer: unconfirmed on real devices, check before release. -->
@@ -741,4 +730,15 @@
     <string name="dict_add_from_history">Add to dictionary</string>
     <string name="dict_add_from_history_help">Tap a misspelled word, then correct it.</string>
     <string name="dict_added">Added “%1$s” to your dictionary</string>
+    <string name="onb_speech_title">Where should your dictations be transcribed?</string>
+    <string name="onb_speech_body">Choose who processes your recordings. You can change this anytime in Providers.</string>
+    <string name="onb_speech_cloud">Cloud provider</string>
+    <string name="onb_speech_cloud_sub">Fast, accurate transcription. You\'ll need an account and an API key.</string>
+    <string name="onb_speech_server">Your computer or server</string>
+    <string name="onb_speech_server_sub">Your recordings go only to a computer or server you control. You\'ll need its address.</string>
+    <string name="onb_speech_local">On this phone</string>
+    <string name="onb_speech_local_sub">Once you download a model, you can dictate without an internet connection.</string>
+    <string name="onb_speech_done">All set. %1$s will transcribe your recordings.</string>
+    <string name="onb_speech_change">Choose another provider</string>
+    <string name="onb_speech_skip">You can skip this step for now. The floating button won\'t type what you say until you set up a speech provider.</string>
 </resources>

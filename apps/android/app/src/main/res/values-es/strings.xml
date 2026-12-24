@@ -592,25 +592,15 @@
     <string name="onb_welcome_body">MyWhisper añade un pequeño botón flotante junto a donde escribes. Habla y tus palabras aparecen como texto.</string>
     <string name="onb_welcome_point_1">Funciona en cualquier app: mensajes, notas, correo, búsquedas.</string>
     <string name="onb_welcome_point_2">Corrige la puntuación y las muletillas por ti, si quieres.</string>
-    <string name="onb_welcome_point_3">Tú eliges dónde se convierte tu voz en texto.</string>
+    <string name="onb_welcome_point_3">Tú eliges dónde se transcriben tus grabaciones.</string>
     <string name="onb_try_title">Prueba el botón</string>
     <string name="onb_try_body">Toca el cuadro de abajo. El botón flotante aparece junto al teclado, igual que en cualquier otra app.</string>
-    <string name="onb_try_note">Modo práctica: digas lo que digas, escribe una frase de ejemplo. Configura un proveedor de transcripción en Proveedores y escribirá lo que de verdad digas.</string>
+    <string name="onb_try_note">En el modo de prueba, digas lo que digas, se escribe siempre la misma frase de ejemplo.</string>
     <string name="onb_setup_title">Prepara el botón</string>
     <string name="onb_setup_body">Tres permisos permiten que el botón aparezca sobre otras apps y escriba por ti. MyWhisper solo escucha mientras tocas o mantienes el botón.</string>
     <string name="onb_setup_complete">¡Listo! El botón ya se puede usar.</string>
-    <string name="onb_notif_title">Notificaciones (opcional)</string>
-    <string name="onb_notif_body">MyWhisper funciona sin ellas. Si las permites, además tendrás:</string>
-    <string name="onb_notif_point_1">Una forma rápida de recuperar el botón después de pausarlo.</string>
-    <string name="onb_notif_point_2">El progreso mientras se descargan los modelos del dispositivo.</string>
-    <string name="onb_notif_point_3">Un aviso cuando tus dispositivos se sincronizan.</string>
-    <string name="onb_notif_optional">Puedes cambiarlo cuando quieras en Ajustes.</string>
-    <string name="onb_notif_quiet_title">¿Prefieres menos notificaciones?</string>
-    <string name="onb_notif_quiet_body">Mientras el botón está activo, Android mantiene visible una pequeña notificación. Puedes ocultarla; el botón sigue funcionando.</string>
-    <string name="onb_notif_quiet_done">La notificación permanente está oculta</string>
-    <string name="onb_notif_quiet_action">Ocultar la notificación permanente</string>
     <string name="onb_next">Siguiente</string>
-    <string name="onb_finish">Personalizar el botón</string>
+    <string name="onb_finish">Personalizar</string>
     <string name="dict_sync_hint">Mantén tus palabras y fragmentos en todos tus dispositivos</string>
     <string name="dict_snippet_say">Di «%1$s»</string>
     <string-array name="tutorial_samples">
@@ -648,7 +638,6 @@
     <string name="sync_waiting_sub">Enviaste una solicitud de emparejamiento. Acéptala en el otro dispositivo; aquí solo puedes cancelarla.</string>
     <!-- Guía de Ajustes (#125): una línea antes de abrir Ajustes y la tarjeta de imagen en imagen. -->
     <string name="guide_hint_overlay">Busca MyWhisper y activa “Permitir mostrar sobre otras aplicaciones”.</string>
-    <string name="guide_hint_channel">Desactiva el interruptor de arriba.</string>
     <string name="guide_hint_a11y">Android mostrará un aviso: toca Permitir.</string>
     <string name="guide_a11y_title">Activa el dictado</string>
     <!-- Pasos de Accesibilidad por fabricante: sin confirmar en dispositivos reales. -->
@@ -750,4 +739,15 @@
     <string name="dict_add_from_history">Añadir al diccionario</string>
     <string name="dict_add_from_history_help">Toca la palabra que esté mal escrita y corrígela.</string>
     <string name="dict_added">Se ha añadido «%1$s» al diccionario</string>
+    <string name="onb_speech_title">¿Dónde quieres que se transcriban tus dictados?</string>
+    <string name="onb_speech_body">Elige dónde se procesan tus grabaciones. Puedes cambiarlo cuando quieras en «Proveedores».</string>
+    <string name="onb_speech_cloud">Proveedor en la nube</string>
+    <string name="onb_speech_cloud_sub">Transcripción rápida y precisa. Necesitas una cuenta y una clave de API.</string>
+    <string name="onb_speech_server">Tu ordenador o servidor</string>
+    <string name="onb_speech_server_sub">Tus grabaciones solo se envían a un ordenador o servidor que controlas tú. Necesitas su dirección.</string>
+    <string name="onb_speech_local">En este móvil</string>
+    <string name="onb_speech_local_sub">Cuando hayas descargado un modelo, podrás dictar sin conexión a internet.</string>
+    <string name="onb_speech_done">Todo listo. %1$s transcribirá tus grabaciones.</string>
+    <string name="onb_speech_change">Elegir otro proveedor</string>
+    <string name="onb_speech_skip">Puedes saltarte este paso por ahora. El botón flotante no escribirá lo que dictes hasta que configures un proveedor de voz.</string>
 </resources>
