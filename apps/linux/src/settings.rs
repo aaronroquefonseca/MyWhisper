@@ -16,6 +16,31 @@ pub struct AppSettings {
     pub system: SystemSettings,
     pub dictionary: Dictionary,
     pub sync: SyncSettings,
+    #[serde(default)]
+    pub sharing: SharingSettings,
+}
+
+/// Let other devices transcribe with this computer's speech model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharingSettings {
+    pub enabled: bool,
+    /// Devices on the network, not only programs on this computer.
+    pub network: bool,
+    pub port: u16,
+    /// Asked of everyone on the network.
+    pub password: String,
+}
+
+impl Default for SharingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            network: true,
+            port: 8080,
+            password: String::new(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -511,7 +536,8 @@ pub struct SttSettings {
     /// a model idle longer is unloaded.
     #[serde(default)]
     pub keep_warm: String,
-    /// Saved by versions whose engines were servers, for sharing them.
+    /// Saved by versions whose engines were servers: the port, and whether
+    /// the network could reach it. `share` turns them into sharing.
     #[serde(default)]
     pub server_port: String,
     #[serde(default)]

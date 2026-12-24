@@ -2763,6 +2763,273 @@ fn refresh_engine_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, s
     start.set_tooltip_text((!runnable).then(|| tr("engine.needs")));
 }
 
+/// Run `save` when the user is done with a field, not on every key.
+fn on_commit(field: &impl IsA<gtk4::Widget>, save: impl Fn() + 'static) {
+    let focus = gtk4::EventControllerFocus::new();
+    focus.connect_leave(move |_| save());
+    field.add_controller(focus);
+}
+
+/// Sharing this computer's model with other devices (`crate::share`).
+fn append_sharing(root: &GtkBox, state: &Rc<AppState>) {
+    use crate::share;
+    let (card, rows) = group(tr("group.sharing"));
+    let save: Rc<dyn Fn()> = Rc::new({
+        let persist = persist_prefs(state.clone());
+        move || {
+            persist();
+            // Without a service there is nothing to refresh.
+            if let Err(e) = crate::hotkey::command::send("share-refresh") {
+                eprintln!("[share] {e}");
+            }
+        }
+    });
+    let note = |text: &str| {
+        let note = Label::new(Some(text));
+        note.add_css_class("dim");
+        note.set_xalign(0.0);
+        note.set_wrap(true);
+        note
+    };
+    let saved = state.settings.borrow().sharing.clone();
+
+    let (b, _) = row(tr("share.enable"));
+    let on = Switch::new();
+    on.set_active(saved.enabled);
+    on.set_valign(gtk4::Align::Center);
+    b.append(&on);
+    rows.append(&b);
+    rows.append(&note(tr("share.enable.about")));
+
+    // The rest matters only while it is on.
+    let details = GtkBox::new(Orientation::Vertical, 0);
+    details.add_css_class("settings-rows");
+    rows.append(&details);
+
+    let (b, _) = row(tr("share.who"));
+    let who = DropDown::new(
+        Some(StringList::new(&[
+            tr("share.who.network"),
+            tr("share.who.local"),
+        ])),
+        None::<gtk4::Expression>,
+    );
+    who.set_selected((!saved.network).into());
+    b.append(&who);
+    details.append(&b);
+
+    let (b, _) = row(tr("share.port"));
+    let port = Entry::new();
+    port.set_input_purpose(gtk4::InputPurpose::Digits);
+    port.set_text(&saved.port.to_string());
+    b.append(&port);
+    details.append(&b);
+
+    let password_box = GtkBox::new(Orientation::Vertical, 0);
+    password_box.add_css_class("settings-rows");
+    let (b, _) = row(tr("share.password"));
+    let password = gtk4::PasswordEntry::new();
+    password.set_show_peek_icon(true);
+    password.set_hexpand(true);
+    // Keeps the buttons from squeezing it in a narrow window.
+    password.set_size_request(130, -1);
+    password.update_property(&[gtk4::accessible::Property::Label(tr("share.password"))]);
+    password.set_text(&saved.password);
+    b.append(&password);
+    let copy_password = Button::with_label(tr("action.copy"));
+    let renew = Button::with_label(tr("share.password.new"));
+    row_actions(&b, &[copy_password.upcast_ref(), renew.upcast_ref()]);
+    center_controls(&b);
+    password_box.append(&b);
+    password_box.append(&note(tr("share.password.about")));
+    details.append(&password_box);
+
+    let (b, _) = row(tr("share.address"));
+    let address = Label::new(None);
+    address.set_xalign(0.0);
+    address.set_wrap(true);
+    address.set_selectable(true);
+    address.set_hexpand(true);
+    b.append(&address);
+    let copy_address = Button::with_label(tr("action.copy"));
+    b.append(&copy_address);
+    center_controls(&b);
+    details.append(&b);
+
+    let show: Rc<dyn Fn()> = Rc::new({
+        let state = state.clone();
+        let (details, password_box) = (details.clone(), password_box.clone());
+        let (address, copy_address) = (address.clone(), copy_address.clone());
+        move || {
+            let wanted = state.settings.borrow().sharing.clone();
+            details.set_visible(wanted.enabled);
+            password_box.set_visible(wanted.network);
+            let (text, usable) = sharing_line(&state, &wanted);
+            // Setting the same text would drop the user's selection.
+            if address.text() != text {
+                address.set_text(&text);
+            }
+            copy_address.set_visible(usable);
+        }
+    });
+    show();
+
+    // Sharing with the network always starts with a password.
+    let ensure_password = {
+        let password = password.clone();
+        move |sharing: &mut crate::settings::SharingSettings| {
+            if sharing.enabled && sharing.network && sharing.password.is_empty() {
+                sharing.password = share::new_password();
+                password.set_text(&sharing.password);
+            }
+        }
+    };
+    on.connect_state_set({
+        let (state, save, show) = (state.clone(), save.clone(), show.clone());
+        let ensure_password = ensure_password.clone();
+        move |_, active| {
+            {
+                let sharing = &mut state.settings.borrow_mut().sharing;
+                sharing.enabled = active;
+                ensure_password(sharing);
+            }
+            save();
+            show();
+            gtk4::glib::Propagation::Proceed
+        }
+    });
+    who.connect_selected_notify({
+        let (state, save, show) = (state.clone(), save.clone(), show.clone());
+        move |who| {
+            {
+                let sharing = &mut state.settings.borrow_mut().sharing;
+                sharing.network = who.selected() == 0;
+                ensure_password(sharing);
+            }
+            save();
+            show();
+        }
+    });
+    let save_port = {
+        let (state, save, show) = (state.clone(), save.clone(), show.clone());
+        let port = port.clone();
+        move || {
+            let number = port.text().trim().parse::<u16>().ok();
+            match number.filter(|number| *number >= 1024) {
+                Some(number) => {
+                    port.remove_css_class("error");
+                    if state.settings.borrow().sharing.port != number {
+                        state.settings.borrow_mut().sharing.port = number;
+                        save();
+                        show();
+                    }
+                }
+                None => {
+                    port.add_css_class("error");
+                    super::app::notify(tr("share.port.invalid"));
+                }
+            }
+        }
+    };
+    port.connect_activate({
+        let save_port = save_port.clone();
+        move |_| save_port()
+    });
+    on_commit(&port, save_port);
+    let save_password = {
+        let (state, save, show) = (state.clone(), save.clone(), show.clone());
+        let password = password.clone();
+        move || {
+            let text = password.text().trim().to_string();
+            if text.len() < share::MIN_PASSWORD {
+                password.add_css_class("error");
+                super::app::notify(tr("share.password.short"));
+                return;
+            }
+            password.remove_css_class("error");
+            if state.settings.borrow().sharing.password != text {
+                state.settings.borrow_mut().sharing.password = text;
+                save();
+                show();
+            }
+        }
+    };
+    password.connect_activate({
+        let save_password = save_password.clone();
+        move |_| save_password()
+    });
+    on_commit(&password, save_password.clone());
+    renew.connect_clicked({
+        let password = password.clone();
+        move |_| {
+            password.set_text(&share::new_password());
+            save_password();
+        }
+    });
+    let copy = |button: &Button, text: Box<dyn Fn() -> String>| {
+        button.connect_clicked(move |button| {
+            button.clipboard().set_text(&text());
+            super::app::notify(tr("feedback.copied"));
+        });
+    };
+    copy(&copy_password, {
+        let password = password.clone();
+        Box::new(move || password.text().to_string())
+    });
+    copy(&copy_address, {
+        let address = address.clone();
+        Box::new(move || address.text().to_string())
+    });
+
+    let weak = card.downgrade();
+    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        if weak.upgrade().is_none() {
+            return gtk4::glib::ControlFlow::Break;
+        }
+        show();
+        gtk4::glib::ControlFlow::Continue
+    });
+    append_collapsible(root, &card, tr("group.sharing")).set_widget_name("sharing");
+}
+
+/// Where other devices find this computer, or why they cannot yet; true
+/// when it is an address.
+fn sharing_line(state: &AppState, wanted: &crate::settings::SharingSettings) -> (String, bool) {
+    use crate::share::Status;
+    if !state.service_alive.get() {
+        return (tr("home.svc.off").into(), false);
+    }
+    let port = wanted.port.to_string();
+    let status = crate::paths::AppPaths::create()
+        .ok()
+        .and_then(|paths| std::fs::read(paths.state_dir.join(crate::share::STATUS_FILE)).ok())
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or(Status::Off);
+    match status {
+        Status::On { port: p, network } if p == wanted.port && network == wanted.network => {
+            if crate::transcribe::engine_target(&state.settings.borrow().stt, &data_dir(state))
+                .is_none()
+            {
+                return (tr("engine.needs").into(), false);
+            }
+            let host = network
+                .then(crate::net::lan_ip)
+                .flatten()
+                .map_or("localhost".to_string(), |ip| ip.to_string());
+            (format!("http://{host}:{port}"), true)
+        }
+        Status::Failed { port: p, taken } if p == wanted.port => {
+            let reason = if taken {
+                "share.port.taken"
+            } else {
+                "share.failed"
+            };
+            (trf(reason, &[("port", &port)]), false)
+        }
+        _ => (tr("share.starting").into(), false),
+    }
+}
+
 /// The speech page: engines and models, and beside them the language and
 /// what runs on this computer.
 fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
@@ -3355,6 +3622,7 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     append_old_files_row(&rows, state);
     let engine_card = append_collapsible(&root, &card, tr("group.speechengine"));
     engine_card.set_widget_name("speech-engines");
+    append_sharing(&root, state);
     // ---- Beside the page: language and what runs here ----
     let rail = GtkBox::new(Orientation::Vertical, 0);
     // Language options follow the selected model: whisper reads the

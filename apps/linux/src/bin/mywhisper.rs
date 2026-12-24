@@ -224,6 +224,7 @@ fn run_headless(
     // Loads the chosen local model, so the first press only arms capture.
     mywhisper::engine::engine().publish_to(paths.state_dir.join(mywhisper::engine::STATUS_FILE));
     mywhisper::service::spawn_engine_watcher(db_path.clone());
+    mywhisper::share::spawn_watcher(db_path.clone(), &paths.state_dir);
     // Service heartbeat for the home banner (5 s cadence).
     mywhisper::service::spawn_heartbeat(paths.state_dir.clone());
     app.connect_activate(move |app| {
