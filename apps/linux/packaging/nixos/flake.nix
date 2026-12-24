@@ -27,9 +27,17 @@
       cargoLock.lockFile = ../../Cargo.lock;
       nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 python3 ];
       buildInputs = with pkgs; [ gtk4 libadwaita gtk4-layer-shell alsa-lib openssl ];
+      # Tests start fake servers with programs from paths a Nix build lacks.
+      postPatch = ''
+        substituteInPlace apps/linux/src/transcribe.rs \
+          --replace-fail '#!/usr/bin/python3' '#!${pkgs.python3}/bin/python3' \
+          --replace-fail '/bin/true' '${pkgs.coreutils}/bin/true'
+      '';
       # Build against NixOS's own libraries instead of patching an Arch ABI.
       cargoBuildFlags = [ "--bin" "mywhisper" ];
       doCheck = true;
+      # Resolves "localhost." with the final dot, which needs a DNS resolver.
+      checkFlags = [ "--skip=transcribe::tests::loopback_cleanup_ignores_proxy" ];
       nativeCheckInputs = [ pkgs.python3 pkgs.cacert pkgs.dbus pkgs.getent ];
       # Retain the standard Cargo hook and all its flags/assertions. The
       # subshell scopes the synthetic key and HOME to checking, never install
