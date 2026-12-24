@@ -2491,88 +2491,60 @@ class MainActivity : ComponentActivity() {
     private fun BubbleScreen(s: JSONObject, onBehavior: () -> Unit) {
         val setupPrefs = getSharedPreferences("mw_state", MODE_PRIVATE)
         val hapticView = LocalView.current
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Section(stringResource(R.string.setup_float)) {
+        val refresh = { OverlayService.start(this@MainActivity) }
+        // Foldables (#113): optional separate settings per screen. Off = one shared set, as before.
+        val foldable = remember { FoldScreens.supported(setupPrefs) }
+        var split by remember { mutableStateOf(foldable && FoldScreens.split(setupPrefs)) }
+        // Per-screen settings edit the screen in use, so the preview matches the real button.
+        // The activity is recreated on fold/unfold, so this stays current.
+        val screen = remember { FoldScreens.current(this@MainActivity) }
+        val screenKey: (String) -> String = { FoldScreens.key(it, screen, split) }
+        TaskPage {
+            SettingsGroup {
                 val prefs = s.optJSONObject("preferences") ?: JSONObject()
-                val on = prefs.optBoolean("float_enabled", true)
-                Text(
-                    stringResource(R.string.setup_float_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.setup_float), modifier = Modifier.weight(1f))
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float) }, checked = on, onCheckedChange = {
-                        setFloatingEnabled(s, it)
-                    })
-                }
-                TextButton(onClick = onBehavior) { Text(getString(R.string.setup_mic_button)) }
-                // Foldables (#113): optional separate settings per screen. Off = one shared set, as before.
-                val foldable = remember { FoldScreens.supported(setupPrefs) }
-                var split by remember { mutableStateOf(foldable && FoldScreens.split(setupPrefs)) }
-                // Per-screen settings edit the screen in use, so the preview matches the real button.
-                // The activity is recreated on fold/unfold, so this stays current.
-                val screen = remember { FoldScreens.current(this@MainActivity) }
-                val screenKey: (String) -> String = { FoldScreens.key(it, screen, split) }
+                ToggleSetting(stringResource(R.string.setup_float), stringResource(R.string.setup_float_sub),
+                    prefs.optBoolean("float_enabled", true)) { setFloatingEnabled(s, it) }
+                DestinationRow(stringResource(R.string.setup_mic_button), stringResource(R.string.new_behavior_description), onBehavior)
                 if (foldable) {
                     SplitScreensSetting(split) {
                         split = it
                         FoldScreens.setSplit(setupPrefs, it)
-                        OverlayService.start(this@MainActivity)
+                        refresh()
                     }
                 }
-                if (split) {
-                    val inner = screen == FoldScreens.Screen.INNER
-                    Text(stringResource(if (inner) R.string.fold_inner else R.string.fold_cover), style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 8.dp).semantics { heading() })
-                    Text(stringResource(if (inner) R.string.fold_to_cover else R.string.fold_to_inner), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (split) {
+                val inner = screen == FoldScreens.Screen.INNER
+                ScreenHeading(if (inner) R.string.fold_inner else R.string.fold_cover, if (inner) R.string.fold_to_cover else R.string.fold_to_inner)
+            }
+            // Optional grip (default off): the mic drags itself.
+            val grabKey = screenKey("float_grab")
+            var grab by remember(grabKey) {
+                mutableStateOf(setupPrefs.getBoolean(grabKey, false))
+            }
+            // Grab point on the other screen, for the hold-delay hint below.
+            val otherGrab = remember(grab, screen, split) {
+                setupPrefs.getBoolean(FoldScreens.key("float_grab", FoldScreens.other(screen), split), false)
+            }
+            BubbleAppearanceSettings(setupPrefs, grab, split, screenKey, refresh)
+            SettingsGroup(stringResource(R.string.fold_position)) {
+                ToggleSetting(stringResource(R.string.setup_float_grab), stringResource(R.string.setup_float_grab_sub), grab) {
+                    grab = it
+                    // Keep the stored idle choice; dot choices pause while the grip is on and return after.
+                    setupPrefs.edit { putBoolean(grabKey, it) }
+                    // Rebuild the bubble chrome for the new mode.
+                    refresh()
                 }
-                // Optional grip (default off): the mic drags itself.
-                val grabKey = screenKey("float_grab")
-                var grab by remember(grabKey) {
-                    mutableStateOf(setupPrefs.getBoolean(grabKey, false))
-                }
-                // Grab point on the other screen, for the hold-delay hint below.
-                val otherGrab = remember(grab, screen, split) {
-                    setupPrefs.getBoolean(FoldScreens.key("float_grab", FoldScreens.other(screen), split), false)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.setup_float_grab),
-                        modifier = Modifier.weight(1f),
-                    )
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float_grab) }, checked = grab, onCheckedChange = {
-                        grab = it
-                        // Keep the stored idle choice; dot choices pause while the grip is on and return after.
-                        setupPrefs.edit { putBoolean(grabKey, it) }
-                        // Rebuild the bubble chrome for the new mode.
-                        OverlayService.start(this@MainActivity)
-                    })
-                }
-                Text(
-                    stringResource(R.string.setup_float_grab_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                BubbleAppearanceSettings(setupPrefs, grab, screenKey) { OverlayService.start(this@MainActivity) }
-                if (split) {
-                    // Idle delay is per screen, so it leaves Advanced while the screens are separate.
-                    Spacer(Modifier.height(8.dp))
-                    IdleDelaySetting(setupPrefs, grab, screenKey) { OverlayService.start(this@MainActivity) }
-                    Spacer(Modifier.height(8.dp))
-                    PositionSetting(setupPrefs, screenKey) { OverlayService.start(this@MainActivity) }
-                    HorizontalDivider(Modifier.padding(top = 16.dp, bottom = 8.dp))
-                    Text(stringResource(R.string.fold_both), style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-                }
+                if (split) SettingsBlock { PositionSetting(setupPrefs, screenKey, refresh) }
+            }
+            if (split) ScreenHeading(R.string.fold_both)
+            SettingsGroup {
+                if (split) SettingsBlock { OpacitySetting(setupPrefs, refresh) }
                 var upperLock by remember { mutableStateOf(setupPrefs.getBoolean("float_lock_enabled", true)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.float_lock_enabled), modifier = Modifier.weight(1f))
-                    FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.float_lock_enabled) }, checked = upperLock, onCheckedChange = {
-                        upperLock = it
-                        setupPrefs.edit { putBoolean("float_lock_enabled", it) }
-                        OverlayService.start(this@MainActivity)
-                    })
+                ToggleSetting(stringResource(R.string.float_lock_enabled), null, upperLock) {
+                    upperLock = it
+                    setupPrefs.edit { putBoolean("float_lock_enabled", it) }
+                    refresh()
                 }
                 var snoozedUntil by remember { mutableStateOf(setupPrefs.getLong("float_snoozed_until", 0)) }
                 androidx.compose.runtime.DisposableEffect(setupPrefs) {
@@ -2590,59 +2562,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Reveal(snoozedUntil > System.currentTimeMillis()) {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.padding(horizontal = 4.dp), onClick = {
                         startService(Intent(this@MainActivity, OverlayService::class.java)
                             .setAction(OverlayService.ACTION_UNSNOOZE))
                     }) { Text(stringResource(R.string.float_resume)) }
                 }
-                var bubbleOpacity by remember { mutableIntStateOf(setupPrefs.getInt("float_opacity", 65).coerceIn(30, 100)) }
-                Text(getString(R.string.setup_float_opacity), style = MaterialTheme.typography.bodyMedium)
-                Text("$bubbleOpacity%", style = MaterialTheme.typography.bodySmall)
-                Slider(
-                    value = bubbleOpacity.toFloat(),
-                    onValueChange = { bubbleOpacity = it.roundToInt() },
-                    valueRange = 30f..100f,
-                    modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float_opacity); stateDescription = "$bubbleOpacity%" },
-                    onValueChangeFinished = {
-                        setupPrefs.edit { putInt("float_opacity", bubbleOpacity) }
-                        OverlayService.start(this@MainActivity)
-                    },
-                )
                 var advanced by rememberSaveable { mutableStateOf(false) }
-                HorizontalDivider(Modifier.padding(top = 8.dp))
                 ExpandHeader(stringResource(R.string.bubble_advanced), stringResource(R.string.bubble_advanced_sub), advanced,
-                    { advanced = !advanced }, Modifier.bleedHorizontal(16.dp))
+                    { advanced = !advanced })
                 Reveal(advanced) {
                     var followKeyboard by remember { mutableStateOf(setupPrefs.getBoolean("float_follow_keyboard", true)) }
-                    ChoiceSetting(getString(R.string.float_visibility),
-                        getString(if (followKeyboard) R.string.float_follow_keyboard else R.string.float_follow_focus),
-                        listOf(getString(R.string.float_follow_keyboard), getString(R.string.float_follow_focus))) { picked ->
-                        followKeyboard = picked == getString(R.string.float_follow_keyboard)
-                        setupPrefs.edit { putBoolean("float_follow_keyboard", followKeyboard) }
-                        OverlayService.start(this@MainActivity)
+                    SettingsBlock {
+                        ChoiceSetting(getString(R.string.float_visibility),
+                            getString(if (followKeyboard) R.string.float_follow_keyboard else R.string.float_follow_focus),
+                            listOf(getString(R.string.float_follow_keyboard), getString(R.string.float_follow_focus)), Modifier) { picked ->
+                            followKeyboard = picked == getString(R.string.float_follow_keyboard)
+                            setupPrefs.edit { putBoolean("float_follow_keyboard", followKeyboard) }
+                            refresh()
+                        }
                     }
                     var resident by remember { mutableStateOf(setupPrefs.getBoolean("float_keep_attached", false)) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.bubble_resident), Modifier.weight(1f))
-                        FeedbackSwitch(modifier = Modifier.semantics { contentDescription = getString(R.string.bubble_resident) }, checked = resident, onCheckedChange = {
-                            resident = it
-                            setupPrefs.edit { putBoolean("float_keep_attached", it) }
-                            OverlayService.start(this@MainActivity)
-                        })
+                    ToggleSetting(stringResource(R.string.bubble_resident), stringResource(R.string.bubble_resident_help), resident) {
+                        resident = it
+                        setupPrefs.edit { putBoolean("float_keep_attached", it) }
+                        refresh()
                     }
-                    Text(stringResource(R.string.bubble_resident_help), style = MaterialTheme.typography.bodySmall)
                     var snoozeMinutes by remember { mutableIntStateOf(setupPrefs.getInt("float_snooze_minutes", 10)) }
                     ChoiceSetting(getString(R.string.float_snooze_duration), "$snoozeMinutes min",
                         listOf("5 min", "10 min", "15 min", "30 min", "60 min")) { picked ->
                         snoozeMinutes = picked.substringBefore(" ").toInt()
                         setupPrefs.edit { putInt("float_snooze_minutes", snoozeMinutes) }
                     }
-                    ButtonShapeSetting(setupPrefs) { OverlayService.start(this@MainActivity) }
-                    if (!split) {
-                        Spacer(Modifier.height(8.dp))
-                        IdleDelaySetting(setupPrefs, grab) { OverlayService.start(this@MainActivity) }
-                    }
-                    run {
+                    SettingsBlock { ButtonShapeSetting(setupPrefs, refresh) }
+                    if (!split) SettingsBlock { IdleDelaySetting(setupPrefs, grab, refresh = refresh) }
+                    SettingsBlock {
                         // No grip: a finger that stays put this long records;
                         // moving sooner means a drag (never a dictation).
                         // With the grip it does not apply: greyed out (value kept) instead of hidden, so nothing jumps.
@@ -2653,7 +2606,6 @@ class MainActivity : ComponentActivity() {
                             (if (grab) FoldScreens.other(screen) else screen) == FoldScreens.Screen.COVER -> R.string.setup_float_delay_cover_only
                             else -> R.string.setup_float_delay_inner_only
                         }
-                        val delayAlpha = if (grabEverywhere) 0.38f else 1f
                         var delayMs by remember {
                             mutableIntStateOf(
                                 FloatState.pressDelayMs(
@@ -2664,12 +2616,8 @@ class MainActivity : ComponentActivity() {
                                 ),
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
                         val delayOptions = FloatState.PRESS_DELAY_OPTIONS_MS
-                        Text(getString(R.string.setup_float_delay), style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = delayAlpha))
-                        Text("$delayMs ms", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = delayAlpha))
+                        SliderLabel(getString(R.string.setup_float_delay), "$delayMs ms", enabled = !grabEverywhere)
                         Slider(
                             value = delayOptions.indexOf(delayMs).coerceAtLeast(0).toFloat(),
                             valueRange = 0f..delayOptions.lastIndex.toFloat(),
@@ -2685,16 +2633,25 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.semantics { contentDescription = getString(R.string.setup_float_delay); stateDescription = "$delayMs ms" },
                             onValueChangeFinished = {
                                 setupPrefs.edit { putInt("float_press_delay", delayMs) }
-                                OverlayService.start(this@MainActivity)
+                                refresh()
                             },
                         )
                         StableText(listOf(stringResource(R.string.setup_float_delay_sub), stringResource(R.string.setup_float_delay_off)) +
                             listOfNotNull(delayHint?.let { stringResource(it) }),
-                            if (delayHint != null) 2 else if (grabEverywhere) 1 else 0, style = MaterialTheme.typography.bodySmall,
+                            if (delayHint != null) 2 else if (grabEverywhere) 1 else 0, style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
+        }
+    }
+
+    /** Foldables with separate settings: which screen the groups below belong to. */
+    @Composable
+    private fun ScreenHeading(title: Int, help: Int? = null) {
+        Column(Modifier.padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 28.dp)) {
+            Text(stringResource(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            help?.let { HelpText(stringResource(it)) }
         }
     }
 
