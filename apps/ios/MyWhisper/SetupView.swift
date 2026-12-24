@@ -37,6 +37,17 @@ struct SetupState: Equatable {
     var doneCount: Int { [keyboardAdded, fullAccess, micGranted, speechReady].filter { $0 }.count }
     var isComplete: Bool { doneCount == 4 }
 
+    enum Step { case keyboard, microphone, speech, fullAccess }
+
+    /// One visit to Settings covers the keyboard and Full Access, but the app learns about
+    /// Full Access only once the keyboard has been opened, so that check comes last.
+    var next: Step? {
+        if !keyboardAdded { return .keyboard }
+        if !micGranted { return .microphone }
+        if !speechReady { return .speech }
+        return fullAccess ? nil : .fullAccess
+    }
+
     static func current(settings: [String: Any]?) -> SetupState {
         SetupState(
             keyboardAdded: keyboardAdded(),
@@ -64,41 +75,41 @@ struct SetupChecklistView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var flow: AppFlow
-    /// Speech providers live in Providers, outside onboarding (like Android).
-    var includesSpeech = true
-    var onOpenProviders: () -> Void = {}
+    var inOnboarding = false
+    let onOpenProviders: () -> Void
     @Binding var state: SetupState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 row(state.keyboardAdded, "Add the MyWhisper keyboard")
-                row(state.fullAccess, "Allow Full Access")
                 row(state.micGranted, "Microphone access")
-                if includesSpeech { row(state.speechReady, "Speech provider") }
+                row(state.speechReady, "Speech provider")
+                row(state.fullAccess, "Allow Full Access")
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             // Outside onboarding it is a card like on every other screen.
             .background(
-                includesSpeech ? AnyShapeStyle(WhisperColors.surface(colorScheme)) : AnyShapeStyle(.fill.quaternary),
+                inOnboarding ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(WhisperColors.surface(colorScheme)),
                 in: RoundedRectangle(cornerRadius: 16)
             )
 
             VStack(alignment: .leading, spacing: 12) {
-                if !state.keyboardAdded {
-                    Text("In Settings, tap Keyboards and turn on MyWhisper Keyboard.")
+                switch state.next {
+                case .keyboard:
+                    Text("In Settings, tap “Keyboards”. Turn on “MyWhisper Keyboard”, then “Allow Full Access” so the keyboard can use the microphone and your speech provider.")
                     Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
-                } else if !state.micGranted {
+                case .microphone:
                     Text("Microphone access lets the keyboard record your voice when you use the microphone button.")
                     Button("Allow microphone", action: flow.requestMic).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
-                } else if !state.fullAccess {
-                    Text("Turn on Allow Full Access in Settings › Keyboards so the keyboard can use the microphone and your speech provider. Then open the MyWhisper keyboard once.")
-                    Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
-                } else if includesSpeech && !state.speechReady {
+                case .speech:
                     Text("Choose a speech provider: your own server or a cloud service.")
                     Button("Set up speech provider", action: onOpenProviders).buttonStyle(.borderedProminent).foregroundStyle(onAccent)
-                } else {
+                case .fullAccess:
+                    Text("Open the MyWhisper keyboard once so the app can check for full access. If you haven’t granted it yet, turn on “Allow Full Access” in Settings › Keyboards.")
+                    Button("Open Settings", action: flow.openSystemSettings).buttonStyle(.bordered)
+                case nil:
                     Label("Setup complete", systemImage: "checkmark.circle.fill").foregroundStyle(.tint)
                 }
             }

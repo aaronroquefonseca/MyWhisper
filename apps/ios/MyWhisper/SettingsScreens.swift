@@ -138,6 +138,7 @@ struct DiagnosticsView: View {
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage {
             lines.append("storage free=\(free / 1_000_000)MB")
         }
+        if let expiry = AppSignature.expiry { lines.append("signature ends \(expiry.formatted(.iso8601))") }
         let stt = flow.settings?["stt"] as? [String: Any]
         let entries = (stt?["entries"] as? [[String: Any]] ?? []).map { entry in
             "\(entry["kind"] as? String ?? "?")\(entry["enabled"] as? Bool == false ? " (off)" : "") \(entry["provider"] as? String ?? "") \(entry["model"] as? String ?? "")"

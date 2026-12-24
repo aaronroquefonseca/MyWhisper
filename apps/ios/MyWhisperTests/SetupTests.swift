@@ -19,6 +19,41 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(state.isComplete)
     }
 
+    func testSetupStepsAskForSettingsOnce() {
+        var state = SetupState(keyboardAdded: false, fullAccess: false, micGranted: false, speechReady: false)
+        XCTAssertEqual(state.next, .keyboard)
+        state.keyboardAdded = true
+        XCTAssertEqual(state.next, .microphone)
+        state.micGranted = true
+        XCTAssertEqual(state.next, .speech)
+        state.speechReady = true
+        XCTAssertEqual(state.next, .fullAccess)
+        state.fullAccess = true
+        XCTAssertNil(state.next)
+    }
+
+    func testSignatureEndIsReadFromTheProfile() throws {
+        let profile = Data([0x30, 0x82, 0xFF]) + Data("""
+            <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+            <key>ExpirationDate</key><date>2026-12-31T10:00:00Z</date></dict></plist>
+            """.utf8) + Data([0xA0, 0x00])
+        let end = try XCTUnwrap(AppSignature.endDate(inProfile: profile))
+        XCTAssertEqual(end, ISO8601DateFormatter().date(from: "2026-12-31T10:00:00Z"))
+        XCTAssertNil(AppSignature.endDate(inProfile: Data("not a profile".utf8)))
+    }
+
+    func testDiscardingARecordingKeepsTheProblemWithoutRetry() throws {
+        defer { DictationIssue.save(nil) }
+        try Data([1, 2]).write(to: DictationIssue.recordingURL)
+        DictationIssue.save(DictationIssue(cause: .unreachable, detail: "offline", sampleRate: 48_000))
+        DictationIssue.discardRecording()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DictationIssue.recordingURL.path))
+        // Without an app group (unsigned simulator builds) problems are not saved at all.
+        if let issue = DictationIssue.load() {
+            XCTAssertEqual(issue, DictationIssue(cause: .unreachable, detail: "offline"))
+        }
+    }
+
     // MARK: - isServerConfigured (Android MainActivity parity)
 
     func testServerConfiguredNeedsOneUsableRemoteEntry() {

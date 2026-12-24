@@ -155,6 +155,17 @@ func shouldSurfaceSttError(_ failure: SttFailure) -> Bool {
     failure.category != .routineDrop
 }
 
+extension DictationIssue.Cause {
+    init(_ failure: SttFailure) {
+        switch failure.category {
+        case .localSkipped: self = .noProvider
+        case .auth: self = .signIn
+        case .network: self = .unreachable
+        default: self = .other
+        }
+    }
+}
+
 /// Raw-string overload for call sites holding core text (e.g. mic errors).
 /// Mirrors Android `shouldSurfaceError(String)` exactly: only messages
 /// containing the three routine-drop tags stay silent.

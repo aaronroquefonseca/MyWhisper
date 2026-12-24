@@ -15,7 +15,7 @@ final class KeyboardCoreDictation: KeyboardDictating {
     private let queue = DispatchQueue(label: "com.mywhisper.keyboard.dictation", qos: .userInitiated)
     /// The last recording, until it is transcribed, cancelled or replaced by the next one: a failed one can be
     /// sent again. On disk, since the core lets go of its audio and keyboards get too little memory for a copy.
-    private let recordingURL = FileManager.default.temporaryDirectory.appendingPathComponent("last-dictation.pcm")
+    private let recordingURL = DictationIssue.recordingURL
     // Touched only on `queue`.
     private var opened = false
     private var beginError: Error?
@@ -68,10 +68,7 @@ final class KeyboardCoreDictation: KeyboardDictating {
         queue.async {
             do {
                 try self.start()
-                let file = try FileHandle(forReadingFrom: self.recordingURL)
-                while let data = try file.read(upToCount: 1 << 16), !data.isEmpty {
-                    try CoreBridge.pushPcm(data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) })
-                }
+                try CoreBridge.pushRecording(at: self.recordingURL)
             } catch {
                 self.beginError = error
                 try? CoreBridge.cancelUtterance()
@@ -114,24 +111,16 @@ final class KeyboardCoreDictation: KeyboardDictating {
                 discardRecording()
                 return .success("")
             }
-            let cause = Self.cause(of: failure)
-            DictationIssue.save(DictationIssue(cause: cause, detail: failure.raw))
+            let cause = DictationIssue.Cause(failure)
+            let kept = FileManager.default.fileExists(atPath: recordingURL.path)
+            DictationIssue.save(DictationIssue(cause: cause, detail: failure.raw, sampleRate: kept ? rate : nil))
             return .failure(KeyboardDictationFailure(cause))
         }
     }
 
     private func discardRecording() {
         recording = nil
-        try? FileManager.default.removeItem(at: recordingURL)
-    }
-
-    private static func cause(of failure: SttFailure) -> DictationIssue.Cause {
-        switch failure.category {
-        case .localSkipped: return .noProvider
-        case .auth: return .signIn
-        case .network: return .unreachable
-        default: return .other
-        }
+        DictationIssue.discardRecording()
     }
 
     private func openIfNeeded() throws {

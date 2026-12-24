@@ -242,6 +242,12 @@ struct DictationIssue: Codable, Equatable {
 
     let cause: Cause
     let detail: String
+    /// Set while `recordingURL` holds the audio of this dictation, so the app can send it again.
+    var sampleRate: UInt32?
+
+    /// The keyboard's last recording. Shared, so the app can retry it; private to the keyboard without a group.
+    static let recordingURL = (KeyboardPreferences.sharedContainerURL ?? FileManager.default.temporaryDirectory)
+        .appendingPathComponent("last-dictation.pcm")
 
     private static var url: URL? {
         KeyboardPreferences.sharedContainerURL?.appendingPathComponent("last-dictation-issue.json")
@@ -259,6 +265,15 @@ struct DictationIssue: Codable, Equatable {
             try? data.write(to: url, options: .atomic)
         } else {
             try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Deletes the recording; a saved problem stays, without its Retry.
+    static func discardRecording() {
+        try? FileManager.default.removeItem(at: recordingURL)
+        if var issue = load(), issue.sampleRate != nil {
+            issue.sampleRate = nil
+            save(issue)
         }
     }
 }
