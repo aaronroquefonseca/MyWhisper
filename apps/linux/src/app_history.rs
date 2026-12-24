@@ -279,14 +279,18 @@ impl History {
     }
 
     fn clear(&self) {
-        // GTK would give the focus to another entry, and scroll there.
-        if self.list.focus_child().is_some() {
-            self.scroller.area.grab_focus();
-        }
         self.days.borrow_mut().clear();
         while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
+            self.remove_section(&child);
         }
+    }
+
+    fn remove_section(&self, section: &gtk4::Widget) {
+        // GTK would give the focus to another entry, and scroll there.
+        if self.list.focus_child().as_ref() == Some(section) {
+            self.scroller.area.grab_focus();
+        }
+        self.list.remove(section);
     }
 
     // ------------------------------------------------------ positions
@@ -457,6 +461,13 @@ impl History {
     /// Show a day. Clears a search that hides it.
     pub fn open_day(self: &Rc<Self>, day: i64) {
         if !self.view.query.borrow().is_empty() {
+            let discarded = self.view.show_discarded.get();
+            let shown = |entry: &HistoryEntry| day_key(entry.recorded_at) == day;
+            if matching_history(&self.state.store, discarded, "")
+                .is_ok_and(|all| !all.iter().any(shown))
+            {
+                return;
+            }
             self.search_entry().set_text("");
             self.refresh();
         }
@@ -705,6 +716,8 @@ impl History {
         let mut old = self.days.take();
         let today = crate::dates::today();
         let mut days: Vec<Day> = Vec::new();
+        // The day being read only got new entries on top.
+        let mut grew = false;
         // Newest first, so entries of one local day are together.
         for entries in history.chunk_by(|a, b| day_key(a.recorded_at) == day_key(b.recorded_at)) {
             let key = day_key(entries[0].recorded_at);
@@ -716,6 +729,7 @@ impl History {
                 .filter(|&n| added_on_top(&old[n].entries, entries).is_some())
                 .map(|n| old.remove(n));
             let day = if let Some(mut day) = kept {
+                grew |= anchor.is_some_and(|(reading, ..)| reading == key);
                 let added = entries.len() - day.entries.len();
                 if let Some(rows) = &day.rows {
                     for entry in entries[..added].iter().rev() {
@@ -744,7 +758,7 @@ impl History {
         while let Some(child) = next {
             next = child.next_sibling();
             if !days.iter().any(|day| child == day.section) {
-                self.list.remove(&child);
+                self.remove_section(&child);
             }
         }
         if days.is_empty() {
@@ -766,9 +780,10 @@ impl History {
         self.restore(anchor, |y, old, new| {
             if rebuilt {
                 y / old * new
+            } else if grew {
+                y + new - old
             } else {
-                // New entries come in above what is being read.
-                y + (new - old).max(0.0)
+                y
             }
         });
         self.busy.set(false);

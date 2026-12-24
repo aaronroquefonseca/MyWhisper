@@ -462,6 +462,72 @@ pub fn run_history(
             near(&format!("{width} wide"), &before);
         }
 
+        // Deleting far down, and undo, leave what is being read in place.
+        let entries = |day: &gtk4::Widget| {
+            descendants(day)
+                .into_iter()
+                .filter(|widget| widget.has_css_class("history-entry"))
+                .collect::<Vec<_>>()
+        };
+        let at_top = || {
+            with_class("history-day")
+                .into_iter()
+                .enumerate()
+                .find(|(_, day)| below_search(day) + day.height() as f32 > 1.0)
+                .unwrap()
+        };
+        while entries(&at_top().1).len() < 5 {
+            press(gtk4::gdk::Key::Down);
+            wait(100).await;
+        }
+        // One entry of the day has gone by.
+        let height = entries(&at_top().1)[0].height();
+        page.set_value(page.value() + below_search(&at_top().1) as f64 + height as f64 + 4.0);
+        wait(200).await;
+        let (n, day) = at_top();
+        let count = entries(&day).len();
+        let place = || below_search(&entries(&with_class("history-day")[n])[1]);
+        let before = place();
+        let more = descendants(&entries(&day)[2])
+            .into_iter()
+            .find_map(|widget| widget.downcast::<gtk4::MenuButton>().ok())
+            .unwrap();
+        more.popup();
+        wait(200).await;
+        button_in(&more, "action.delete").emit_clicked();
+        wait(500).await;
+        assert_eq!(entries(&with_class("history-day")[n]).len(), count - 1);
+        assert!(
+            (place() - before).abs() < 2.0,
+            "delete: {before} {}",
+            place()
+        );
+        button_in(&root, "action.undo").emit_clicked();
+        wait(500).await;
+        assert_eq!(entries(&with_class("history-day")[n]).len(), count);
+        assert!((place() - before).abs() < 2.0, "undo: {before} {}", place());
+
+        // A day without dictations leaves the search as it is.
+        search.set_text("dentist");
+        search.emit_by_name::<()>("search-changed", &[]);
+        wait(200).await;
+        let empty = with_class("heat")
+            .into_iter()
+            .find(|cell| {
+                cell.is_ancestor(&calendar)
+                    && !["heat-1", "heat-2", "heat-3"]
+                        .iter()
+                        .any(|level| cell.has_css_class(level))
+            })
+            .unwrap();
+        let place = empty.compute_bounds(&calendar).unwrap();
+        controller::<gtk4::GestureClick>(&calendar).emit_by_name::<()>(
+            "released",
+            &[&1i32, &(place.x() as f64 + 4.0), &(place.y() as f64 + 4.0)],
+        );
+        wait(200).await;
+        assert_eq!(search.text(), "dentist");
+
         // The bar of a model download moves.
         named::<gtk4::Stack>(&root, "main-pages").set_visible_child_name("providers");
         wait(300).await;
