@@ -25,12 +25,14 @@ pub fn expand(window: &gtk4::ApplicationWindow, snippets: bool) {
     }
 }
 
-/// For buttons outside the page: menus and toasts.
+/// For buttons outside the page: menus and toasts. The newest one, because
+/// an older toast can still be fading out.
 fn button_in(root: &impl IsA<gtk4::Widget>, tag: &str) -> gtk4::Button {
     descendants(root.as_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk4::Button>().ok())
-        .find(|button| button.label().as_deref() == Some(tr(tag)))
+        .filter(|button| button.label().as_deref() == Some(tr(tag)))
+        .last()
         .unwrap_or_else(|| panic!("missing button {tag}"))
 }
 
@@ -281,17 +283,16 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                         .unwrap()
                         .contains(&"UnsavedDraft".into())
                 );
-                button(&root, "action.delete").emit_clicked();
             }
             7 => {
-                respond(&window, "cancel");
-                assert_eq!(state.store.load_words().unwrap().len(), original_words + 2);
+                let words = state.store.load_words().unwrap();
+                button(&root, "action.delete").emit_clicked();
+                assert_eq!(state.store.load_words().unwrap().len(), words.len() - 1);
+                button_in(&root, "action.undo").emit_clicked();
+                assert_eq!(state.store.load_words().unwrap(), words);
             }
             8 => button(&root, "action.delete").emit_clicked(),
-            9 => {
-                respond(&window, "confirm");
-                assert_eq!(state.store.load_words().unwrap().len(), original_words + 1);
-            }
+            9 => assert_eq!(state.store.load_words().unwrap().len(), original_words + 1),
             10 => {
                 let notebook = descendants(&root)
                     .into_iter()
