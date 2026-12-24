@@ -1176,155 +1176,117 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
     };
 
     let (card, rows) = group(tr("group.dictation"));
-    // One row per binding, each with its own Remove. Refill is a
-    // plain fn (list + state passed in) so Remove closures recurse
-    // without self-referential Rc tricks.
-    let list = GtkBox::new(Orientation::Vertical, 4);
+    let list = GtkBox::new(Orientation::Vertical, 0);
+    list.set_widget_name("shortcut-list");
+    list.add_css_class("settings-rows");
     rows.append(&list);
-    refill_hotkey_list(&list, state, &persist);
+    let shortcuts = Rc::new(ShortcutList {
+        list: list.downgrade(),
+        state: state.clone(),
+        persist: persist.clone(),
+        capture: Capture::new(state),
+    });
+    shortcuts.refill();
+    shortcuts.listen(&root);
 
-    // Add row: text field + per-binding mode + Add/Record. Validated
-    // by the same parser the listener uses; invalid combos are
-    // refused with a hint.
-    let (add_heading, _) = row(tr("row.addcombo"));
-    let add_row = GtkBox::new(Orientation::Horizontal, 8);
-    let add_entry = Entry::new();
-    add_entry.set_hexpand(true);
-    add_entry.set_width_chars(12);
-    add_entry.update_property(&[gtk4::accessible::Property::Label(tr("row.addcombo"))]);
-    add_entry.set_placeholder_text(Some("Ctrl+Alt+D"));
-    add_entry.connect_changed(|entry| entry.remove_css_class("error"));
-    add_row.append(&add_entry);
-    let add_mode = DropDown::new(
-        Some(StringList::new(&[
-            tr("opt.hold"),
-            tr("opt.toggle"),
-            tr("opt.smart"),
-        ])),
-        None::<gtk4::Expression>,
-    );
-    add_mode.set_tooltip_text(Some(tr("hotkeys.behavior")));
-    add_row.append(&add_mode);
-    let add_btn = Button::with_label(tr("action.add"));
+    let actions = GtkBox::new(Orientation::Horizontal, 8);
+    actions.add_css_class("setting-row");
+    let add = Button::with_label(tr("hotkeys.add"));
     {
-        let state = state.clone();
-        let list = list.clone();
-        let persist = persist.clone();
-        let add_entry = add_entry.clone();
-        let add_mode = add_mode.clone();
-        add_btn.connect_clicked(move |_| {
-            let raw = add_entry.text().trim().to_string();
-            if crate::hotkey::parse_combo(&raw).is_none() {
-                add_entry.add_css_class("error");
-                super::app::toast(&add_entry, tr("hotkeys.invalidcombo"));
-                add_entry.grab_focus();
-                return;
-            }
-            if state
-                .settings
-                .borrow()
-                .hotkeys
-                .effective_hotkeys()
-                .iter()
-                .any(|binding| same_shortcut(&binding.combo, &raw))
-            {
-                add_entry.add_css_class("error");
-                super::app::toast(&add_entry, tr("hotkeys.duplicate"));
-                add_entry.grab_focus();
-                return;
-            }
-            let mode = match add_mode.selected() {
-                1 => crate::settings::ActivationMode::Tap,
-                2 => crate::settings::ActivationMode::Smart,
-                _ => crate::settings::ActivationMode::Push,
-            };
-            {
-                let mut s = state.settings.borrow_mut();
-                s.hotkeys
-                    .dictation_hotkeys
-                    .push(crate::settings::HotkeyBinding { combo: raw, mode });
-            }
-            add_entry.set_text("");
-            persist();
-            refill_hotkey_list(&list, &state, &persist);
-        });
+        let shortcuts = shortcuts.clone();
+        add.connect_clicked(move |button| shortcuts.record(button, None));
     }
-    add_row.append(&add_btn);
-    let record_btn = Button::with_label(tr("hotkeys.record"));
-    record_btn.set_tooltip_text(Some(tr("hotkeys.recordhint")));
-    add_heading.append(&record_btn);
-    let add_form = GtkBox::new(Orientation::Vertical, 6);
-    add_form.append(&add_heading);
-    add_form.append(&add_row);
-    rows.append(&add_form);
-
-    let (b, _) = row(tr("row.resettodefault"));
-    let reset = Button::with_label(tr("action.reset"));
+    actions.append(&add);
+    let reset = Button::with_label(tr("row.resettodefault"));
+    reset.add_css_class("flat");
     {
-        let state = state.clone();
-        let list = list.clone();
-        let persist = persist.clone();
+        let shortcuts = shortcuts.clone();
         reset.connect_clicked(move |_| {
-            state.settings.borrow_mut().hotkeys.dictation_hotkeys =
-                crate::settings::default_dictation_hotkeys();
-            persist();
-            refill_hotkey_list(&list, &state, &persist);
+            shortcuts.change(|bindings| *bindings = crate::settings::default_dictation_hotkeys());
         });
     }
-    b.append(&reset);
-    rows.append(&b);
+    actions.append(&reset);
+    rows.append(&actions);
     root.append(&card);
 
+    let (card, rows) = group(tr("group.advanced"));
+    // Some keys never reach the window, because the desktop uses them.
+    {
+        let (b, _) = row(tr("hotkeys.type"));
+        let entry = Entry::new();
+        entry.set_widget_name("shortcut-entry");
+        entry.update_property(&[gtk4::accessible::Property::Label(tr("hotkeys.type"))]);
+        entry.set_placeholder_text(Some("Ctrl+Alt+D"));
+        entry.connect_changed(|entry| entry.remove_css_class("error"));
+        let add = Button::with_label(tr("action.add"));
+        let commit: Rc<dyn Fn()> = Rc::new({
+            let entry = entry.clone();
+            move || {
+                let combo = entry.text().trim().to_string();
+                if let Err(problem) = shortcuts.save(None, combo) {
+                    entry.add_css_class("error");
+                    super::app::toast(&entry, tr(problem));
+                    entry.grab_focus();
+                    return;
+                }
+                entry.set_text("");
+            }
+        });
+        let enter = commit.clone();
+        entry.connect_activate(move |_| enter());
+        add.connect_clicked(move |_| commit());
+        b.append(&entry);
+        b.append(&add);
+        rows.append(&b);
+    }
     {
         use crate::settings::HotkeyBackend;
-        let (card, rows) = group(tr("group.hotkeysource"));
+        const SOURCES: [(HotkeyBackend, &str, &str); 5] = [
+            (HotkeyBackend::Auto, "opt.hotkeyauto", "note.hotkeyauto"),
+            (
+                HotkeyBackend::Portal,
+                "opt.hotkeyportal",
+                "note.hotkeyportal",
+            ),
+            (HotkeyBackend::X11, "opt.hotkeyx11", "note.hotkeyx11"),
+            (HotkeyBackend::Evdev, "opt.hotkeyevdev", "note.hotkeyevdev"),
+            (
+                HotkeyBackend::Command,
+                "opt.hotkeycommand",
+                "note.hotkeycommand",
+            ),
+        ];
         let (b, _) = row(tr("row.hotkeysource"));
-        let dd = DropDown::new(
-            Some(StringList::new(&[
-                tr("opt.hotkeyauto"),
-                tr("opt.hotkeyevdev"),
-                tr("opt.hotkeyportal"),
-                tr("opt.hotkeyx11"),
-                tr("opt.hotkeycommand"),
-            ])),
-            None::<gtk4::Expression>,
-        );
-        dd.set_selected(match state.settings.borrow().hotkeys.backend {
-            HotkeyBackend::Auto => 0,
-            HotkeyBackend::Evdev => 1,
-            HotkeyBackend::Portal => 2,
-            HotkeyBackend::X11 => 3,
-            HotkeyBackend::Command => 4,
-        });
+        let dd = DropDown::from_strings(&SOURCES.map(|(_, label, _)| tr(label)));
+        let current = state.settings.borrow().hotkeys.backend;
+        let selected = SOURCES.iter().position(|source| source.0 == current);
+        dd.set_selected(selected.unwrap_or(0) as u32);
         dd.set_valign(gtk4::Align::Center);
+        let note = Label::new(None);
+        note.add_css_class("page-subtitle");
+        note.set_xalign(0.0);
+        note.set_wrap(true);
+        note.set_max_width_chars(80);
+        let describe = {
+            let note = note.clone();
+            move |dd: &DropDown| note.set_text(tr(SOURCES[dd.selected() as usize].2))
+        };
+        describe(&dd);
         {
             let state = state.clone();
             let persist = persist.clone();
             dd.connect_selected_notify(move |dd| {
-                state.settings.borrow_mut().hotkeys.backend = match dd.selected() {
-                    1 => HotkeyBackend::Evdev,
-                    2 => HotkeyBackend::Portal,
-                    3 => HotkeyBackend::X11,
-                    4 => HotkeyBackend::Command,
-                    _ => HotkeyBackend::Auto,
-                };
+                state.settings.borrow_mut().hotkeys.backend = SOURCES[dd.selected() as usize].0;
+                describe(dd);
                 persist();
             });
         }
         b.append(&dd);
         rows.append(&b);
-        let note = Label::new(Some(tr("note.hotkeysource")));
-        note.add_css_class("page-subtitle");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        note.set_max_width_chars(80);
         rows.append(&note);
-        root.append(&card);
     }
-
-    let (smart_card, smart_rows) = group(tr("group.smart"));
     spin_row(
-        &smart_rows,
+        &rows,
         tr("smart.label"),
         state.settings.borrow().hotkeys.smart_tap_ms as f64,
         20.0,
@@ -1333,7 +1295,7 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
     );
     // spin_row leaves the control insensitive (display-only helper);
     // enable it: this one is wired.
-    if let Some(row_box) = smart_rows.last_child() {
+    if let Some(row_box) = rows.last_child() {
         let mut child = row_box.first_child();
         while let Some(c) = child {
             if let Ok(spin) = c.clone().downcast::<SpinButton>() {
@@ -1348,89 +1310,227 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
             child = c.next_sibling();
         }
     }
-    append_collapsible(&root, &smart_card, tr("group.smart"));
-
-    attach_hotkey_capture(
-        &root,
-        state,
-        &list,
-        &persist,
-        &record_btn,
-        &add_entry,
-        &add_mode,
-    );
+    append_collapsible(&root, &card, tr("group.advanced"));
 
     root
 }
 
-/// Repaint the binding rows from the model. Each row shows the
-/// combo, its own Hold/Toggle picker, and Remove.
-fn refill_hotkey_list(list: &GtkBox, state: &Rc<AppState>, persist: &Rc<dyn Fn()>) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
+/// Put `combo` in place of `old`, or add it (hold to talk) when there is
+/// no `old`. The error is the i18n tag that says why not.
+fn put_shortcut(
+    bindings: &mut Vec<crate::settings::HotkeyBinding>,
+    old: Option<&str>,
+    combo: String,
+) -> Result<(), &'static str> {
+    if crate::hotkey::parse_combo(&combo).is_none() {
+        return Err("hotkeys.invalidcombo");
     }
-    let bindings = state.settings.borrow().hotkeys.effective_hotkeys();
-    let can_remove = bindings.len() > 1;
-    for binding in bindings {
-        let (b, _) = row(&binding.combo);
-        let mode_drop = DropDown::new(
-            Some(StringList::new(&[
-                tr("opt.hold"),
-                tr("opt.toggle"),
-                tr("opt.smart"),
-            ])),
-            None::<gtk4::Expression>,
-        );
-        mode_drop.set_selected(match binding.mode {
-            crate::settings::ActivationMode::Push => 0,
-            crate::settings::ActivationMode::Tap => 1,
-            crate::settings::ActivationMode::Smart => 2,
-        });
+    let taken = bindings
+        .iter()
+        .any(|b| Some(b.combo.as_str()) != old && same_shortcut(&b.combo, &combo));
+    if taken {
+        return Err("hotkeys.duplicate");
+    }
+    match bindings.iter_mut().find(|b| Some(b.combo.as_str()) == old) {
+        Some(binding) => binding.combo = combo,
+        None => bindings.push(crate::settings::HotkeyBinding {
+            combo,
+            mode: crate::settings::ActivationMode::Push,
+        }),
+    }
+    Ok(())
+}
+
+/// The shortcuts on the page: click one to press new keys for it.
+struct ShortcutList {
+    list: gtk4::glib::WeakRef<GtkBox>,
+    state: Rc<AppState>,
+    persist: Rc<dyn Fn()>,
+    capture: Rc<Capture>,
+}
+
+impl ShortcutList {
+    fn edit<T>(&self, edit: impl FnOnce(&mut Vec<crate::settings::HotkeyBinding>) -> T) -> T {
+        let result = {
+            let hotkeys = &mut self.state.settings.borrow_mut().hotkeys;
+            // What is on screen, also when it came from the defaults.
+            hotkeys.dictation_hotkeys = hotkeys.effective_hotkeys();
+            edit(&mut hotkeys.dictation_hotkeys)
+        };
+        (self.persist)();
+        result
+    }
+
+    fn change<T>(
+        self: &Rc<Self>,
+        edit: impl FnOnce(&mut Vec<crate::settings::HotkeyBinding>) -> T,
+    ) -> T {
+        let result = self.edit(edit);
+        self.refill();
+        result
+    }
+
+    fn save(self: &Rc<Self>, old: Option<&str>, combo: String) -> Result<(), &'static str> {
+        self.change(|bindings| put_shortcut(bindings, old, combo))
+    }
+
+    fn record(self: &Rc<Self>, button: &Button, old: Option<String>) {
+        self.capture.toggle(button, old);
+    }
+
+    fn captured(self: &Rc<Self>, combo: String) {
+        let old = self.capture.replacing.take();
+        self.capture.stop();
+        if let Err(problem) = self.save(old.as_deref(), combo) {
+            super::app::notify(tr(problem));
+        }
+    }
+
+    fn refill(self: &Rc<Self>) {
+        use crate::settings::ActivationMode;
+        const MODES: [(ActivationMode, &str); 3] = [
+            (ActivationMode::Push, "opt.hold"),
+            (ActivationMode::Tap, "opt.toggle"),
+            (ActivationMode::Smart, "opt.smart"),
+        ];
+        let Some(list) = self.list.upgrade() else {
+            return;
+        };
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
+        let bindings = self.state.settings.borrow().hotkeys.effective_hotkeys();
+        let can_remove = bindings.len() > 1;
+        for binding in bindings {
+            let b = GtkBox::new(Orientation::Horizontal, 8);
+            b.add_css_class("setting-row");
+            let keys = Button::with_label(&binding.combo);
+            keys.set_tooltip_text(Some(tr("hotkeys.change")));
+            keys.set_hexpand(true);
+            keys.set_halign(gtk4::Align::Start);
+            keys.set_valign(gtk4::Align::Center);
+            {
+                let this = self.clone();
+                let combo = binding.combo.clone();
+                keys.connect_clicked(move |button| this.record(button, Some(combo.clone())));
+            }
+            b.append(&keys);
+            let mode = DropDown::from_strings(&MODES.map(|(_, label)| tr(label)));
+            mode.set_valign(gtk4::Align::Center);
+            let selected = MODES.iter().position(|mode| mode.0 == binding.mode);
+            mode.set_selected(selected.unwrap_or(0) as u32);
+            {
+                let this = self.clone();
+                let combo = binding.combo.clone();
+                mode.connect_selected_notify(move |mode| {
+                    let mode = MODES[mode.selected() as usize].0;
+                    this.edit(|bindings| {
+                        if let Some(b) = bindings.iter_mut().find(|b| b.combo == combo) {
+                            b.mode = mode;
+                        }
+                    });
+                });
+            }
+            b.append(&mode);
+            let remove = Button::with_label(tr("action.remove"));
+            remove.set_valign(gtk4::Align::Center);
+            remove.set_sensitive(can_remove);
+            if !can_remove {
+                remove.set_tooltip_text(Some(tr("hotkeys.keepone")));
+            }
+            {
+                let this = self.clone();
+                let combo = binding.combo.clone();
+                remove.connect_clicked(move |_| {
+                    this.change(|bindings| bindings.retain(|b| b.combo != combo));
+                });
+            }
+            b.append(&remove);
+            list.append(&b);
+        }
+    }
+
+    /// Any key pressed while recording is swallowed: it never reaches a field.
+    fn listen(self: &Rc<Self>, root: &GtkBox) {
         {
-            let state = state.clone();
-            let persist = persist.clone();
-            let combo = binding.combo.clone();
-            mode_drop.connect_selected_notify(move |d| {
-                let mode = match d.selected() {
-                    1 => crate::settings::ActivationMode::Tap,
-                    2 => crate::settings::ActivationMode::Smart,
-                    _ => crate::settings::ActivationMode::Push,
-                };
-                if let Some(b) = state
-                    .settings
-                    .borrow_mut()
-                    .hotkeys
-                    .dictation_hotkeys
-                    .iter_mut()
-                    .find(|b| b.combo == combo)
-                {
-                    b.mode = mode;
+            let capture = self.capture.clone();
+            root.connect_unmap(move |_| capture.stop());
+        }
+        let ctl = EventControllerKey::new();
+        ctl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        {
+            let this = self.clone();
+            ctl.connect_key_pressed(move |_, key, keycode, mod_state| {
+                this.key_pressed(key, keycode, mod_state)
+            });
+        }
+        {
+            let this = self.clone();
+            ctl.connect_key_released(move |_, key, keycode, _| this.key_released(key, keycode));
+        }
+        root.add_controller(ctl);
+    }
+
+    fn key_pressed(
+        self: &Rc<Self>,
+        key: gtk4::gdk::Key,
+        keycode: u32,
+        mod_state: gtk4::gdk::ModifierType,
+    ) -> gtk4::glib::Propagation {
+        let cap = &self.capture;
+        if !cap.capturing.get() {
+            if cap.request.borrow().is_some() {
+                if capture_token(key, keycode) == Some("Escape") {
+                    cap.stop();
                 }
-                persist();
-            });
+                return gtk4::glib::Propagation::Stop;
+            }
+            return gtk4::glib::Propagation::Proceed;
         }
-        b.append(&mode_drop);
-        let remove = Button::with_label(tr("action.remove"));
-        remove.set_sensitive(can_remove);
-        remove.set_tooltip_text(Some(tr("hotkeys.keepone")));
-        {
-            let state = state.clone();
-            let list = list.clone();
-            let persist = persist.clone();
-            let combo = binding.combo.clone();
-            remove.connect_clicked(move |_| {
-                state
-                    .settings
-                    .borrow_mut()
-                    .hotkeys
-                    .dictation_hotkeys
-                    .retain(|b| b.combo != combo);
-                persist();
-                refill_hotkey_list(&list, &state, &persist);
-            });
+        // Seed from the event's own modifier state (covers
+        // modifiers held before capture started).
+        for (slot, on) in mods_from_state(mod_state).iter().enumerate() {
+            if *on {
+                cap.held.borrow_mut()[slot] = true;
+                cap.pressed.borrow_mut()[slot] = true;
+            }
         }
-        b.append(&remove);
-        list.append(&b);
+        if let Some(slot) = capture_modifier(key, keycode) {
+            cap.held.borrow_mut()[slot] = true;
+            cap.pressed.borrow_mut()[slot] = true;
+            cap.live_label();
+            return gtk4::glib::Propagation::Stop;
+        }
+        // Bare Escape (nothing held) cancels.
+        let held = *cap.held.borrow();
+        let token = capture_token(key, keycode);
+        if token == Some("Escape") && !held.iter().any(|h| *h) {
+            cap.stop();
+            return gtk4::glib::Propagation::Stop;
+        }
+        eprintln!("[hotkey] capture saw keycode={keycode} token={token:?}");
+        match token {
+            Some(token) => self.captured(combo_string(&held, Some(token))),
+            None => cap.set_label(tr("hotkeys.unsupported")),
+        }
+        gtk4::glib::Propagation::Stop
+    }
+
+    fn key_released(self: &Rc<Self>, key: gtk4::gdk::Key, keycode: u32) {
+        let cap = &self.capture;
+        if !cap.capturing.get() {
+            return;
+        }
+        let Some(slot) = capture_modifier(key, keycode) else {
+            return;
+        };
+        cap.held.borrow_mut()[slot] = false;
+        // All modifiers released with no regular key seen:
+        // finalize a modifier-only combo.
+        let pressed = *cap.pressed.borrow();
+        if !cap.held.borrow().iter().any(|h| *h) && pressed.iter().any(|h| *h) {
+            self.captured(combo_string(&pressed, None));
+        }
     }
 }
 
@@ -1438,7 +1538,7 @@ fn refill_hotkey_list(list: &GtkBox, state: &Rc<AppState>, persist: &Rc<dyn Fn()
 // Press-to-record combo capture
 // ---------------------------------------------------------------------------
 //
-// Click Record, press the desired keys: the next non-modifier press
+// Click a shortcut, press the desired keys: the next non-modifier press
 // finalizes (e.g. F13, Ctrl+Alt+D). Pressing only modifiers and
 // releasing finalizes a modifier-only combo. Esc with nothing held
 // cancels.
@@ -1516,40 +1616,75 @@ struct Capture {
     /// Modifier slots currently held and ever pressed during this capture.
     held: RefCell<[bool; 4]>,
     pressed: RefCell<[bool; 4]>,
-    record_btn: gtk4::glib::WeakRef<Button>,
-    add_entry: gtk4::glib::WeakRef<Entry>,
+    /// The button that was clicked, and what it said before.
+    button: RefCell<Option<(gtk4::glib::WeakRef<Button>, String)>>,
+    /// The shortcut the new keys take the place of.
+    replacing: RefCell<Option<String>>,
     data_dir: Option<std::path::PathBuf>,
     request: RefCell<Option<crate::hotkey::CaptureRequest>>,
 }
 
 impl Capture {
+    fn new(state: &AppState) -> Rc<Self> {
+        Rc::new(Self {
+            capturing: Cell::new(false),
+            held: RefCell::new([false; 4]),
+            pressed: RefCell::new([false; 4]),
+            button: Default::default(),
+            replacing: Default::default(),
+            data_dir: state
+                .db_path
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf),
+            request: RefCell::new(None),
+        })
+    }
+
+    /// Start listening for `button`, or stop when it was already listening.
+    fn toggle(self: &Rc<Self>, button: &Button, replacing: Option<String>) {
+        let same = self
+            .button
+            .borrow()
+            .as_ref()
+            .is_some_and(|(old, _)| old.upgrade().as_ref() == Some(button));
+        self.stop();
+        if same {
+            return;
+        }
+        let label = button.label().unwrap_or_default().to_string();
+        self.button.replace(Some((button.downgrade(), label)));
+        self.replacing.replace(replacing);
+        self.begin();
+    }
+
+    fn set_label(&self, text: &str) {
+        if let Some((button, _)) = self.button.borrow().as_ref()
+            && let Some(button) = button.upgrade()
+        {
+            button.set_label(text);
+        }
+    }
+
     fn stop(&self) {
         self.capturing.set(false);
         self.held.replace([false; 4]);
         self.pressed.replace([false; 4]);
         self.request.borrow_mut().take();
-        if let Some(button) = self.record_btn.upgrade() {
-            button.set_label(tr("hotkeys.record"));
-        }
-        if let Some(entry) = self.add_entry.upgrade() {
-            entry.set_sensitive(true);
-            entry.set_placeholder_text(Some("Ctrl+Super"));
+        self.replacing.borrow_mut().take();
+        if let Some((button, label)) = self.button.take()
+            && let Some(button) = button.upgrade()
+        {
+            button.set_label(&label);
         }
     }
 
     fn ready(&self) {
         self.capturing.set(true);
         self.live_label();
-        if let Some(entry) = self.add_entry.upgrade() {
-            entry.set_placeholder_text(Some(tr("hotkeys.pressnow")));
-        }
     }
 
     fn begin(self: &Rc<Self>) {
-        let (Some(button), Some(entry)) = (self.record_btn.upgrade(), self.add_entry.upgrade())
-        else {
-            return;
-        };
         let result = (|| -> std::io::Result<_> {
             let dir = self.data_dir.as_deref().ok_or_else(|| {
                 std::io::Error::other("shortcut capture data directory is unavailable")
@@ -1562,19 +1697,19 @@ impl Capture {
             Ok(state) => state,
             Err(error) => {
                 eprintln!("[hotkey] capture suspend: {error}");
-                super::app::toast(&button, tr("hotkeys.suspendfailed"));
+                self.stop();
+                super::app::notify(tr("hotkeys.suspendfailed"));
                 return;
             }
         };
         let nonce = request.nonce();
         self.request.replace(Some(request));
-        entry.set_sensitive(false);
         if !waiting {
             self.ready();
             return;
         }
 
-        button.set_label(tr("hotkeys.suspending"));
+        self.set_label(tr("hotkeys.suspending"));
         let capture = Rc::downgrade(self);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         gtk4::glib::timeout_add_local(std::time::Duration::from_millis(20), move || {
@@ -1592,9 +1727,7 @@ impl Capture {
             }
             if std::time::Instant::now() >= deadline {
                 capture.stop();
-                if let Some(button) = capture.record_btn.upgrade() {
-                    super::app::toast(&button, tr("hotkeys.suspendfailed"));
-                }
+                super::app::notify(tr("hotkeys.suspendfailed"));
                 return ControlFlow::Break;
             }
             ControlFlow::Continue
@@ -1602,181 +1735,14 @@ impl Capture {
     }
 
     fn live_label(&self) {
-        let Some(button) = self.record_btn.upgrade() else {
-            return;
-        };
-        let held = *self.held.borrow();
-        let shown = combo_string(&held, None);
+        let shown = combo_string(&self.held.borrow(), None);
         let keys = if shown.is_empty() {
             tr("hotkeys.presskeys").to_string()
         } else {
             shown
         };
-        button.set_label(crate::i18n::trf("hotkeys.recording", &[("keys", &keys)]).as_str());
+        self.set_label(&crate::i18n::trf("hotkeys.recording", &[("keys", &keys)]));
     }
-
-    fn finish(
-        &self,
-        combo: String,
-        mode: crate::settings::ActivationMode,
-        state: &Rc<AppState>,
-        list: &GtkBox,
-        persist: &Rc<dyn Fn()>,
-    ) {
-        if crate::hotkey::parse_combo(&combo).is_none() {
-            if let Some(button) = self.record_btn.upgrade() {
-                button.set_label(tr("hotkeys.invalid"));
-            }
-            return;
-        }
-        {
-            let mut s = state.settings.borrow_mut();
-            if !s
-                .hotkeys
-                .effective_hotkeys()
-                .iter()
-                .any(|b| same_shortcut(&b.combo, &combo))
-            {
-                s.hotkeys
-                    .dictation_hotkeys
-                    .push(crate::settings::HotkeyBinding { combo, mode });
-            }
-        }
-        persist();
-        refill_hotkey_list(list, state, persist);
-        self.stop();
-    }
-}
-
-/// Wire the Record button + a capture-phase key controller onto the
-/// hotkeys page. Any keypress while capturing is swallowed (never
-/// reaches entries).
-fn attach_hotkey_capture(
-    root: &GtkBox,
-    state: &Rc<AppState>,
-    list: &GtkBox,
-    persist: &Rc<dyn Fn()>,
-    record_btn: &Button,
-    add_entry: &Entry,
-    add_mode: &DropDown,
-) {
-    let cap = Rc::new(Capture {
-        capturing: Cell::new(false),
-        held: RefCell::new([false; 4]),
-        pressed: RefCell::new([false; 4]),
-        record_btn: record_btn.downgrade(),
-        add_entry: add_entry.downgrade(),
-        data_dir: state
-            .db_path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .map(std::path::Path::to_path_buf),
-        request: RefCell::new(None),
-    });
-    {
-        let cap = cap.clone();
-        root.connect_unmap(move |_| cap.stop());
-    }
-    {
-        let cap = cap.clone();
-        record_btn.connect_clicked(move |_| {
-            if cap.request.borrow().is_some() {
-                cap.stop();
-            } else {
-                cap.begin();
-            }
-        });
-    }
-
-    let ctl = EventControllerKey::new();
-    ctl.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    {
-        let cap = cap.clone();
-        let state = state.clone();
-        let list = list.clone();
-        let persist = persist.clone();
-        let add_mode = add_mode.clone();
-        ctl.connect_key_pressed(move |_, key, keycode, mod_state| {
-            if !cap.capturing.get() {
-                if cap.request.borrow().is_some() {
-                    if capture_token(key, keycode) == Some("Escape") {
-                        cap.stop();
-                    }
-                    return gtk4::glib::Propagation::Stop;
-                }
-                return gtk4::glib::Propagation::Proceed;
-            }
-            // Seed from the event's own modifier state (covers
-            // modifiers held before capture started).
-            for (slot, on) in mods_from_state(mod_state).iter().enumerate() {
-                if *on {
-                    cap.held.borrow_mut()[slot] = true;
-                    cap.pressed.borrow_mut()[slot] = true;
-                }
-            }
-            if let Some(slot) = capture_modifier(key, keycode) {
-                cap.held.borrow_mut()[slot] = true;
-                cap.pressed.borrow_mut()[slot] = true;
-                cap.live_label();
-                return gtk4::glib::Propagation::Stop;
-            }
-            // Bare Escape (nothing held) cancels.
-            let held = *cap.held.borrow();
-            let token = capture_token(key, keycode);
-            if token == Some("Escape") && !held.iter().any(|h| *h) {
-                cap.stop();
-                return gtk4::glib::Propagation::Stop;
-            }
-            eprintln!("[hotkey] capture saw keycode={keycode} token={token:?}");
-            match token {
-                Some(token) => {
-                    let combo = combo_string(&held, Some(token));
-                    let mode = match add_mode.selected() {
-                        1 => crate::settings::ActivationMode::Tap,
-                        2 => crate::settings::ActivationMode::Smart,
-                        _ => crate::settings::ActivationMode::Push,
-                    };
-                    cap.finish(combo, mode, &state, &list, &persist);
-                }
-                None => {
-                    if let Some(button) = cap.record_btn.upgrade() {
-                        button.set_label(tr("hotkeys.unsupported"));
-                    }
-                }
-            }
-            gtk4::glib::Propagation::Stop
-        });
-    }
-    {
-        let cap = cap.clone();
-        let state = state.clone();
-        let list = list.clone();
-        let persist = persist.clone();
-        let add_mode = add_mode.clone();
-        ctl.connect_key_released(move |_, key, keycode, _| {
-            if !cap.capturing.get() {
-                return;
-            }
-            if let Some(slot) = capture_modifier(key, keycode) {
-                cap.held.borrow_mut()[slot] = false;
-                // All modifiers released with no regular key seen:
-                // finalize a modifier-only combo.
-                if !cap.held.borrow().iter().any(|h| *h) {
-                    let pressed = *cap.pressed.borrow();
-                    if pressed.iter().any(|h| *h) {
-                        let combo = combo_string(&pressed, None);
-                        let mode = match add_mode.selected() {
-                            1 => crate::settings::ActivationMode::Tap,
-                            2 => crate::settings::ActivationMode::Smart,
-                            _ => crate::settings::ActivationMode::Push,
-                        };
-                        cap.finish(combo, mode, &state, &list, &persist);
-                    }
-                }
-            }
-        });
-    }
-    root.add_controller(ctl);
 }
 
 /// The Providers page's refresh, set once every widget exists.
@@ -5902,6 +5868,37 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_is_replaced_in_place_and_keeps_its_behavior() {
+        use crate::settings::{ActivationMode, HotkeyBinding};
+        let mut bindings = vec![
+            HotkeyBinding {
+                combo: "Ctrl+Super".into(),
+                mode: ActivationMode::Smart,
+            },
+            HotkeyBinding {
+                combo: "F13".into(),
+                mode: ActivationMode::Tap,
+            },
+        ];
+        put_shortcut(&mut bindings, Some("Ctrl+Super"), "Ctrl+Alt+D".into()).unwrap();
+        assert_eq!(bindings[0].combo, "Ctrl+Alt+D");
+        assert_eq!(bindings[0].mode, ActivationMode::Smart);
+        // Pressing the same keys again is not a duplicate of itself.
+        put_shortcut(&mut bindings, Some("F13"), "F13".into()).unwrap();
+        assert_eq!(
+            put_shortcut(&mut bindings, None, "Alt+Ctrl+D".into()),
+            Err("hotkeys.duplicate")
+        );
+        assert_eq!(
+            put_shortcut(&mut bindings, None, "nonsense".into()),
+            Err("hotkeys.invalidcombo")
+        );
+        assert_eq!(bindings.len(), 2);
+        put_shortcut(&mut bindings, None, "F14".into()).unwrap();
+        assert_eq!(bindings[2].mode, ActivationMode::Push);
+    }
 
     #[test]
     fn stored_transcription_language_is_preserved_across_model_lists() {

@@ -78,6 +78,7 @@ label { color: @app_fg; }
 .settings-rows > .setting-row:not(:first-child) { border-top: 1px solid @app_borders; }
 .settings-rows > *:not(.setting-row) { margin: 0 16px 14px; }
 .settings-rows > *:not(.setting-row):first-child { margin-top: 14px; }
+.settings-rows > .settings-rows:not(.setting-row):first-child { margin: 0; }
 .expanded-content > .settings-rows { background: transparent; border: none; border-radius: 0; }
 .settings-expander { background: @app_card; border: 1px solid @app_borders; border-radius: 12px; }
 .settings-expander > box > title { color: @app_fg; font-weight: 600; min-height: 24px; padding: 15px 16px; }

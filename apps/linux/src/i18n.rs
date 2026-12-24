@@ -246,7 +246,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.language" => ("Language", "Idioma"),
         "group.microphone" => ("Microphone", "Micrófono"),
         "group.dictation" => ("Dictation", "Dictado"),
-        "group.smart" => ("Smart shortcut timing", "Tiempo del atajo inteligente"),
         "group.engine" => ("Engine", "Motor"),
         "group.cloud" => (
             "Cloud provider · your API key",
@@ -280,17 +279,39 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Ocultar la transcripción del historial del portapapeles",
         ),
         "row.pastebackend" => ("Paste tool", "Herramienta de pegado"),
-        "group.hotkeysource" => ("Shortcut source", "Origen de los atajos"),
-        "row.hotkeysource" => ("Listen through", "Escuchar mediante"),
+        "row.hotkeysource" => ("Shortcut detection", "Detección de atajos"),
         "opt.hotkeyauto" => ("Automatic", "Automático"),
         "opt.hotkeyevdev" => ("Keyboard devices", "Dispositivos de teclado"),
         "opt.hotkeyportal" => ("Desktop portal", "Portal del escritorio"),
         "opt.hotkeyx11" => ("X11 (XInput2)", "X11 (XInput2)"),
         "opt.hotkeycommand" => ("Compositor keybinds only", "Solo atajos del compositor"),
-        "note.hotkeysource" => (
-            "Desktop portal: KDE, GNOME 48+ and Hyprland ask you to confirm the shortcut and may let you change it; Escape-to-cancel is not available. X11: X11 sessions only, no extra permissions. Keyboard devices: works everywhere but needs your user in the input group, which lets any app you run read every key. Automatic tries the portal, then X11, then keyboard devices. With any source, compositor keybinds can run `mywhisper --dictate toggle` (or press/release where the compositor binds key release); \"Compositor keybinds only\" turns the other sources off.",
-            "Portal del escritorio: KDE, GNOME 48+ e Hyprland te piden confirmar el atajo y pueden dejarte cambiarlo; Escape para cancelar no está disponible. X11: solo sesiones X11, sin permisos extra. Dispositivos de teclado: funciona en todas partes pero requiere que tu usuario esté en el grupo input, lo que permite a cualquier aplicación que ejecutes leer todas las teclas. Automático prueba el portal, luego X11 y luego los dispositivos de teclado. Con cualquier origen, los atajos del compositor pueden ejecutar `mywhisper --dictate toggle` (o press/release si el compositor detecta soltar la tecla); \"Solo atajos del compositor\" desactiva los demás orígenes.",
+        "note.hotkeyauto" => (
+            "MyWhisper tries the desktop portal first, then X11, then reads the keyboard directly.",
+            "MyWhisper prueba primero el portal del escritorio, después X11 y, por último, lee el teclado directamente.",
         ),
+        "note.hotkeyportal" => (
+            "KDE, GNOME 48 or later and Hyprland ask you to confirm the shortcut, and you can't use Esc to cancel dictation.",
+            "En KDE, GNOME 48 o posterior y Hyprland tendrás que confirmar el atajo y no podrás cancelar el dictado con Esc.",
+        ),
+        "note.hotkeyx11" => (
+            "Only works in X11 sessions and requires no extra permissions.",
+            "Solo funciona en sesiones X11 y no requiere permisos adicionales.",
+        ),
+        "note.hotkeyevdev" => (
+            "Works on any desktop, but you must belong to the “input” group, which lets any app you run read every keystroke.",
+            "Funciona en cualquier escritorio, pero debes pertenecer al grupo «input», lo que permite a cualquier aplicación que ejecutes leer todas las teclas que pulses.",
+        ),
+        "note.hotkeycommand" => (
+            "This disables the other methods, so set up a desktop shortcut that runs mywhisper --dictate toggle.",
+            "Esta opción desactiva los demás métodos, así que configura un atajo en el escritorio que ejecute mywhisper --dictate toggle.",
+        ),
+        "group.advanced" => ("Advanced", "Avanzado"),
+        "hotkeys.change" => (
+            "Click to change this shortcut",
+            "Haz clic para cambiar el atajo",
+        ),
+        "hotkeys.add" => ("Add shortcut", "Añadir atajo"),
+        "hotkeys.type" => ("Enter shortcut manually", "Escribir el atajo a mano"),
         "row.pastecombo" => ("Paste shortcut", "Atajo de pegado"),
         "status.available" => ("Available", "Disponible"),
         "status.missing" => ("Not found", "No encontrado"),
@@ -584,7 +605,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.viztheme" => ("Theme", "Tema"),
         "row.ornament" => ("Ornament", "Ornamento"),
         "row.idle" => ("Idle animation", "Animación en reposo"),
-        "row.addcombo" => ("New shortcut", "Nuevo atajo"),
         // Dropdown options
         "opt.system" => ("System", "Sistema"),
         "opt.light" => ("Light", "Claro"),
@@ -645,7 +665,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "opt.silhouette" => ("Silhouette", "Silueta"),
         "opt.calm" => ("Calm", "Calma"),
         // Hotkeys capture UI
-        "hotkeys.record" => ("Capture keys", "Capturar teclas"),
         "hotkeys.suspending" => ("Pausing shortcuts…", "Pausando atajos…"),
         "hotkeys.suspendfailed" => (
             "Could not pause global shortcuts.",
@@ -657,17 +676,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Enter a valid shortcut, such as Ctrl+Alt+D.",
             "Introduce un atajo válido, como Ctrl+Alt+D.",
         ),
-        "hotkeys.invalid" => ("Invalid, try again", "Inválido, inténtalo de nuevo"),
         "hotkeys.unsupported" => ("Key not supported", "Tecla no compatible"),
-        "hotkeys.pressnow" => ("Press keys now…", "Pulsa teclas ahora…"),
-        "hotkeys.recordhint" => (
-            "Click, then press the key combo",
-            "Clic y pulsa la combinación",
-        ),
-        "hotkeys.behavior" => (
-            "Behavior for the new binding",
-            "Comportamiento del nuevo atajo",
-        ),
         // Smart timing
         "smart.label" => (
             "Maximum tap duration (ms)",
@@ -878,7 +887,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.close" => ("Close", "Cerrar"),
         "action.copy" => ("Copy", "Copiar"),
         "action.remove" => ("Remove", "Quitar"),
-        "action.reset" => ("Reset", "Restablecer"),
         "action.create" => ("Create", "Crear"),
         // Dictionary
         "dict.title" => ("Dictionary", "Diccionario"),
@@ -1338,12 +1346,12 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "lm.residency.forever" => ("Until server restarts", "Hasta reiniciar el servidor"),
         "lm.residency.unload" => ("Unload immediately", "Descargar de memoria al terminar"),
         "hotkeys.duplicate" => (
-            "This shortcut already exists. Change its behavior in the list above.",
-            "Este atajo ya existe. Cambia su comportamiento en la lista de arriba.",
+            "This shortcut already exists. Change it in the list above.",
+            "Este atajo ya existe. Cámbialo en la lista de arriba.",
         ),
         "hotkeys.keepone" => (
-            "Keep at least one shortcut. To pause dictation, turn off “Enable shortcuts” in Activity.",
-            "Debes conservar al menos un atajo. Para pausar el dictado, desmarca «Activar atajos» en Actividad.",
+            "Keep at least one shortcut. To pause dictation, use the switch in Activity.",
+            "Debes conservar al menos un atajo. Para pausar el dictado, usa el interruptor de Actividad.",
         ),
         "engine.keepone" => (
             "Keep at least one configuration. Use its switch to turn it off.",
