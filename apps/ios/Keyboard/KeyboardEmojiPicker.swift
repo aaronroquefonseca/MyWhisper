@@ -311,7 +311,7 @@ extension KeyboardEmojiPicker: UICollectionViewDataSource, UICollectionViewDeleg
         if let cell = cell as? KeyboardEmojiCell {
             let values = values(in: indexPath.section)
             let value = values.indices.contains(indexPath.item) ? values[indexPath.item] : nil
-            cell.configure(emoji: value, emptyMessage: "No recent emoji", ink: ink)
+            cell.configure(emoji: value, emptyMessage: keyboardText("No recent emoji", "No hay emojis recientes"), ink: ink)
         }
         return cell
     }
@@ -426,7 +426,7 @@ final class KeyboardEmojiSearchBar: UIView {
         results.contentInsetAdjustmentBehavior = .never
         results.accessibilityLabel = "Emoji results"
         addSubview(results)
-        empty.text = "No emoji found"
+        empty.text = keyboardText("No emoji found", "No se ha encontrado ningún emoji")
         empty.font = .systemFont(ofSize: 14)
         empty.textColor = ink.withAlphaComponent(0.6)
         empty.textAlignment = .center

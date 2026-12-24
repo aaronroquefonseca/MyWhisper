@@ -822,9 +822,12 @@ class KeyboardViewController: UIInputViewController {
     }
 
     // Said when iOS still refuses to open the app.
-    private static let settingsHint = "Keyboard settings are in the MyWhisper app"
-    private static let fullAccessHint = "Turn on Allow Full Access in Settings › Keyboards"
-    private static let micBlockedHint = "Allow the microphone for MyWhisper in Settings"
+    private static let settingsHint = keyboardText(
+        "Keyboard settings are in the MyWhisper app", "Los ajustes del teclado están en MyWhisper")
+    private static let fullAccessHint = keyboardText(
+        "Turn on Allow Full Access in Settings › Keyboards", "Ajustes › Teclados › Permitir acceso total")
+    private static let micBlockedHint = keyboardText(
+        "Allow the microphone for MyWhisper in Settings", "Activa el micrófono para MyWhisper en Ajustes")
 
     /// Keyboards can't show app screens: open MyWhisper's settings; iOS shows a back link to the previous app.
     private func openMyWhisper(_ destination: String, otherwise hint: String) {
@@ -936,7 +939,7 @@ class KeyboardViewController: UIInputViewController {
             transfer = nil
         }
         if transfer != nil {
-            stripNotice.setTitle("Apply preferences", for: .normal)
+            stripNotice.setTitle(keyboardText("Apply preferences", "Aplicar preferencias"), for: .normal)
             stripNotice.isEnabled = true
             setStripNoticeVisible(true)
         } else if let failure {
@@ -953,7 +956,7 @@ class KeyboardViewController: UIInputViewController {
         guard let transfer else { return }
         transfer.saveLocally()
         applySettings(transfer)
-        let message = "Keyboard preferences applied"
+        let message = keyboardText("Keyboard preferences applied", "Preferencias del teclado aplicadas")
         UIAccessibility.post(notification: .announcement, argument: message)
         // Leave the field empty so the app can collapse the temporary transfer controls.
         replacingText = true
