@@ -207,6 +207,59 @@ pub(crate) fn save_retained_audio(
     })
 }
 
+/// The recording of a dictation that was just deleted. The `.tmp` start
+/// lets the engine's startup sweep remove it too.
+fn deleted_audio(data_dir: &std::path::Path, uuid: &str) -> std::path::PathBuf {
+    audio_vault_dir(data_dir).join(format!("{DELETED_PREFIX}{uuid}.wav"))
+}
+
+const DELETED_PREFIX: &str = ".tmp-deleted-";
+
+/// Its dictation was deleted: set the recording aside while Undo is offered.
+/// A no-op when there is none.
+pub fn set_deleted_audio_aside(data_dir: &std::path::Path, uuid: &str) {
+    let saved = audio_vault_dir(data_dir).join(format!("{uuid}.wav"));
+    let _ = std::fs::rename(saved, deleted_audio(data_dir, uuid));
+}
+
+/// Undo of [`set_deleted_audio_aside`] for the dictation's new uuid.
+pub fn restore_deleted_audio(data_dir: &std::path::Path, uuid: &str, new_uuid: &str) {
+    let restored = audio_vault_dir(data_dir).join(format!("{new_uuid}.wav"));
+    let _ = std::fs::rename(deleted_audio(data_dir, uuid), restored);
+}
+
+/// Undo is no longer offered.
+pub fn remove_deleted_audio(data_dir: &std::path::Path, uuid: &str) {
+    let _ = std::fs::remove_file(deleted_audio(data_dir, uuid));
+}
+
+/// Remove recordings set aside more than `age` ago, for when the app closed
+/// while Undo was still offered.
+pub(crate) fn purge_deleted_audio(data_dir: &std::path::Path, age: std::time::Duration) {
+    use std::os::unix::fs::MetadataExt;
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let Ok(entries) = std::fs::read_dir(audio_vault_dir(data_dir)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let aside = entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(DELETED_PREFIX.as_bytes());
+        // Renaming updates the change time, not the modification time.
+        if aside
+            && entry
+                .metadata()
+                .is_ok_and(|m| now - m.ctime() >= age.as_secs() as i64)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Delete every vault file. Returns files removed.
 pub fn clear_audio(data_dir: &std::path::Path) -> usize {
     let dir = audio_vault_dir(data_dir);
@@ -405,6 +458,35 @@ mod tests {
                 ))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn deleting_a_dictation_takes_its_recording_and_undo_brings_it_back() {
+        use std::time::Duration;
+
+        let data = tempfile::tempdir().unwrap();
+        let vault = audio_vault_dir(data.path());
+        std::fs::create_dir_all(&vault).unwrap();
+        for name in ["one.wav", "two.wav", "kept.wav"] {
+            std::fs::write(vault.join(name), b"RIFF").unwrap();
+        }
+        set_deleted_audio_aside(data.path(), "one");
+        assert!(!vault.join("one.wav").exists());
+        // Undo may still be on screen in another process.
+        purge_deleted_audio(data.path(), Duration::from_secs(60));
+        restore_deleted_audio(data.path(), "one", "new");
+        remove_deleted_audio(data.path(), "one");
+        assert_eq!(std::fs::read(vault.join("new.wav")).unwrap(), b"RIFF");
+
+        set_deleted_audio_aside(data.path(), "new");
+        remove_deleted_audio(data.path(), "new");
+        set_deleted_audio_aside(data.path(), "two");
+        purge_deleted_audio(data.path(), Duration::ZERO);
+        let left: Vec<_> = std::fs::read_dir(&vault)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["kept.wav"]);
     }
 
     #[test]

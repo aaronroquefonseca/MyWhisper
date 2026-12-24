@@ -191,24 +191,21 @@ impl HistoryList {
             super::app::toast(&list, tr("feedback.deletefailed"));
             return;
         }
+        let data_dir = super::app_settings::data_dir(&self.state);
+        crate::audio::set_deleted_audio_aside(&data_dir, &entry.uuid);
         self.changed();
         let this = self.clone();
         let entry = entry.clone();
-        super::app::undo_toast(&list, tr("home.deleted"), move || {
+        let uuid = entry.uuid.clone();
+        let audio_dir = data_dir.clone();
+        let toast = super::app::undo_toast(&list, tr("home.deleted"), move || {
             match this
                 .state
                 .store
                 .restore_history(&entry, &this.state.node_id)
             {
                 Ok(uuid) => {
-                    if let Some(data_dir) = this.state.db_path.parent() {
-                        let vault = crate::audio::audio_vault_dir(data_dir);
-                        // Only there when recordings are kept.
-                        let _ = std::fs::rename(
-                            vault.join(format!("{}.wav", entry.uuid)),
-                            vault.join(format!("{uuid}.wav")),
-                        );
-                    }
+                    crate::audio::restore_deleted_audio(&data_dir, &entry.uuid, &uuid);
                     this.changed();
                 }
                 Err(e) => {
@@ -216,6 +213,9 @@ impl HistoryList {
                     super::app::notify(tr("feedback.undofailed"));
                 }
             }
+        });
+        toast.connect_dismissed(move |_| {
+            crate::audio::remove_deleted_audio(&audio_dir, &uuid);
         });
     }
 

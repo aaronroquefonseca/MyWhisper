@@ -391,14 +391,19 @@ pub fn toast(from: &impl IsA<gtk4::Widget>, message: &str) {
 }
 
 /// Says what was deleted and offers it back for a few seconds.
-pub fn undo_toast(from: &impl IsA<gtk4::Widget>, message: &str, undo: impl Fn() + 'static) {
+pub fn undo_toast(
+    from: &impl IsA<gtk4::Widget>,
+    message: &str,
+    undo: impl Fn() + 'static,
+) -> libadwaita::Toast {
     let toast = libadwaita::Toast::new(message);
     toast.set_use_markup(false);
     toast.set_button_label(Some(tr("action.undo")));
     // Not behind older messages: it has to be there right after deleting.
     toast.set_priority(libadwaita::ToastPriority::High);
     toast.connect_button_clicked(move |_| undo());
-    show_toast(from, toast);
+    show_toast(from, toast.clone());
+    toast
 }
 
 fn show_toast(from: &impl IsA<gtk4::Widget>, toast: libadwaita::Toast) {
