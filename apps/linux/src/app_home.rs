@@ -701,7 +701,7 @@ fn history_panel(history: &GtkBox, state: &Rc<AppState>, view: &HistoryViewState
     title.set_hexpand(true);
     history_header.append(&title);
     let privacy = Button::with_label(tr("home.privacy"));
-    privacy.add_css_class("flat");
+    privacy.add_css_class("text-link");
     privacy.connect_clicked(|button| super::app::navigate(button, "settings", "Privacy & Data"));
     history_header.append(&privacy);
     history.append(&history_header);
@@ -783,9 +783,9 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
     scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
     root.set_child(Some(&scrolled));
     let outer = GtkBox::new(Orientation::Vertical, 0);
-    outer.add_css_class("page");
     scrolled.set_child(Some(&outer));
     let col = centered_column(&outer, 1050);
+    col.add_css_class("page");
     super::app::page_heading(&col, tr("nav.insights"), "");
 
     let panes = GtkBox::new(Orientation::Horizontal, 24);

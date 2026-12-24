@@ -608,10 +608,10 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     scrolled.set_propagate_natural_height(false);
     root.append(&scrolled);
     let inner = GtkBox::new(Orientation::Vertical, 16);
-    inner.add_css_class("page");
     inner.set_margin_bottom(16);
     scrolled.set_child(Some(&inner));
-    let col = super::app::centered_column(&inner, 860);
+    let col = super::app::centered_column(&inner, super::app::COLUMN_WIDTH);
+    col.add_css_class("page");
     super::app::page_heading(&col, tr("sync.title"), tr("sync.subtitle"));
 
     let status = Label::new(Some(""));
