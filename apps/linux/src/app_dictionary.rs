@@ -1,6 +1,6 @@
 //! Words bias supported engines; spoken snippets replace transcript phrases.
 //! CRUD persists to versioned tables. Editing survives background refreshes.
-use crate::app::{AppState, confirm, page_heading, toast};
+use crate::app::{AppState, page_heading, toast, undo_toast};
 use crate::i18n::{tr, trf};
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Entry, Label, Notebook, Orientation, TextView};
@@ -45,6 +45,33 @@ fn changed(state: &Rc<AppState>) {
     settings.dictionary.snippets = state.store.load_snippets().unwrap_or_default();
     drop(settings);
     crate::net::sync_after_change(state.db_path.clone(), state.creds.clone());
+}
+
+type Fill = fn(&GtkBox, &Rc<AppState>);
+type UndoDelete = Box<dyn Fn(&AppState) -> rusqlite::Result<()>>;
+
+/// Take a row out of its list. A draft open in another row stays, and the
+/// background refresh catches up when it is closed.
+fn removed(card: &GtkBox, state: &Rc<AppState>, message: &str, fill: Fill, undo: UndoDelete) {
+    let Some(list) = card.parent().and_downcast::<GtkBox>() else {
+        return;
+    };
+    let refill = move |list: &GtkBox, state: &Rc<AppState>| {
+        changed(state);
+        if !editing(list) {
+            fill(list, state);
+        }
+    };
+    card.set_visible(false);
+    refill(&list, state);
+    let state = state.clone();
+    undo_toast(&list.clone(), message, move || {
+        if undo(&state).is_err() {
+            crate::app::notify(tr("feedback.undofailed"));
+            return;
+        }
+        refill(&list, &state);
+    });
 }
 
 fn invalid(entry: &Entry, message: &str) {
@@ -222,24 +249,18 @@ fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
             let card = card.clone();
             let word = word.to_string();
             delete.connect_clicked(move |button| {
-                let state = state.clone();
-                let card = card.clone();
+                if state.store.delete_word(&word, &state.node_id).is_err() {
+                    toast(button, tr("feedback.deletefailed"));
+                    return;
+                }
+                let message = trf("dict.word.deleted", &[("word", &word)]);
                 let word = word.clone();
-                let button = button.clone();
-                confirm(
-                    &button.clone(),
-                    tr("confirm.delete.title"),
-                    tr("confirm.delete.body"),
-                    tr("action.delete"),
-                    move || {
-                        if state.store.delete_word(&word, &state.node_id).is_err() {
-                            toast(&button, tr("feedback.deletefailed"));
-                            return;
-                        }
-                        toast(&button, tr("feedback.deleted"));
-                        card.set_visible(false);
-                        changed(&state);
-                    },
+                removed(
+                    &card,
+                    &state,
+                    &message,
+                    fill_words,
+                    Box::new(move |state| state.store.upsert_word(&word, &state.node_id)),
                 );
             });
         }
@@ -296,24 +317,26 @@ fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
     }
 }
 
+const ROWS: &[&str] = &["card", "settings-rows"];
+
 fn fill_words(list: &GtkBox, state: &Rc<AppState>) {
     clear_box(list);
     let words = state.store.load_words().unwrap_or_default();
+    list.set_css_classes(if words.is_empty() { &[] } else { ROWS });
     if words.is_empty() {
         hint(list, tr("dict.words.empty"));
     }
     for word in words {
         let card = GtkBox::new(Orientation::Horizontal, 8);
-        card.add_css_class("card");
+        card.add_css_class("setting-row");
         word_card(state, &card, &word, false);
         list.append(&card);
     }
 }
 
 fn words_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
-    let root = GtkBox::new(Orientation::Vertical, 14);
+    let root = GtkBox::new(Orientation::Vertical, 12);
     hint(&root, tr("dict.words.hint"));
-    field_label(&root, tr("dict.words.label"));
     let row = GtkBox::new(Orientation::Horizontal, 8);
     let entry = labeled_entry("", tr("dict.words.label"));
     entry.set_widget_name("new-word");
@@ -322,7 +345,7 @@ fn words_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
     let add = action(tr("dict.words.create"), true);
     row.append(&add);
     root.append(&row);
-    let list = GtkBox::new(Orientation::Vertical, 8);
+    let list = GtkBox::new(Orientation::Vertical, 0);
     root.append(&list);
     fill_words(&list, state);
     let commit: Rc<dyn Fn()> = Rc::new({
@@ -412,29 +435,27 @@ fn snippet_card(
             let state = state.clone();
             let card = card.clone();
             let trigger = trigger.to_string();
+            let replacement = replacement.to_string();
             delete.connect_clicked(move |button| {
-                let state = state.clone();
-                let card = card.clone();
-                let trigger = trigger.clone();
-                let button = button.clone();
-                confirm(
-                    &button.clone(),
-                    tr("confirm.delete.title"),
-                    tr("confirm.delete.body"),
-                    tr("action.delete"),
-                    move || {
-                        if state
+                if state
+                    .store
+                    .delete_snippet(&trigger, &state.node_id)
+                    .is_err()
+                {
+                    toast(button, tr("feedback.deletefailed"));
+                    return;
+                }
+                let (trigger, replacement) = (trigger.clone(), replacement.clone());
+                removed(
+                    &card,
+                    &state,
+                    tr("dict.snippet.deleted"),
+                    fill_snippets,
+                    Box::new(move |state| {
+                        state
                             .store
-                            .delete_snippet(&trigger, &state.node_id)
-                            .is_err()
-                        {
-                            toast(&button, tr("feedback.deletefailed"));
-                            return;
-                        }
-                        toast(&button, tr("feedback.deleted"));
-                        card.set_visible(false);
-                        changed(&state);
-                    },
+                            .upsert_snippet(&trigger, &replacement, &state.node_id)
+                    }),
                 );
             });
         }
@@ -511,12 +532,13 @@ fn snippet_card(
 fn fill_snippets(list: &GtkBox, state: &Rc<AppState>) {
     clear_box(list);
     let snippets = state.store.load_snippets().unwrap_or_default();
+    list.set_css_classes(if snippets.is_empty() { &[] } else { ROWS });
     if snippets.is_empty() {
         hint(list, tr("dict.snippets.empty"));
     }
     for snippet in snippets {
-        let card = GtkBox::new(Orientation::Vertical, 10);
-        card.add_css_class("card");
+        let card = GtkBox::new(Orientation::Vertical, 4);
+        card.add_css_class("setting-row");
         snippet_card(state, &card, &snippet.trigger, &snippet.replacement, false);
         list.append(&card);
     }
@@ -540,7 +562,7 @@ fn snippets_tab(state: &Rc<AppState>) -> (GtkBox, GtkBox) {
     create.set_halign(gtk4::Align::End);
     form.append(&create);
     root.append(&form);
-    let list = GtkBox::new(Orientation::Vertical, 8);
+    let list = GtkBox::new(Orientation::Vertical, 0);
     root.append(&list);
     fill_snippets(&list, state);
     {

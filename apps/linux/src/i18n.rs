@@ -885,8 +885,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "dict.tab.words" => ("Words", "Palabras"),
         "dict.tab.snippets" => ("Snippets", "Fragmentos"),
         "dict.words.empty" => (
-            "No words yet. Add names or specialist terms to guide supported transcription engines. Recognition can still vary.",
-            "Aún no hay palabras. Añade nombres o términos especializados para orientar a los motores compatibles. El reconocimiento puede variar.",
+            "Your dictionary is empty. Add names and terms that MyWhisper misspells.",
+            "El diccionario está vacío. Añade los nombres y términos que MyWhisper escribe mal.",
         ),
         "dict.words.add" => (
             "For example, MyWhisper or a person’s name",
@@ -1103,18 +1103,18 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Toca {key} para alternar o mantén para hablar.",
         ),
         "dict.subtitle" => (
-            "Guide recognition with words. Insert saved text with spoken snippets.",
-            "Orienta el reconocimiento con palabras. Inserta texto guardado con fragmentos de voz.",
+            "Add names and terms to help MyWhisper spell them correctly. Use snippets to insert saved text by saying a phrase.",
+            "Añade nombres y términos para ayudar a MyWhisper a escribirlos bien. Con los fragmentos puedes insertar un texto guardado con solo decir una frase.",
         ),
         "dict.words.hint" => (
-            "Add names and terms you use often. Engines with dictionary support use them as hints.",
-            "Añade nombres y términos habituales. Los motores compatibles los usan como sugerencias.",
+            "Some speech engines use this list to help spell the words you dictate.",
+            "Algunos motores de voz usan esta lista como referencia para escribir correctamente las palabras que dictas.",
         ),
         "dict.words.label" => ("Word or phrase", "Palabra o frase"),
         "dict.words.create" => ("Add word", "Añadir palabra"),
         "dict.snippets.hint" => (
-            "Say a trigger phrase while dictating to insert saved text. Separate alternative triggers with commas.",
-            "Di una frase de activación al dictar para insertar texto guardado. Separa las frases alternativas con comas.",
+            "Enter the phrase you'll say to insert this text. If you want to use several phrases, separate them with commas.",
+            "Escribe la frase que dirás para insertar este texto. Si quieres usar varias, sepáralas con comas.",
         ),
         "dict.snippets.label" => ("Spoken triggers", "Frases de activación"),
         "dict.snippets.expansion" => ("Text to insert", "Texto que se insertará"),
@@ -1123,14 +1123,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Enter both a trigger phrase and the text to insert.",
             "Introduce la frase de activación y el texto que se insertará.",
         ),
+        "dict.word.deleted" => ("Deleted “{word}”", "Se ha eliminado «{word}»"),
+        "dict.snippet.deleted" => ("Snippet deleted", "Fragmento eliminado"),
         "dict.duplicate" => (
             "This word or trigger already exists. Edit the existing entry instead.",
             "Esta palabra o frase ya existe. Edita la entrada existente.",
-        ),
-        "confirm.delete.title" => ("Delete this entry?", "¿Eliminar esta entrada?"),
-        "confirm.delete.body" => (
-            "This cannot be undone. The deletion also applies to devices that sync this data.",
-            "No se puede deshacer. El borrado también se aplica a los dispositivos que sincronizan estos datos.",
         ),
         "confirm.audio.title" => (
             "Delete all saved audio?",
