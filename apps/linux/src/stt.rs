@@ -1579,7 +1579,9 @@ fn staging_of(data_dir: &Path, id: &str) -> Option<PathBuf> {
 /// Leftover staged files (failed or interrupted install) that no running
 /// download owns; Settings offers to remove them.
 pub fn has_incomplete(data_dir: &Path, id: &str) -> bool {
-    staging_of(data_dir, id).is_some_and(|dir| dir.exists()) && !busy(id)
+    // A failed request leaves the dir empty: nothing to remove.
+    let staged = staging_of(data_dir, id).and_then(|dir| std::fs::read_dir(dir).ok());
+    staged.is_some_and(|mut files| files.next().is_some()) && !busy(id)
 }
 
 /// Remove the unfinished files of `id` and forget its failed attempt.
@@ -1591,6 +1593,10 @@ pub fn discard_incomplete(data_dir: &Path, id: &str) -> std::io::Result<()> {
     let _locks = lock_asset_change(data_dir, id)?;
     if let Some(pack) = QWEN_PACKS.iter().find(|p| p.id == id) {
         restore_qwen_backup(data_dir, pack)?;
+        // A killed first install leaves its half-built runtime at the final path.
+        if has_incomplete(data_dir, id) && !qwen_installed(data_dir, pack) {
+            remove_dir_if_present(&qwen_runtime_dir(data_dir, pack))?;
+        }
         let _ = std::fs::remove_file(crate::qwen_runtime::failed_log(data_dir, pack.subdir));
     }
     if let Some(staging) = staging_of(data_dir, id) {
@@ -2919,6 +2925,7 @@ mod tests {
             assert!(download_state(id).is_none(), "{id}: cancel is not an error");
 
             std::fs::create_dir_all(&staging).unwrap();
+            assert!(!has_incomplete(data.path(), id), "{id}: empty staging");
             std::fs::write(staging.join("weights"), b"half").unwrap();
             // The previous install must survive removing the leftovers.
             let live = find_asset(data.path(), id).map(|_| fake_install(data.path(), id));
@@ -2932,6 +2939,17 @@ mod tests {
             assert!(!staging.exists() && download_state(id).is_none(), "{id}");
             assert!(live.is_none_or(|dir| dir.join(MARKER).is_file()), "{id}");
         }
+
+        // The app was killed while installing Qwen for the first time.
+        let pack = &QWEN_PACKS[1];
+        let runtime = qwen_runtime_dir(data.path(), pack);
+        let staging = staging_of(data.path(), pack.id).unwrap();
+        for dir in [&runtime, &staging] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("half"), b"half").unwrap();
+        }
+        discard_incomplete(data.path(), pack.id).unwrap();
+        assert!(!runtime.exists() && !staging.exists());
     }
 
     #[test]
