@@ -8,7 +8,7 @@ MyWhisper is a native desktop dictation app. The central workflow is: choose a m
 | --- | --- |
 | Settings and Sync appeared as large overlays, unlike the other destinations. | Four destinations follow Android's current app: Activity, Providers, Dictionary, and Settings. Devices is reachable from Dictionary and Settings. |
 | Engine terminology exposed implementation details before explaining the task. | Transcription and Text cleanup explain their order, fallback behavior, and whether audio or text goes to a cloud provider. Language models separately manages reusable model connections. |
-| Advanced options competed with everyday preferences. | Custom prompts, remote connection forms, recording-indicator details, server/network options, and speculative decoding expand on demand. |
+| Advanced options competed with everyday preferences. | Custom prompts, remote connection forms, recording-indicator details, speech engine options, and speculative decoding expand on demand. |
 | Copy implied dictionary terms were guaranteed and snippets were typed shortcuts. | Words help supported engines recognize terms. Spoken trigger phrases insert saved text; comma-separated alternatives remain supported. |
 | Edits could disappear during background dictionary refreshes; snippet edits flattened multiline content. | Refresh waits while editing; both snippet creation and editing use multiline text fields. |
 | Success/failure was often visible only in logs. | Action feedback appears in native toasts or contextual status. Busy operations disable their buttons. |
@@ -121,12 +121,12 @@ Ordinary preferences save automatically. The prompt editor saves its draft only 
 | Priority: Remove | Confirms removal of the saved connection configuration; downloaded files and history remain. The last configuration stays because an empty list otherwise triggers legacy migration; use its switch to disable it. |
 | Transcription: Test (chain rows + add/edit form) | Probes the entry through the same routing dictation uses, without transcribing: self-hosted HTTP checks the model list beside its transcription endpoint; streaming `ws(s)` servers check TCP reachability only (labelled as such); OpenAI/Groq/Mistral check the configured model in the authenticated model list; Gemini checks the model resource; Deepgram checks the key only. Unsupported vendors are rejected like dictation. Plain HTTP is allowed like in dictation (local/LAN servers); cross-origin redirects are not followed. Inline latency + result; disabled with an explicit reason while the config is incomplete. Editing a field discards a stale or running result. In Edit, changing the vendor or server origin clears the saved key, which must be re-entered. |
 | Models: provider tabs / model and language selectors | Chooses the local provider, available model, and supported transcription language. Fixed-language engines explain why the language selector is disabled. |
-| Transcription: Test (local chain entry) | Runs the same prerequisite check dictation uses for the selected on-device engine (model files, and for Whistle also the Needle engine), without inference or a server. |
+| Transcription: Test (local chain entry) | Runs the same prerequisite check dictation uses for the selected on-device engine (model files and the engine that runs them), without inference. |
 | Models/runtimes: Download / Cancel / Retry | Starts, cancels, or retries the existing background download/install pipeline; shows progress and errors. |
 | Models: Use / Using | Selects an installed model; Using identifies the selected or singleton model and is disabled. |
-| Models/runtimes: Delete | Confirms removal of downloaded files and reports failure/success. Downloading again is required to use them. |
+| Models/speech engine: Delete | Confirms removal of downloaded files and reports failure/success. Downloading again is required to use them. |
 | Voice activity / live preview / speculative options | Sets detection threshold, compatible live-preview behavior, and speculative update/overlap timing. Capability badges describe unsupported dictionary or streaming features. |
-| Servers/network: Start server / Stop | Sends the existing one-shot command to the service; server status follows process state. Auto-start, readiness, backend, port, and LAN exposure remain configurable. |
+| Speech engine: Start / Stop | Tells the service to load or unload the local model at once; the status line shows what the engine is doing (off, loading, ready, transcribing, stopping, failed). Stop keeps it off until Start or the next dictation. Loading at startup, time in memory, and graphics card or processor remain configurable. |
 | Text cleanup: master switch / Edit prompt | Enables optional cleanup. The settings card shows Default prompt or Custom prompt and a two-line summary; Edit prompt opens the draft editor. The saved prompt wording is preserved. |
 | Prompt editor: Save / Cancel / window close / Escape | Save commits the draft and updates the settings preview. Cancel, window close, and Escape discard unsaved edits. Unchanged text keeps Save disabled; save failure keeps the editor and draft open. The main Save/Cancel actions stay in the header, following [GNOME action-dialog guidance](https://developer.gnome.org/hig/patterns/feedback/dialogs.html#action-dialogs). |
 | Prompt editor: Use default / Full screen | Use default appears when the draft differs from the built-in prompt; it replaces the draft and still requires Save. The resizable editor uses a centered column capped at 760px, including in full screen, so long prompts retain a readable line length. Full screen is a secondary action below the editor. |
@@ -165,7 +165,7 @@ The service retains its compact listening, live-preview, and processing states. 
 
 ## Verification and reproducible preview
 
-The preview uses a disposable in-memory store and sample dictations. It does not load the user's keychain/database or start the dictation service/microphone. Do not invoke service/server/download buttons unless intentionally testing those systems. Run these from `apps/linux`.
+The preview uses a disposable in-memory store and sample dictations. It does not load the user's keychain/database or start the dictation service/microphone. Do not invoke service/engine/download buttons unless intentionally testing those systems. Run these from `apps/linux`.
 
 ```sh
 cargo run --example ui_preview -- home light en

@@ -2312,7 +2312,10 @@ fn engine_line(status: Option<&crate::engine::Status>) -> String {
         .as_deref()
         .and_then(crate::stt::find_model)
         .map_or("", |m| m.name);
-    let device = status.device.as_deref().unwrap_or_default();
+    let device = tr(match status.device.as_deref() {
+        Some("CPU") => "engine.on.cpu",
+        _ => "engine.on.gpu",
+    });
     let args = [("model", model), ("device", device)];
     match &status.phase {
         Phase::Off => tr("engine.off").to_string(),
@@ -2320,7 +2323,7 @@ fn engine_line(status: Option<&crate::engine::Status>) -> String {
         Phase::Ready => trf("engine.ready", &args),
         Phase::Busy => trf("engine.busy", &args),
         Phase::Stopping => tr("engine.stopping").to_string(),
-        Phase::Failed(error) => trf("engine.failed", &[("model", model), ("err", error)]),
+        Phase::Failed(_) => trf("engine.failed", &args),
     }
 }
 
@@ -2745,6 +2748,10 @@ fn refresh_engine_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, s
     use crate::engine::Phase;
     let now = engine_status(state);
     status.set_text(&engine_line(now.as_ref()));
+    status.set_tooltip_text(match now.as_ref().map(|status| &status.phase) {
+        Some(Phase::Failed(error)) => Some(error),
+        _ => None,
+    });
     let phase = now.map_or(Phase::Off, |status| status.phase);
     let off = matches!(phase, Phase::Off | Phase::Failed(_));
     stop.set_visible(!off);
@@ -3448,11 +3455,16 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
                 Some(model) if model.kind == crate::stt::ModelKind::Whistle => {
                     format!("**{}**", model.name)
                 }
-                Some(model) => format!(
-                    "**{}**\n{}",
-                    model.name,
-                    engine_line(engine_status(&state).as_ref())
-                ),
+                Some(model) => {
+                    let line = engine_line(engine_status(&state).as_ref());
+                    let name = format!("**{}**", model.name);
+                    // Most lines name the model already.
+                    if line.contains(model.name) {
+                        line.replacen(model.name, &name, 1)
+                    } else {
+                        format!("{name}\n{line}")
+                    }
+                }
             }));
             refresh_engine_widgets(&state, &engine_label, &engine_stop, &engine_start);
         }
