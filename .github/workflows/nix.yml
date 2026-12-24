@@ -1,0 +1,43 @@
+name: Nix package
+
+on:
+  pull_request:
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'apps/linux/packaging/nixos/**'
+      - 'apps/linux/Cargo.toml'
+      - 'apps/linux/Cargo.lock'
+      - '.github/workflows/nix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NIX_CONFIG: |
+        experimental-features = nix-command flakes
+        substituters = https://cache.nixos.org
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Both flakes use the same Nixpkgs
+        run: cmp flake.lock apps/linux/packaging/nixos/flake.lock
+      - name: Install Nix
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy nix-bin nix-setup-systemd
+      - name: Build, test and start the package
+        run: |
+          sudo --preserve-env=NIX_CONFIG nix build --print-build-logs .
+          test "$(result/bin/mywhisper --version)" = \
+            "mywhisper $(sed -n 's/^version = "\(.*\)"$/\1/p' apps/linux/Cargo.toml | head -n 1)"

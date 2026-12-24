@@ -27,9 +27,17 @@
       cargoLock.lockFile = ../../Cargo.lock;
       nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 python3 ];
       buildInputs = with pkgs; [ gtk4 libadwaita gtk4-layer-shell alsa-lib openssl ];
+      # Tests start fake servers with programs from paths a Nix build lacks.
+      postPatch = ''
+        substituteInPlace apps/linux/src/transcribe.rs \
+          --replace-fail '#!/usr/bin/python3' '#!${pkgs.python3}/bin/python3' \
+          --replace-fail '/bin/true' '${pkgs.coreutils}/bin/true'
+      '';
       # Build against NixOS's own libraries instead of patching an Arch ABI.
       cargoBuildFlags = [ "--bin" "mywhisper" ];
       doCheck = true;
+      # Resolves "localhost." with the final dot, which needs a DNS resolver.
+      checkFlags = [ "--skip=transcribe::tests::loopback_cleanup_ignores_proxy" ];
       nativeCheckInputs = [ pkgs.python3 pkgs.cacert pkgs.dbus pkgs.getent ];
       # Retain the standard Cargo hook and all its flags/assertions. The
       # subshell scopes the synthetic key and HOME to checking, never install
@@ -74,7 +82,7 @@
         # GTK's built-in icons omit several navigation symbols. Include the
         # fallback themes even on desktops with no host icon installation.
         gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : ${pkgs.lib.makeSearchPath "share" [ pkgs.adwaita-icon-theme pkgs.hicolor-icon-theme ]})
-        gappsWrapperArgs+=(--prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wl-clipboard pkgs.wtype pkgs.pulseaudio pkgs.coreutils pkgs.getent ]})
+        gappsWrapperArgs+=(--prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wl-clipboard pkgs.wtype pkgs.xclip pkgs.xdotool pkgs.pulseaudio pkgs.coreutils pkgs.getent ]})
         gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath runtimeLibraries})
         gappsWrapperArgs+=(--set-default SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt)
       '';

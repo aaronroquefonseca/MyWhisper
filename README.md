@@ -36,7 +36,8 @@ language, [request it](https://github.com/aaronroquefonseca/MyWhisper/issues).
 
 On Arch, install `mywhisper-bin` from the AUR, for example with
 `paru -S mywhisper-bin`.
-The Nix flake is `github:aaronroquefonseca/MyWhisper?dir=apps/linux/packaging/nixos`.
+On NixOS, add the flake `github:aaronroquefonseca/MyWhisper` and
+[enable its module](apps/linux/README.md#install).
 
 MyWhisper isn't on Google Play or the App Store.
 
