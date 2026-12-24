@@ -2839,6 +2839,7 @@ fn append_sharing(root: &GtkBox, state: &Rc<AppState>) {
     let copy_password = Button::with_label(tr("action.copy"));
     let renew = Button::with_label(tr("share.password.new"));
     row_actions(&b, &[copy_password.upcast_ref(), renew.upcast_ref()]);
+    center_controls(&b);
     password_box.append(&b);
     password_box.append(&note(tr("share.password.about")));
     details.append(&password_box);
