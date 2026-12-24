@@ -100,10 +100,10 @@ internal fun HelpText(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun DestinationRow(title: String, summary: String, onClick: () -> Unit) {
+internal fun DestinationRow(title: String, summary: String?, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(summary) },
+        supportingContent = summary?.let { { Text(it) } },
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
