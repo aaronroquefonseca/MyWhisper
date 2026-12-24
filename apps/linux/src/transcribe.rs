@@ -314,8 +314,26 @@ fn capped_words(words: &[String], limit: usize) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Cohere refuses more than 400 s at once.
-const COHERE_WINDOW: usize = 380 * ENGINE_RATE as usize;
+/// Cohere writes about 1000 tokens at most, then it stops; fast speech
+/// needs 12 per second.
+const COHERE_WINDOW: usize = 80 * ENGINE_RATE as usize;
+/// Audio this short is not split any further.
+const SHORT_PART: usize = 20 * ENGINE_RATE as usize;
+
+/// Where to cut `audio` so that no word is split: the quietest moment
+/// in the 10 s before `latest`.
+fn quiet_point(audio: &[f32], latest: usize) -> usize {
+    const FRAME: usize = ENGINE_RATE as usize * 3 / 10;
+    let earliest = latest.saturating_sub(10 * ENGINE_RATE as usize);
+    let loudness = |frame: &[f32; FRAME]| frame.iter().map(|s| s * s).sum::<f32>();
+    audio[earliest..latest]
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| loudness(a).total_cmp(&loudness(b)))
+        .map_or(latest, |(i, _)| earliest + i * FRAME + FRAME / 2)
+}
 
 fn local_transcribe(
     model: &stt::ModelEntry,
@@ -332,11 +350,22 @@ fn local_transcribe(
         usize::MAX
     };
     let mut text = String::new();
-    for part in audio.chunks(window) {
-        text += &engine()
-            .transcribe(spec, engine_ticket, part, lang, &words)?
-            .text;
-        text.push(' ');
+    let mut parts = vec![audio];
+    while let Some(part) = parts.pop() {
+        let latest = if part.len() > window {
+            window
+        } else {
+            let heard = engine().transcribe(spec, engine_ticket, part, lang, &words)?;
+            if !heard.cut || part.len() <= SHORT_PART {
+                text += &heard.text;
+                text.push(' ');
+                continue;
+            }
+            eprintln!("[stt] the model stopped early; trying shorter parts");
+            part.len() / 2 + SHORT_PART / 4
+        };
+        let (first, rest) = part.split_at(quiet_point(part, latest));
+        parts.extend([rest, first]);
     }
     // Models break lines at timing cuts, not where the speaker meant to.
     Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -2052,7 +2081,7 @@ pub fn begin_utterance_for(
     {
         let spec = spec.clone();
         if let Err(e) = crate::runtime::submit("stt-warmup", move || {
-            if let Err(e) = engine().start(&spec, ticket.engine) {
+            if let Err(e) = engine().head_start(&spec, ticket.engine) {
                 eprintln!("[stt] warmup: {e}");
             }
         }) {
@@ -5243,6 +5272,40 @@ mod tests {
         assert_eq!(live.unwrap().unwrap(), "final 16000");
         let spelled = dictate(LocalSttProvider::Nvidia, model.id, &["niri"], || {});
         assert!(spelled.unwrap().unwrap().ends_with(" 16000 auto niri"));
+    }
+
+    #[test]
+    fn long_audio_is_split_where_it_is_quiet() {
+        let _guard = serial();
+        let second = ENGINE_RATE as usize;
+        let mut audio = vec![0.5; 200 * second];
+        audio[75 * second..76 * second].fill(0.0);
+        let cut = quiet_point(&audio, 80 * second);
+        assert!((75 * second..76 * second).contains(&cut), "{cut}");
+
+        let lengths = |id: &str, model: &str| {
+            let entry = stt::find_model(id).unwrap();
+            let spec = engine::Spec {
+                id: entry.id,
+                library: PathBuf::new(),
+                model: PathBuf::from(model),
+                cpu_only: true,
+            };
+            let ticket = engine().ticket();
+            local_transcribe(entry, &spec, "es", &audio, &[], ticket)
+                .unwrap()
+                .split_whitespace()
+                .filter_map(|word| word.parse::<usize>().ok())
+                .collect::<Vec<_>>()
+        };
+        // Cohere never gets more than it can write down.
+        let parts = lengths(COHERE_MODEL, "a");
+        assert!(parts.len() > 2 && parts.iter().all(|n| *n <= COHERE_WINDOW));
+        assert_eq!(parts.iter().sum::<usize>(), audio.len());
+        // Any model that stops early gets shorter parts until it does not.
+        let parts = lengths("tiny", "forgetful");
+        assert!(parts.iter().all(|n| *n <= 30 * second), "{parts:?}");
+        assert_eq!(parts.iter().sum::<usize>(), audio.len());
     }
 
     /// Stop during a recording must not be undone by its release; the

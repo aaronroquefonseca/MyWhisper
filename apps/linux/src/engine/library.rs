@@ -19,6 +19,8 @@ const TOO_SHORT: Status = 21;
 /// The decoder stopped early; what it wrote so far is still readable.
 const TRUNCATED: Status = 18;
 const REPEATED: Status = 19;
+const OUT_OF_MEMORY: Status = 7;
+const DEVICE_FAILED: Status = 8;
 
 const LOG_ERROR: c_int = 3;
 
@@ -291,6 +293,19 @@ fn check(api: &Api, what: &str, status: Status) -> Result<(), String> {
     Err(format!("could not {what}: {reason}"))
 }
 
+/// A graphics card that fails mid-work (driver reset, memory taken by a
+/// game) does not come back within this process. Ending it makes the
+/// service start a new one.
+fn check_device(api: &Api, status: Status) {
+    if let Err(e) = check(api, "go on", status)
+        && matches!(status, OUT_OF_MEMORY | DEVICE_FAILED)
+    {
+        eprintln!("[engine] {e}");
+        // SAFETY: skips destructors, which must not touch a lost device.
+        unsafe { libc::_exit(1) }
+    }
+}
+
 fn samples(audio: &[f32]) -> Result<c_int, String> {
     c_int::try_from(audio.len()).map_err(|_| "recording too long".to_string())
 }
@@ -302,10 +317,13 @@ impl Model for Library {
             // SAFETY: a live session, `len` valid samples, live params.
             unsafe { (self.api.run)(self.runs, audio.as_ptr(), len, params) }
         });
-        match status {
-            TOO_SHORT => return Ok(Text::default()),
-            TRUNCATED | REPEATED => eprintln!("[engine] the model stopped before the end"),
-            status => check(&self.api, "transcribe", status)?,
+        check_device(&self.api, status);
+        let cut = matches!(status, TRUNCATED | REPEATED);
+        if status == TOO_SHORT {
+            return Ok(Text::default());
+        }
+        if !cut {
+            check(&self.api, "transcribe", status)?;
         }
         // SAFETY: the session holds the result of the run above; rows are
         // filled by their own init and copied before the next call.
@@ -326,7 +344,11 @@ impl Model for Library {
                     });
                 }
             }
-            Ok(Text { text, segments })
+            Ok(Text {
+                text,
+                segments,
+                cut,
+            })
         }
     }
 
@@ -348,6 +370,7 @@ impl Model for Library {
             // SAFETY: the session above; the library copies the params.
             unsafe { (self.api.stream_begin)(self.stream, params, std::ptr::null()) }
         });
+        check_device(&self.api, status);
         check(&self.api, "start the stream", status)
     }
 
@@ -362,6 +385,7 @@ impl Model for Library {
             let status = unsafe {
                 (self.api.stream_feed)(self.stream, audio.as_ptr(), len, std::ptr::null_mut())
             };
+            check_device(&self.api, status);
             check(&self.api, "transcribe the stream", status)?;
         }
         Ok(self.stream_text())
@@ -373,6 +397,7 @@ impl Model for Library {
         }
         // SAFETY: a live stream; the update struct is optional.
         let status = unsafe { (self.api.stream_finalize)(self.stream, std::ptr::null_mut()) };
+        check_device(&self.api, status);
         let text = check(&self.api, "finish the stream", status).map(|()| self.stream_text());
         // SAFETY: the stream is over and no pointer into it is left.
         unsafe { (self.api.session_free)(self.stream) };

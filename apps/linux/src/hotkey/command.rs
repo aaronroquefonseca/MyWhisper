@@ -86,7 +86,11 @@ fn dispatch(action: &str) {
     let spawned = match action {
         "retry" => crate::runtime::spawn_dedicated("stt-retry", crate::transcribe::retry_failed),
         "engine-start" => {
-            crate::runtime::spawn_dedicated("engine-start", crate::service::start_engine)
+            // Taken here, so a Stop right after this wins.
+            let ticket = crate::engine::engine().ticket();
+            crate::runtime::spawn_dedicated("engine-start", move || {
+                crate::service::start_engine(ticket)
+            })
         }
         "engine-stop" => {
             crate::engine::engine().stop();

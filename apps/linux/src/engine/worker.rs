@@ -52,6 +52,8 @@ pub(super) enum Reply {
 pub struct Text {
     pub text: String,
     pub segments: Vec<Segment>,
+    /// The model gave up before the end of the audio.
+    pub cut: bool,
 }
 
 pub(super) trait Model {
@@ -155,7 +157,7 @@ fn answer(
     let text = |text| {
         Reply::Text(Text {
             text,
-            segments: Vec::new(),
+            ..Text::default()
         })
     };
     if let Request::Load {

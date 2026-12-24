@@ -403,13 +403,12 @@ pub fn spawn_engine_watcher(db_path: PathBuf) {
 }
 
 /// Load the chosen local model now (the Start button).
-pub fn start_engine() {
+pub fn start_engine(ticket: u64) {
     let loaded = crate::paths::AppPaths::create()
         .map_err(|e| e.to_string())
         .and_then(|paths| {
             let store = Store::open(&paths.db_file()).map_err(|e| e.to_string())?;
             let engine = crate::engine::engine();
-            let ticket = engine.ticket();
             let (spec, _) =
                 crate::transcribe::engine_target(&store.load_settings().stt, &paths.data_dir)
                     .ok_or("no local model is ready to run")?;

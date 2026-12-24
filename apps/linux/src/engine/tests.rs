@@ -11,6 +11,7 @@ const PRETEND: &str = "MYWHISPER_PRETEND_ENGINE";
 
 struct Pretend {
     name: String,
+    device: String,
     heard: usize,
 }
 
@@ -19,6 +20,7 @@ impl Model for Pretend {
         match self.name.as_str() {
             "slow" => std::thread::sleep(Duration::from_secs(30)),
             "crash" => std::process::abort(),
+            "weak-card" if self.device == "gpu" => std::process::abort(),
             "refuse" => return Err("no".to_string()),
             _ => {}
         }
@@ -30,6 +32,7 @@ impl Model for Pretend {
                 words.join("+")
             ),
             segments: Vec::new(),
+            cut: self.name == "forgetful" && audio.len() > 30 * crate::audio::ENGINE_RATE as usize,
         })
     }
     fn begin(&mut self, _: &str) -> Result<(), String> {
@@ -63,7 +66,11 @@ fn pretend_worker() {
             _ => {}
         }
         Ok((
-            Box::new(Pretend { name, heard: 0 }) as Box<dyn Model>,
+            Box::new(Pretend {
+                name,
+                device: device.clone(),
+                heard: 0,
+            }) as Box<dyn Model>,
             device,
         ))
     });
@@ -211,8 +218,11 @@ fn tidy_never_touches_an_engine_in_use() {
 #[test]
 fn a_failing_graphics_card_falls_back_to_the_processor() {
     let engine = pretend();
-    run(&engine, "bad-driver").unwrap();
-    assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    // While loading, and in the middle of a transcript.
+    for model in ["bad-driver", "weak-card"] {
+        run(&engine, model).unwrap();
+        assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    }
 }
 
 #[test]
