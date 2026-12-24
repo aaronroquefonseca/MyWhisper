@@ -224,11 +224,11 @@
 
     <!-- Dictionary -->
     <string name="dict_words_title">Words (%1$d)</string>
-    <string name="dict_words_sub">Names and terms you say often, spelled the way you want them written.</string>
+    <string name="dict_words_sub">Add names and terms you use often, spelled the way you want them to appear.</string>
     <string name="dict_new_word">New word</string>
-    <string name="dict_dup">That word is already listed.</string>
+    <string name="dict_dup">That word is already in your dictionary.</string>
     <string name="dict_search_words">Search words</string>
-    <string name="dict_no_words">No words yet — add names and terms the recognizer mishears.</string>
+    <string name="dict_no_words">Your dictionary is empty. Add names and terms that MyWhisper misspells.</string>
     <string name="dict_no_match">No matches.</string>
     <string name="confirm_delete_title">Delete this entry?</string>
     <string name="confirm_delete_body">This cannot be undone. The deletion also applies to devices that sync this data.</string>
@@ -238,8 +238,8 @@
     <string name="dict_no_snippets">No snippets yet.</string>
     <string name="dict_add_snippet">Add snippet</string>
     <string name="dict_edit_snippet">Edit snippet</string>
-    <string name="dict_trigger">Trigger (comma-separated allowed)</string>
-    <string name="dict_replacement">Replacement</string>
+    <string name="dict_trigger">What you say</string>
+    <string name="dict_replacement">What gets typed</string>
     <string name="dict_tab_words">Words</string>
     <string name="dict_tab_snippets">Snippets</string>
 
@@ -735,4 +735,10 @@
     <string name="hist_auto">Delete old dictations</string>
     <string name="hist_auto_never">Never</string>
     <string name="hist_auto_title">Delete older dictations?</string>
+    <string name="dict_edit_word">Edit word</string>
+    <string name="dict_word_label">Word</string>
+    <string name="dict_trigger_help">If you enter several phrases, separate them with commas.</string>
+    <string name="dict_add_from_history">Add to dictionary</string>
+    <string name="dict_add_from_history_help">Tap a misspelled word, then correct it.</string>
+    <string name="dict_added">Added “%1$s” to your dictionary</string>
 </resources>
