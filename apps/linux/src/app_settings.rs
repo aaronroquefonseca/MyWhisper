@@ -3822,7 +3822,7 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         b.append(&sw);
         rows.append(&b);
     }
-    // Streaming-only: file-based engines have nothing to preview.
+    // Cloud and plain HTTP servers have nothing to preview.
     {
         let note = Label::new(Some(tr("stt.live.note")));
         note.add_css_class("dim");

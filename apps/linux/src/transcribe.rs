@@ -2201,6 +2201,7 @@ pub fn begin_utterance_for(
     } else {
         None
     };
+    let speculative = spec.is_some();
     // Publish the capture BEFORE any stream setup (WS handshake, Whistle
     // spawn): a release during a slow setup must still finalize the
     // recording (one-shot + fallback chain), never discard it.
@@ -2289,6 +2290,19 @@ pub fn begin_utterance_for(
             None,
             false,
         );
+    } else if let Plan::Local { model, spec, lang } = &stream_plan
+        && stt.live_preview
+        && !speculative
+    {
+        let model: &'static stt::ModelEntry = model;
+        let (spec, lang) = (spec.clone(), lang.clone());
+        let words = load_hint_words(&data_dir);
+        let look = move |audio: &[f32]| {
+            local_transcribe(model, &spec, &lang, audio, &words, ticket.engine)
+        };
+        if let Err(e) = crate::runtime::submit("stt-preview", move || preview_only(look, &tap)) {
+            eprintln!("[stt] press: {e}");
+        }
     } else if let Plan::SelfHostedWs { url, key } = &stream_plan {
         let open = OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT);
         match open.and_then(|session| {
@@ -2406,6 +2420,26 @@ fn pump_engine(
         Ok(())
     })?;
     stream.finish()
+}
+
+/// Live words for a model that can't stream: it transcribes the open end of
+/// the recording again and again. The final text doesn't come from here, so
+/// it is the same as without the preview.
+fn preview_only(look: impl Fn(&[f32]) -> Result<String, String> + 'static, tap: &Tap) {
+    let mut looks = crate::live::Live::repeat(Box::new(look));
+    let listening = || !tap.stop.load(Ordering::Relaxed) && tap.wanted();
+    let _ = pump(tap, |chunk| {
+        if !listening() {
+            return Err("released".into());
+        }
+        let behind = chunk.len() > ENGINE_RATE as usize;
+        let text = looks.hear(chunk, behind)?;
+        // It may have been released while the model was busy.
+        if let Some(text) = text.filter(|text| !text.is_empty() && listening()) {
+            set_live_text(text);
+        }
+        Ok(())
+    });
 }
 
 fn pump_online(mut session: OnlineSession, tap: &Tap) -> Result<String, String> {
@@ -5295,7 +5329,9 @@ mod tests {
         settings.stt.parakeet_model = id.into();
         settings.stt.whisper_model = id.into();
         settings.stt.language = "es".into();
+        settings.stt.live_preview = true;
         store.save_settings(&settings).unwrap();
+        take_live_text();
         begin_utterance(settings.stt, false, root.path(), 0);
         crate::audio::tap_samples(&[2_000; 16_000], 16_000);
         during();
@@ -5329,6 +5365,24 @@ mod tests {
         assert_eq!(live.unwrap().unwrap(), "final 16000");
         let spelled = dictate(LocalSttProvider::Nvidia, model.id, &["niri"], || {});
         assert!(spelled.unwrap().unwrap().ends_with(" 16000 auto niri"));
+    }
+
+    #[test]
+    fn a_model_that_cannot_stream_shows_words_while_somebody_speaks() {
+        let _guard = serial();
+        let mut shown = None;
+        let text = dictate(LocalSttProvider::OpenAi, "tiny", &["niri"], || {
+            let start = Instant::now();
+            while shown.is_none() && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+                shown = take_live_text();
+            }
+            // Not enough new sound for another look: only the final text has it.
+            crate::audio::tap_samples(&[2_000; 8_000], 16_000);
+        });
+        assert_eq!(shown.unwrap(), "ggml-tiny.bin 16000 es");
+        assert_eq!(text.unwrap().unwrap(), "ggml-tiny.bin 24000 es niri");
+        assert_eq!(take_live_text(), None);
     }
 
     #[test]
