@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use http_body_util::channel::Channel;
-use http_body_util::{BodyExt, Either, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use futures_util::stream::BoxStream;
+use http_body_util::{BodyExt, Either, Full, StreamBody};
+use hyper::body::{Bytes, Frame, Incoming};
 use hyper::{Method, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::{Deserialize, Serialize};
@@ -213,7 +213,8 @@ async fn accept(listener: tokio::net::TcpListener, shared: Arc<Shared>) {
     }
 }
 
-type Reply = Response<Either<Full<Bytes>, Channel<Bytes>>>;
+type Events = BoxStream<'static, Result<Frame<Bytes>, Infallible>>;
+type Reply = Response<Either<Full<Bytes>, StreamBody<Events>>>;
 
 fn reply(status: StatusCode, body: serde_json::Value) -> Reply {
     let mut response = Response::new(Either::Left(Full::from(body.to_string())));
@@ -281,7 +282,7 @@ async fn answer(
     let Some(boundary) = boundary else {
         return refuse(StatusCode::BAD_REQUEST, "expected multipart/form-data");
     };
-    let mut arriving = Limited::new(request.into_body(), MAX_BODY);
+    let mut arriving = request.into_body();
     let mut body = Vec::new();
     let deadline = tokio::time::Instant::now() + BODY_TIMEOUT;
     let mut whole = false;
@@ -289,10 +290,10 @@ async fn answer(
         match tokio::time::timeout_at(deadline, arriving.frame()).await {
             Ok(None) => break,
             Ok(Some(Ok(frame))) => body.extend(frame.into_data().unwrap_or_default()),
-            Ok(Some(Err(e))) if e.is::<http_body_util::LengthLimitError>() => {
-                return refuse(StatusCode::PAYLOAD_TOO_LARGE, "the audio is too long");
-            }
             _ => return refuse(StatusCode::BAD_REQUEST, "the audio did not arrive"),
+        }
+        if body.len() > MAX_BODY {
+            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "the audio is too long");
         }
         if !whole && let Some(early) = live::early(&body, &boundary) {
             match early {
@@ -335,6 +336,8 @@ fn boundary(content_type: &str) -> Option<String> {
         .eq_ignore_ascii_case("multipart/form-data")
         .then(|| parameter(rest, "boundary"))
         .flatten()
+        // The standard's limit. Looking for a long one takes long.
+        .filter(|boundary| boundary.len() <= 70)
 }
 
 /// `name="value"` in a header's list of parameters.
@@ -509,8 +512,9 @@ pub fn spawn_watcher(db_path: PathBuf, state_dir: &Path) {
         let (settings, data_dir) = (settings.clone(), data_dir.clone());
         Arc::new(move |job| crate::transcribe::shared_transcribe(&settings()?, &data_dir, &job))
     };
-    let listen: Listen =
-        Arc::new(move |wish| crate::transcribe::shared_live(&settings()?, &data_dir, wish));
+    let listen: Listen = Arc::new(move |wish| {
+        crate::transcribe::shared_live(settings.clone(), data_dir.clone(), wish)
+    });
     let spawned = crate::runtime::spawn_dedicated("share-watcher", move || {
         /// A port another program holds may come free.
         const RETRY: Duration = Duration::from_secs(10);

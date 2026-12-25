@@ -164,6 +164,8 @@ fn the_earlier_network_setting_gets_a_password_once() {
 #[test]
 fn broken_forms_are_refused() {
     assert!(boundary("application/json; boundary=x").is_none());
+    let long = format!("multipart/form-data; boundary={}", "x".repeat(71));
+    assert!(boundary(&long).is_none());
     assert_eq!(
         boundary("multipart/form-data; charset=utf-8; boundary=\"a b\"").as_deref(),
         Some("a b")

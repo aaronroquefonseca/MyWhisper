@@ -409,12 +409,23 @@ pub fn shared_transcribe(
 
 /// The same while the other device still records.
 pub fn shared_live(
-    s: &SttSettings,
-    data_dir: &Path,
+    settings: impl Fn() -> Result<SttSettings, String> + 'static,
+    data_dir: PathBuf,
     wish: crate::share::Wish,
 ) -> Result<crate::live::Live, String> {
-    let (model, spec, lang) = shared_plan(s, data_dir, wish.language.as_deref())?;
-    crate::live::Live::new(model, spec, lang, wish.words, engine().ticket())
+    use crate::live::Live;
+    let ticket = engine().ticket();
+    let plan = move || shared_plan(&settings()?, &data_dir, wish.language.as_deref());
+    let (model, spec, lang) = plan()?;
+    if model.streaming {
+        return Ok(Live::Stream(engine().stream(&spec, ticket, &lang)?));
+    }
+    Ok(Live::repeat(Box::new(move |audio| {
+        // The model may have been changed since. Only one is loaded, so
+        // staying with the old one would load both in turns.
+        let (model, spec, lang) = plan()?;
+        local_transcribe(model, &spec, &lang, audio, &wish.words, ticket)
+    })))
 }
 
 // ------------------------------------------------------- health

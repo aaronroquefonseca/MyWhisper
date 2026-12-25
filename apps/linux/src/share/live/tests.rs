@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const SECOND: usize = ENGINE_RATE as usize;
 
 /// Hears "w1 w2 w3" in three seconds of sound. The wish comes first.
+/// There is no model for "xx", and the one for "slow" takes a while.
 fn start(settings: &SharingSettings) -> (Server, Arc<AtomicUsize>) {
     let looks = Arc::new(AtomicUsize::new(0));
     let counted = looks.clone();
@@ -18,6 +19,9 @@ fn start(settings: &SharingSettings) -> (Server, Arc<AtomicUsize>) {
         }
         Ok(Live::repeat(Box::new(move |audio| {
             counted.fetch_add(1, Ordering::SeqCst);
+            if wish.language.as_deref() == Some("slow") {
+                std::thread::sleep(Duration::from_millis(600));
+            }
             let mut words = vec![wish.language.clone().unwrap_or_default()];
             words.extend(wish.words.clone());
             words.extend((1..=audio.len() / SECOND).map(|n| format!("w{n}")));
@@ -46,34 +50,48 @@ fn event(line: &str) -> Option<(String, String)> {
     ))
 }
 
+/// An upload in pieces, as somebody speaks.
+fn begin(settings: &SharingSettings) -> TcpStream {
+    let mut socket = TcpStream::connect(("127.0.0.1", settings.port)).unwrap();
+    let limit = Some(Duration::from_secs(10));
+    socket.set_read_timeout(limit).unwrap();
+    write!(
+        socket,
+        "POST /v1/audio/transcriptions HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
+         Authorization: Bearer contraseña buena\r\nTransfer-Encoding: chunked\r\n\
+         Content-Type: multipart/form-data; boundary=xyz\r\n\r\n"
+    )
+    .unwrap();
+    socket
+}
+
+fn chunk(socket: &mut TcpStream, data: &[u8]) {
+    write!(socket, "{:x}\r\n", data.len()).unwrap();
+    socket.write_all(data).unwrap();
+    socket.write_all(b"\r\n").unwrap();
+}
+
+/// The head of a WAV file that is still recorded: nobody knows its size.
+fn open_wav() -> Vec<u8> {
+    let mut head = wav(0);
+    head[40..44].fill(0xff);
+    head
+}
+
+fn answer(mut socket: TcpStream) -> String {
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut socket, &mut answer).unwrap();
+    answer
+}
+
 #[test]
 fn a_recording_is_transcribed_while_it_is_uploaded() {
     let settings = settings(true);
     let (_server, looks) = start(&settings);
-    let begin = || {
-        let mut socket = TcpStream::connect(("127.0.0.1", settings.port)).unwrap();
-        let limit = Some(Duration::from_secs(10));
-        socket.set_read_timeout(limit).unwrap();
-        write!(
-            socket,
-            "POST /v1/audio/transcriptions HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
-             Authorization: Bearer contraseña buena\r\nTransfer-Encoding: chunked\r\n\
-             Content-Type: multipart/form-data; boundary=xyz\r\n\r\n"
-        )
-        .unwrap();
-        socket
-    };
-    let chunk = |socket: &mut TcpStream, data: &[u8]| {
-        write!(socket, "{:x}\r\n", data.len()).unwrap();
-        socket.write_all(data).unwrap();
-        socket.write_all(b"\r\n").unwrap();
-    };
-    // Somebody who still records does not know the size.
-    let mut head = wav(0);
-    head[40..44].fill(0xff);
+    let head = open_wav();
     let sound = &wav(1)[44..];
 
-    let mut socket = begin();
+    let mut socket = begin(&settings);
     let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
     chunk(&mut socket, FORM.as_bytes());
     chunk(&mut socket, &head);
@@ -108,7 +126,7 @@ fn a_recording_is_transcribed_while_it_is_uploaded() {
     assert_eq!(heard, whole);
 
     // Hanging up gives the recording up.
-    let mut socket = begin();
+    let mut socket = begin(&settings);
     chunk(&mut socket, FORM.as_bytes());
     chunk(&mut socket, &head);
     std::thread::sleep(Duration::from_millis(200));
@@ -117,6 +135,77 @@ fn a_recording_is_transcribed_while_it_is_uploaded() {
     drop(socket);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(looks.load(Ordering::SeqCst), before);
+}
+
+#[test]
+fn an_upload_that_fails_says_so() {
+    let settings = settings(true);
+    let (_server, _) = start(&settings);
+    let sound = &wav(1)[44..];
+
+    // The end never came: what was heard is not the whole.
+    let mut socket = begin(&settings);
+    chunk(&mut socket, FORM.as_bytes());
+    chunk(&mut socket, &open_wav());
+    chunk(&mut socket, sound);
+    socket.write_all(b"0\r\n\r\n").unwrap();
+    let cut = answer(socket);
+    assert!(cut.contains(LOST) && !cut.contains(".done"), "{cut}");
+
+    // Most apps send everything before they read.
+    let mut socket = begin(&settings);
+    chunk(&mut socket, FORM.replace("es-ES", "xx").as_bytes());
+    chunk(&mut socket, &open_wav());
+    for _ in 0..60 {
+        chunk(&mut socket, sound);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    chunk(&mut socket, b"\r\n--xyz--\r\n");
+    socket.write_all(b"0\r\n\r\n").unwrap();
+    let failed = answer(socket);
+    assert!(failed.contains("no model"), "{failed}");
+}
+
+#[test]
+fn who_hangs_up_leaves_the_line() {
+    let mut settings = settings(true);
+    settings.at_once = 1;
+    let (_server, looks) = start(&settings);
+    let send = |language: &str| {
+        let mut socket = begin(&settings);
+        chunk(&mut socket, FORM.replace("es-ES", language).as_bytes());
+        chunk(&mut socket, &wav(1));
+        chunk(&mut socket, b"\r\n--xyz--\r\n");
+        socket.write_all(b"0\r\n\r\n").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        socket
+    };
+    let slow = send("slow");
+    drop(send("es"));
+    let mut waiting = connect(&settings);
+    waiting.send(Message::binary(sound(1))).unwrap();
+    waiting.send(Message::text("Done")).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    drop(waiting);
+    assert!(answer(slow).contains(".done"));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(looks.load(Ordering::SeqCst), 1);
+}
+
+/// A WebSocket by hand.
+fn connect(settings: &SharingSettings) -> tungstenite::WebSocket<impl std::io::Read + Write> {
+    use tungstenite::client::IntoClientRequest;
+    let url = format!("ws://127.0.0.1:{}/v1/audio/transcriptions", settings.port);
+    let mut request = url.into_client_request().unwrap();
+    let password = header::HeaderValue::from_bytes("Bearer contraseña buena".as_bytes());
+    let headers = request.headers_mut();
+    headers.insert(header::AUTHORIZATION, password.unwrap());
+    tungstenite::connect(request).unwrap().0
+}
+
+fn sound(seconds: usize) -> Vec<u8> {
+    let samples = vec![0.25f32; seconds * SECOND];
+    samples.iter().flat_map(|s| s.to_le_bytes()).collect()
 }
 
 #[test]
@@ -174,19 +263,7 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
     assert_eq!(session.finish().unwrap(), "w1 w2 w3 w4");
 
     // By hand, with wishes and text on the way.
-    use tungstenite::client::IntoClientRequest;
-    let connect = || {
-        let mut request = url.as_str().into_client_request().unwrap();
-        let password = header::HeaderValue::from_bytes("Bearer contraseña buena".as_bytes());
-        let headers = request.headers_mut();
-        headers.insert(header::AUTHORIZATION, password.unwrap());
-        tungstenite::connect(request).unwrap().0
-    };
-    let sound = |seconds: usize| -> Vec<u8> {
-        let samples = vec![0.25f32; seconds * SECOND];
-        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
-    };
-    let mut socket = connect();
+    let mut socket = connect(&settings);
     let wish = r#"{"language": "es", "prompt": "Aarón, niri"}"#;
     socket.send(Message::text(wish)).unwrap();
     socket.send(Message::binary(sound(2))).unwrap();
@@ -198,21 +275,32 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
     assert_eq!(socket.read().unwrap().into_text().unwrap(), "Done!");
     assert!(socket.read().unwrap().is_close());
 
-    // The phone apps with streaming off: all at once, without "Done".
-    let mut socket = connect();
-    let mut whole = ENGINE_RATE.to_le_bytes().to_vec();
-    whole.extend((3 * ENGINE_RATE).to_le_bytes());
-    whole.extend(sound(3));
-    socket.send(Message::binary(whole)).unwrap();
-    let text = socket.read().unwrap().into_text().unwrap();
-    assert_eq!(text, r#"{"is_final":true,"text":"w1 w2 w3"}"#);
+    // The phone apps with streaming off: all at once, without "Done". They
+    // take the first text, so it has to be the whole one.
+    for seconds in [3, 300] {
+        let mut socket = connect(&settings);
+        let mut whole = ENGINE_RATE.to_le_bytes().to_vec();
+        whole.extend((seconds as u32 * ENGINE_RATE).to_le_bytes());
+        whole.extend(sound(seconds));
+        socket.send(Message::binary(whole)).unwrap();
+        let text = socket.read().unwrap().into_text().unwrap();
+        assert!(
+            text.starts_with(r#"{"is_final":true,"text":"w1 w2 w3"#),
+            "{text}"
+        );
+        assert!(text.matches("w1 ").count() >= seconds / 40);
+    }
 
     // A failure is never taken for a transcript.
-    let mut socket = connect();
+    let mut socket = connect(&settings);
     socket.send(Message::text(r#"{"language": "xx"}"#)).unwrap();
-    socket.send(Message::binary(sound(1))).unwrap();
+    for _ in 0..100 {
+        socket.send(Message::binary(sound(1))).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let error = socket.read().unwrap().into_text().unwrap();
     assert!(error.contains("no model"), "{error}");
+    socket.send(Message::text("Done")).unwrap();
     assert!(socket.read().is_err());
 }
 

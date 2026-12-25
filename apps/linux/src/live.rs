@@ -3,16 +3,15 @@
 //! Models made for it take the sound as it comes. The others transcribe
 //! the open end of the recording again and again. Once it is long, the
 //! part up to a pause is closed: its text stays, and only the rest is
-//! repeated. The pauses are the ones [`local_transcribe`] cuts at, so the
+//! repeated. The pauses are the ones `local_transcribe` cuts at, so the
 //! final text is the one the whole recording gives. (Whisper takes a whole
 //! recording uncut: with more than 40 s, about 1 word in 200 differs.)
 
 use std::time::Instant;
 
 use crate::audio::{ENGINE_RATE, VadResult, apply_vad};
-use crate::engine::{self, engine};
-use crate::stt::ModelEntry;
-use crate::transcribe::{WHOLE_PART, local_transcribe, quiet_point};
+use crate::engine;
+use crate::transcribe::{WHOLE_PART, quiet_point};
 
 /// New sound before the open end is transcribed again. Slow computers wait
 /// longer: at most half of the time goes to text that is thrown away.
@@ -38,22 +37,6 @@ pub struct Repeat {
 }
 
 impl Live {
-    /// Loads the model when needed.
-    pub fn new(
-        model: &'static ModelEntry,
-        spec: engine::Spec,
-        lang: String,
-        words: Vec<String>,
-        ticket: u64,
-    ) -> Result<Self, String> {
-        if model.streaming {
-            return Ok(Self::Stream(engine().stream(&spec, ticket, &lang)?));
-        }
-        Ok(Self::repeat(Box::new(move |audio| {
-            local_transcribe(model, &spec, &lang, audio, &words, ticket)
-        })))
-    }
-
     pub fn repeat(transcribe: Transcribe) -> Self {
         Self::Repeat(Repeat {
             transcribe,

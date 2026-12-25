@@ -4,20 +4,25 @@
 //! events (`transcript.text.delta`, then `transcript.text.done` with the
 //! whole text). When `stream` comes before a WAV file that is sent as it is
 //! recorded, so without a size, transcription starts with its first second.
+//! `language` and `prompt` have to come before that file too.
 //!
 //! WebSocket is sherpa's, which the apps speak: 16 kHz samples as 32-bit
 //! floats, then the text `Done`. Each answer has the text so far, the last
 //! one `is_final`, then `Done!`. Before the sound, `{"language": "es",
 //! "prompt": "words, names"}` may come.
 
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures_util::future::{Either as First, select};
+use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
-use http_body_util::Either;
-use http_body_util::channel::Channel;
+use hyper::body::Frame;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
-use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use super::*;
@@ -29,14 +34,19 @@ pub(super) type Listen = Arc<dyn Fn(Wish) -> Result<Live, String> + Send + Sync>
 const IDLE: Duration = Duration::from_secs(30);
 /// Longest piece that is transcribed before the text so far is sent.
 const PIECE: usize = 30 * ENGINE_RATE as usize;
+const LOST: &str = "the audio did not arrive";
 
 enum Sound {
     More(Vec<f32>),
     End,
+    /// The whole recording.
+    All(Vec<f32>),
+    /// The end will not come.
+    Broken,
 }
 
-/// A recording that is being heard. Dropping `sound` before its end gives
-/// the recording up.
+/// A recording that is being heard. Dropping `sound` before its end, or
+/// `text` at any time, gives the recording up.
 struct Heard {
     sound: mpsc::Sender<Sound>,
     text: Text,
@@ -63,7 +73,7 @@ impl Text {
 }
 
 fn hear(shared: &Shared, wish: Wish) -> Heard {
-    let (sound, arriving) = mpsc::channel(64);
+    let (sound, arriving) = mpsc::channel(32);
     let (say, so_far) = watch::channel(String::new());
     let (listen, slots) = (shared.listen.clone(), shared.slots.clone());
     let whole = tokio::task::spawn_blocking(move || {
@@ -75,7 +85,7 @@ fn hear(shared: &Shared, wish: Wish) -> Heard {
     }
 }
 
-/// Takes a place in the line only for the moments the model works, so
+/// `None`: the recording was given up. Takes a place in the line only for the moments the model works, so
 /// that somebody who speaks for long blocks nobody.
 fn transcribe(
     listen: &Listen,
@@ -93,12 +103,23 @@ fn transcribe(
             return Ok(None);
         };
         loop {
-            match sound {
-                Sound::More(more) => {
-                    total += more.len();
-                    waiting.extend(more);
+            let more = match sound {
+                Sound::More(more) => more,
+                Sound::All(all) => {
+                    ended = true;
+                    all
                 }
-                Sound::End => ended = true,
+                Sound::End => {
+                    ended = true;
+                    Vec::new()
+                }
+                Sound::Broken => return Err(LOST.into()),
+            };
+            total += more.len();
+            waiting.extend(more);
+            // The rest stays in the queue, which has a limit.
+            if waiting.len() > PIECE {
+                break;
             }
             match arriving.try_recv() {
                 Ok(next) => sound = next,
@@ -108,17 +129,22 @@ fn transcribe(
         if total > MAX_SECONDS * ENGINE_RATE as usize {
             return Err("the audio is too long".into());
         }
-        // While others are served it can wait, but not for ever.
+        // While others are served it can wait, but not for ever. Who hangs
+        // up leaves the line.
         let _slot = if ended || waiting.len() > PIECE {
-            line.block_on(slots.acquire()).map_err(|e| e.to_string())?
+            match line.block_on(select(pin!(say.closed()), pin!(slots.acquire()))) {
+                First::Left(_) => return Ok(None),
+                First::Right((slot, _)) => slot.map_err(|e| e.to_string())?,
+            }
         } else if let Ok(slot) = slots.try_acquire() {
             slot
         } else {
             continue;
         };
+        let behind = ended || !arriving.is_empty();
         let mut pieces = waiting.chunks(PIECE).peekable();
         while let Some(piece) = pieces.next() {
-            if let Some(text) = live.hear(piece, ended || pieces.peek().is_some())? {
+            if let Some(text) = live.hear(piece, behind || pieces.peek().is_some())? {
                 say.send_if_modified(|said| {
                     let news = *said != text;
                     *said = text;
@@ -218,7 +244,7 @@ fn wav_samples(file: &[u8]) -> Result<Option<(u32, usize)>, ()> {
 pub(super) fn answer_early(
     early: Early,
     mut form: Vec<u8>,
-    mut body: Limited<Incoming>,
+    mut body: Incoming,
     boundary: &str,
     shared: &Shared,
 ) -> Reply {
@@ -238,13 +264,10 @@ pub(super) fn answer_early(
                 .map(|bytes| i16::from_le_bytes(*bytes))
                 .collect();
             form.drain(..ready);
-            if !samples.is_empty()
-                && sound
-                    .send(Sound::More(resampler.process(&samples)))
-                    .await
-                    .is_err()
-            {
-                return;
+            // After a failure too, the rest is taken: most apps read the
+            // answer only after they sent everything.
+            if !samples.is_empty() {
+                let _ = sound.send(Sound::More(resampler.process(&samples))).await;
             }
             if end.is_some() {
                 let _ = sound.send(Sound::End).await;
@@ -252,8 +275,11 @@ pub(super) fn answer_early(
             }
             match tokio::time::timeout(IDLE, body.frame()).await {
                 Ok(Some(Ok(frame))) => form.extend(frame.into_data().unwrap_or_default()),
-                // Hung up.
-                _ => return,
+                Ok(Some(Err(_))) => return,
+                Ok(None) | Err(_) => {
+                    let _ = sound.send(Sound::Broken).await;
+                    return;
+                }
             }
         }
     });
@@ -263,45 +289,38 @@ pub(super) fn answer_early(
 /// Answer with events for a file that is complete.
 pub(super) fn answer_file(job: Job, shared: &Shared) -> Reply {
     let Heard { sound, text } = hear(shared, job.wish);
-    tokio::spawn(async move {
-        let _ = sound.send(Sound::More(job.audio)).await;
-        let _ = sound.send(Sound::End).await;
-    });
+    let _ = sound.try_send(Sound::All(job.audio));
     events(text)
 }
 
-fn events(mut text: Text) -> Reply {
-    let (mut send, body) = Channel::new(16);
-    tokio::spawn(async move {
-        let event = |kind: &str, key: &str, value: serde_json::Value| {
-            Bytes::from(format!(
-                "data: {}\n\n",
-                serde_json::json!({"type": kind, key: value})
-            ))
-        };
-        let mut steady = Steady::default();
-        while let Some(so_far) = text.next().await {
-            if let Some(delta) = steady.more(&so_far, false) {
-                let delta = event("transcript.text.delta", "delta", delta.into());
-                if send.send_data(delta).await.is_err() {
-                    return;
+fn events(text: Text) -> Reply {
+    let event = |kind: &str, key: &str, value: serde_json::Value| {
+        format!(
+            "data: {}\n\n",
+            serde_json::json!({"type": kind, key: value})
+        )
+    };
+    let delta = move |text: String| event("transcript.text.delta", "delta", text.into());
+    // Dropped when the device hangs up, and the text with it.
+    let events =
+        futures_util::stream::unfold(Some((text, Steady::default())), move |state| async move {
+            let (mut text, mut steady) = state?;
+            while let Some(so_far) = text.next().await {
+                if let Some(news) = steady.more(&so_far, false) {
+                    return Some((delta(news), Some((text, steady))));
                 }
             }
-        }
-        let last = match text.whole().await {
-            None => return,
-            Some(Ok(whole)) => {
-                if let Some(delta) = steady.more(&whole, true) {
-                    let delta = event("transcript.text.delta", "delta", delta.into());
-                    let _ = send.send_data(delta).await;
+            let last = match text.whole().await? {
+                Ok(whole) => {
+                    let news = steady.more(&whole, true).map(delta).unwrap_or_default();
+                    news + &event("transcript.text.done", "text", whole.into())
                 }
-                event("transcript.text.done", "text", whole.into())
-            }
-            Some(Err(e)) => event("error", "error", serde_json::json!({"message": e})),
-        };
-        let _ = send.send_data(last).await;
-    });
-    let mut response = Response::new(Either::Right(body));
+                Err(e) => event("error", "error", serde_json::json!({"message": e})),
+            };
+            Some((last, None))
+        });
+    let events: Events = events.map(|text| Ok(Frame::data(text.into()))).boxed();
+    let mut response = Response::new(Either::Right(StreamBody::new(events)));
     for (name, value) in [
         ("content-type", "text/event-stream"),
         ("cache-control", "no-cache"),
@@ -382,8 +401,12 @@ pub(super) fn upgrade(
         let _connection = connection;
         if let Ok(stream) = upgraded.await {
             let stream = TokioIo::new(stream);
-            let socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
-            talk(socket, &shared).await;
+            // The phone apps can send a whole recording in one frame.
+            let limits = WebSocketConfig::default()
+                .max_message_size(Some(MAX_BODY))
+                .max_frame_size(Some(MAX_BODY));
+            let socket = WebSocketStream::from_raw_socket(stream, Role::Server, Some(limits));
+            talk(socket.await, &shared).await;
         }
     });
     let mut response = Response::new(Either::Left(Full::default()));
@@ -399,48 +422,67 @@ pub(super) fn upgrade(
 type Socket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 
 async fn talk(socket: Socket, shared: &Shared) {
+    /// Pings are answered along the way.
+    async fn next(arriving: &mut SplitStream<Socket>) -> Option<Message> {
+        let message = tokio::time::timeout(IDLE, arriving.next()).await;
+        message.ok()??.ok()
+    }
     let (mut send, mut arriving) = socket.split();
-    // Pings are answered along the way.
-    let mut next = async || match tokio::time::timeout(IDLE, arriving.next()).await {
-        Ok(Some(Ok(message))) => Some(message),
-        _ => None,
-    };
-    let mut first = next().await;
+    let mut first = next(&mut arriving).await;
     let mut wish = Wish::default();
     if let Some(Message::Text(text)) = &first
         && let Ok(asked) = serde_json::from_str::<serde_json::Value>(text)
     {
         let asked = |name: &str| asked.get(name).and_then(|v| v.as_str());
         wish = Wish::new(asked("language"), asked("prompt"));
-        first = next().await;
+        first = next(&mut arriving).await;
     }
     let Heard { sound, mut text } = hear(shared, wish);
+    // The recording came in one message: whoever sends it like that takes
+    // the first text for all of it.
+    let at_once = AtomicBool::new(false);
+    let complete = AtomicBool::new(false);
     // Apart from each other: some apps read nothing until they sent it all.
-    let receive = async move {
+    // Ends when the device is gone, or has sent everything for nothing.
+    let receive = async {
         let mut message = first;
         while let Some(now) = message {
-            let (samples, end) = match now {
-                Message::Binary(bytes) => samples(&bytes),
-                Message::Text(text) if text.as_str() == "Done" => (Vec::new(), true),
+            let end = match now {
+                Message::Binary(bytes) => {
+                    let (samples, whole) = samples(&bytes);
+                    drop(bytes);
+                    if whole {
+                        at_once.store(true, Ordering::SeqCst);
+                        Some(Sound::All(samples))
+                    } else {
+                        // Small pieces, so that the queue stays small.
+                        for piece in samples.chunks(PIECE / 3) {
+                            let _ = sound.send(Sound::More(piece.to_vec())).await;
+                        }
+                        None
+                    }
+                }
+                Message::Text(text) if text.as_str() == "Done" => Some(Sound::End),
                 Message::Close(_) => return,
-                _ => (Vec::new(), false),
+                _ => None,
             };
-            if !samples.is_empty() && sound.send(Sound::More(samples)).await.is_err() {
+            if let Some(end) = end {
+                complete.store(true, Ordering::SeqCst);
+                if sound.send(end).await.is_ok() {
+                    // Nothing more comes, except its goodbye.
+                    while let Some(Ok(_)) = arriving.next().await {}
+                }
                 return;
             }
-            if end {
-                let _ = sound.send(Sound::End).await;
-                return;
-            }
-            message = next().await;
+            message = next(&mut arriving).await;
         }
     };
-    let answer = async move {
+    let answer = async {
         let say = |text: &str, last: bool| {
             Message::text(serde_json::json!({"text": text, "is_final": last}).to_string())
         };
         while let Some(so_far) = text.next().await {
-            if send.send(say(&so_far, false)).await.is_err() {
+            if !at_once.load(Ordering::SeqCst) && send.send(say(&so_far, false)).await.is_err() {
                 return;
             }
         }
@@ -461,7 +503,13 @@ async fn talk(socket: Socket, shared: &Shared) {
             None => {}
         }
     };
-    futures_util::future::join(receive, answer).await;
+    // After a failure, an app that still sends would not see the message
+    // if the connection ended under it.
+    if let First::Right((_, receive)) = select(pin!(receive), pin!(answer)).await
+        && !complete.load(Ordering::SeqCst)
+    {
+        receive.await;
+    }
 }
 
 /// The samples in a message, and whether they are the whole recording: with
