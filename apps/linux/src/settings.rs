@@ -566,8 +566,9 @@ impl Default for SttSettings {
                 api_key: String::new(),
                 streaming: true,
             }],
-            local_provider: LocalSttProvider::OpenAi,
-            whisper_model: "base".to_string(),
+            // Quick without a graphics card too, and detects the language.
+            local_provider: LocalSttProvider::Nvidia,
+            whisper_model: "small".to_string(),
             parakeet_model: "parakeet-tdt-0.6b-v3".to_string(),
             qwen_model: default_qwen_model(),
             cloud_provider: "OpenAI".to_string(),

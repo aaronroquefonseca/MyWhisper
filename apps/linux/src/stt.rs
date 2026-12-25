@@ -114,7 +114,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
         id: "base",
         kind: ModelKind::Whisper,
         name: "Base",
-        description: "Good balance",
+        description: "Fast, lower quality",
         size_label: "142MB",
         size_mb: 142,
         download_url: WHISPER_BASE_URL,
@@ -125,13 +125,13 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
         )],
         archive: None,
         streaming: false,
-        recommended: true,
+        recommended: false,
     },
     ModelEntry {
         id: "small",
         kind: ModelKind::Whisper,
         name: "Small",
-        description: "Better quality, slower",
+        description: "Good balance",
         size_label: "466MB",
         size_mb: 466,
         download_url: WHISPER_BASE_URL,
@@ -142,7 +142,7 @@ pub const WHISPER_MODELS: &[ModelEntry] = &[
         )],
         archive: None,
         streaming: false,
-        recommended: false,
+        recommended: true,
     },
     ModelEntry {
         id: "medium",
@@ -219,7 +219,7 @@ pub const WHISTLE_MODELS: &[ModelEntry] = &[ModelEntry {
     recommended: true,
 }];
 
-/// Models beyond Whisper: 8-bit GGUF conversions for transcribe.cpp,
+/// Models beyond Whisper: 8-bit (Cohere: 4-bit, as accurate) GGUF conversions for transcribe.cpp,
 /// each installed with its license and attribution.
 pub const PARAKEET_MODELS: &[ModelEntry] = &[
     ModelEntry {
@@ -249,7 +249,7 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         ],
         archive: None,
         streaming: false,
-        recommended: false,
+        recommended: true,
     },
     ModelEntry {
         id: "parakeet-unified-en-0.6b",
@@ -343,14 +343,14 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         kind: ModelKind::Parakeet,
         name: "Cohere Transcribe 2B",
         description: "14 languages, no auto-detect",
-        size_label: "2.4GB",
-        size_mb: 2411,
+        size_label: "1.6GB",
+        size_mb: 1558,
         download_url: "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/7353b6040bdc1be9e5a3823d99d5fe12afe88264",
         files: &[
             pin(
-                "cohere-transcribe-03-2026-Q8_0.gguf",
-                2_410_655_232,
-                "931916663432fd895423a4291a8400221802b288967ca2d435fc5e3141c9e71e",
+                "cohere-transcribe-03-2026-Q4_K_M.gguf",
+                1_558_162_944,
+                "0ea56826d8bd5d74b7143a4a04e022dc1bb75452cfae49d98b6acb0c1d16a1fb",
             ),
             pin(
                 "LICENSE",
@@ -365,7 +365,7 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         ],
         archive: None,
         streaming: false,
-        recommended: false,
+        recommended: true,
     },
     ModelEntry {
         id: "orukeet-v0.1.0",
@@ -394,7 +394,7 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
         ],
         archive: None,
         streaming: false,
-        recommended: true,
+        recommended: false,
     },
 ];
 
@@ -1682,15 +1682,16 @@ mod tests {
 
     #[test]
     fn registry_is_complete_and_consistent() {
-        for (models, count) in [
-            (WHISPER_MODELS, 6),
-            (PARAKEET_MODELS, 6),
-            (QWEN_MODELS, 2),
-            (WHISTLE_MODELS, 1),
-            (CLEANUP_MODELS, 2),
+        for (models, count, recommended) in [
+            (WHISPER_MODELS, 6, 1),
+            // Parakeet for any computer, Cohere for a graphics card.
+            (PARAKEET_MODELS, 6, 2),
+            (QWEN_MODELS, 2, 1),
+            (WHISTLE_MODELS, 1, 1),
+            (CLEANUP_MODELS, 2, 1),
         ] {
             assert_eq!(models.len(), count);
-            assert_eq!(models.iter().filter(|m| m.recommended).count(), 1);
+            assert_eq!(models.iter().filter(|m| m.recommended).count(), recommended);
             for m in models {
                 assert!(m.size_mb > 0 && m.archive.is_none(), "{}", m.id);
             }
