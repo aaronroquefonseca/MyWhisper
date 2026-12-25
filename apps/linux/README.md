@@ -81,8 +81,13 @@ Release notes use dated, release-linked headings and the categories in [the rele
   answers OpenAI's `POST /v1/audio/transcriptions` and whisper-server's
   `POST /inference`. Several recordings can be transcribed at once (two by
   default): they share the loaded model and take turns, so a short one does
-  not wait for a long one. HTTP is not encrypted: outside a network you trust,
-  put an HTTPS proxy in front.
+  not wait for a long one.
+  Text can come while somebody still speaks, with any local model: over HTTP
+  with OpenAI's `stream=true` (sent before a WAV file that is uploaded as it
+  is recorded, transcription starts at once), or over a WebSocket at the same
+  port with sherpa's streaming protocol. HTTP is not encrypted: outside a
+  network you trust, put an HTTPS proxy in front, and let it pass WebSockets
+  on.
 - **Sync**: serverless device-to-device over encrypted TCP
   (Noise_XX, ed25519 session proofs), mDNS discovery, LWW merge.
 - **State**: single encrypted `state.db` (`~/.local/share/mywhisper/`),

@@ -1,12 +1,12 @@
 use super::*;
 use std::sync::mpsc;
 
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     let probe = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     probe.local_addr().unwrap().port()
 }
 
-fn settings(network: bool) -> SharingSettings {
+pub(super) fn settings(network: bool) -> SharingSettings {
     SharingSettings {
         enabled: true,
         network,
@@ -25,12 +25,13 @@ fn start(settings: &SharingSettings) -> (Server, mpsc::Receiver<Job>, String) {
             jobs.send(job).unwrap();
             Ok("heard".to_string())
         }),
+        Arc::new(|_| Err("not here".to_string())),
     )
     .unwrap();
     (server, seen, format!("http://127.0.0.1:{}", settings.port))
 }
 
-fn client() -> reqwest::blocking::Client {
+pub(super) fn client() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
         .no_proxy()
         .build()
@@ -85,8 +86,8 @@ fn the_network_needs_the_password() {
         let job = seen.recv().unwrap();
         assert_eq!(job.audio.len(), ENGINE_RATE as usize);
         assert!((job.audio[100] - 0.25).abs() < 0.001);
-        assert_eq!(job.language.as_deref(), Some("es"));
-        assert_eq!(job.words, ["MyWhisper", "PostgreSQL"]);
+        assert_eq!(job.wish.language.as_deref(), Some("es"));
+        assert_eq!(job.wish.words, ["MyWhisper", "PostgreSQL"]);
     }
     let get = |path: &str| {
         client()
@@ -163,6 +164,8 @@ fn the_earlier_network_setting_gets_a_password_once() {
 #[test]
 fn broken_forms_are_refused() {
     assert!(boundary("application/json; boundary=x").is_none());
+    let long = format!("multipart/form-data; boundary={}", "x".repeat(71));
+    assert!(boundary(&long).is_none());
     assert_eq!(
         boundary("multipart/form-data; charset=utf-8; boundary=\"a b\"").as_deref(),
         Some("a b")
@@ -174,12 +177,12 @@ fn broken_forms_are_refused() {
         "--x\r\nno head",
         "--x\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\ncut off",
     ] {
-        assert!(fields(body.as_bytes(), "x").is_empty(), "{body:?}");
+        assert!(fields(body.as_bytes(), "x").0.is_empty(), "{body:?}");
         assert!(read_job(body.as_bytes(), "x").is_err());
     }
     let empty = "--x\r\ncontent-disposition: form-data; name=\"prompt\"\r\n\r\n\r\n--x--";
     assert_eq!(
-        fields(empty.as_bytes(), "x"),
+        fields(empty.as_bytes(), "x").0,
         [("prompt".to_string(), &b""[..])]
     );
 }
@@ -206,6 +209,7 @@ fn only_so_many_recordings_are_transcribed_at_once() {
                 *now.lock().unwrap() -= 1;
                 Ok("heard".to_string())
             }),
+            Arc::new(|_| Err("not here".to_string())),
         )
         .unwrap();
         let url = &format!("http://127.0.0.1:{}/inference", settings.port);

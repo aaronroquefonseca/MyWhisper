@@ -15,6 +15,7 @@ pub mod failed_audio;
 mod focus;
 pub mod hotkey;
 pub mod i18n;
+pub mod live;
 pub mod media;
 pub mod mic;
 pub mod net;

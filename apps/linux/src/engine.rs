@@ -91,7 +91,8 @@ pub struct Engine {
     /// Held while starting or replacing the process.
     changing: Mutex<()>,
     state: Mutex<State>,
-    /// Held for writing by a recording that has to run alone.
+    /// Held for writing by a recording that has to run alone. Everything
+    /// else waits for all of those, but only after a crash.
     lane: RwLock<()>,
     /// Counts Stops. Changed under `state`; read without it, because the
     /// key press that takes a ticket must never wait.
@@ -137,6 +138,8 @@ struct Calls {
     /// The process ended under more than one request, or one that hung was
     /// named: the ones still open are not to blame.
     shared_end: AtomicBool,
+    /// The process ends on purpose: nobody is to blame.
+    replaced: AtomicBool,
 }
 
 enum Fault {
@@ -215,7 +218,13 @@ impl Worker {
         let reply = reply.recv_timeout(limit).map_err(|e| match e {
             mpsc::RecvTimeoutError::Timeout => lost(STUCK, true),
             mpsc::RecvTimeoutError::Disconnected => {
-                lost(CLOSED, !self.calls.shared_end.load(Ordering::SeqCst))
+                let Calls {
+                    shared_end,
+                    replaced,
+                    ..
+                } = &*self.calls;
+                let excused = shared_end.load(Ordering::SeqCst) || replaced.load(Ordering::SeqCst);
+                lost(CLOSED, !excused)
             }
         });
         self.calls.close(number);
@@ -495,6 +504,8 @@ impl Engine {
         if let Some(old) = old {
             // Let the requests that are running finish first.
             old.calls.finish();
+            // One that is gone already ended by itself.
+            old.calls.replaced.store(old.alive(), Ordering::SeqCst);
             lock(&self.state).unload();
         }
         let attempts: &[bool] = if spec.cpu_only || processor {
