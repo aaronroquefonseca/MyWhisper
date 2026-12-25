@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, select};
@@ -9,6 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HeaderValue};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, tungstenite::Message};
 
 use crate::server_stt::CONNECT_TIMEOUT_SECS;
@@ -19,6 +21,9 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(if cfg!(test) {
 } else {
     2 * CONNECT_TIMEOUT_SECS
 });
+
+/// Some servers say `is_final` at the end, but never `"Done!"`.
+const LAST_WORD: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -69,6 +74,7 @@ pub(crate) async fn online(
 ) -> Result<String, String> {
     let (mut send, mut arriving) = socket.split();
     let beat = quiet / 3;
+    let all_sent = AtomicBool::new(false);
     let sending = async {
         let mut asked = Instant::now();
         let mut ended = false;
@@ -87,6 +93,7 @@ pub(crate) async fn online(
                 Some(None) => {
                     ended = true;
                     send.send(Message::text("Done")).await?;
+                    all_sent.store(true, Ordering::SeqCst);
                 }
                 None => {}
             }
@@ -98,12 +105,34 @@ pub(crate) async fn online(
     };
     let hearing = async {
         let mut sentences = Sentences::default();
+        let mut last_word: Option<Instant> = None;
         loop {
-            let message = timeout(quiet, arriving.next()).await;
-            match message.map_err(|_| "ws read: the server is gone")? {
+            let limit = match last_word {
+                Some(at) => LAST_WORD.saturating_sub(at.elapsed()),
+                None => quiet,
+            };
+            let Ok(message) = timeout(limit, arriving.next()).await else {
+                if last_word.is_some() {
+                    break;
+                }
+                return Err("ws read: the server is gone".to_string());
+            };
+            let all_sent = all_sent.load(Ordering::SeqCst);
+            match message {
                 Some(Ok(Message::Text(t))) if t.as_str() == "Done!" => break,
-                Some(Ok(Message::Text(t))) => sentences.hear(&t),
-                Some(Ok(Message::Close(_))) | None => break,
+                Some(Ok(Message::Text(t))) => {
+                    sentences.hear(&t);
+                    last_word = (all_sent && sentences.may_be_all()).then(Instant::now);
+                }
+                Some(Ok(Message::Close(why))) => {
+                    let normal = why.is_none_or(|why| why.code == CloseCode::Normal);
+                    if all_sent && normal {
+                        break;
+                    }
+                    return Err("ws read: closed before the end".to_string());
+                }
+                None if all_sent => break,
+                None => return Err("ws read: closed before the end".to_string()),
                 Some(Ok(_)) => {}
                 Some(Err(e)) => return Err(format!("ws read: {e}")),
             }
@@ -168,9 +197,15 @@ struct Sentences {
     closed: Vec<String>,
     open: String,
     segment: Option<i64>,
+    is_final: bool,
 }
 
 impl Sentences {
+    /// Nothing is open. Servers that count segments also say `"Done!"`.
+    fn may_be_all(&self) -> bool {
+        self.is_final && self.segment.is_none()
+    }
+
     fn hear(&mut self, message: &str) {
         let Some(reply) = Reply::read(message) else {
             return;
@@ -182,6 +217,7 @@ impl Sentences {
         if !reply.text.is_empty() {
             self.open = reply.text;
         }
+        self.is_final = reply.is_final;
         if reply.is_final {
             self.closed.push(std::mem::take(&mut self.open));
         }
@@ -232,6 +268,61 @@ mod tests {
             r#"{"text":"","segment":1,"is_final":true}"#,
         ]);
         assert_eq!(text, "One two");
+    }
+
+    /// What `online` makes of a server that waits for `sound` messages (one
+    /// may be "Done"), sends `answers` and closes with `code`, or not at all.
+    fn told(
+        messages: usize,
+        answers: &'static [&str],
+        code: Option<u16>,
+    ) -> Result<String, String> {
+        use tokio_tungstenite::tungstenite::{accept, protocol::CloseFrame};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut socket = accept(listener.accept().unwrap().0).unwrap();
+            for _ in 0..messages {
+                while socket.read().unwrap().is_ping() {}
+            }
+            for answer in answers {
+                socket.send(Message::text(*answer)).unwrap();
+            }
+            if let Some(code) = code {
+                let reason = Default::default();
+                let _ = socket.close(Some(CloseFrame {
+                    code: code.into(),
+                    reason,
+                }));
+            }
+            while socket.read().is_ok() {}
+        });
+        block_on(async {
+            let socket = connect(&url, "").await?;
+            // Three pieces, and an end that takes a moment.
+            let mut left = 3;
+            let sound = async || {
+                sleep(Duration::from_millis(100)).await;
+                left -= 1;
+                (left >= 0).then(|| vec![0.5; 160])
+            };
+            online(socket, sound, Duration::from_secs(5)).await
+        })
+    }
+
+    #[test]
+    fn only_the_end_makes_a_text_whole() {
+        const PART: &[&str] = &[r#"{"text":"only the first"}"#];
+        const LAST: &[&str] = &[r#"{"text":"all of it","is_final":true}"#];
+        // Closed while the sound was still on its way.
+        for code in [1000, 1011] {
+            assert!(told(1, PART, Some(code)).is_err());
+        }
+        // After it: only a normal end is one.
+        assert_eq!(told(4, LAST, Some(1000)).unwrap(), "all of it");
+        assert!(told(4, PART, Some(1011)).is_err());
+        // Neither "Done!" nor a goodbye.
+        assert_eq!(told(4, LAST, None).unwrap(), "all of it");
     }
 
     #[test]

@@ -323,15 +323,14 @@ fn events(text: Text) -> Reply {
     let events =
         futures_util::stream::unfold(Some((text, Steady::default())), move |state| async move {
             let (mut text, mut steady) = state?;
-            while let Some(news) = text.next().await {
-                let event = match news {
-                    News::Text(so_far) => steady.more(&so_far, false).map(delta),
-                    // A comment: apps skip it.
-                    News::None => Some(":\n\n".to_string()),
+            if let Some(news) = text.next().await {
+                let news = match news {
+                    News::Text(so_far) => steady.more(&so_far, false),
+                    News::None => None,
                 };
-                if let Some(event) = event {
-                    return Some((event, Some((text, steady))));
-                }
+                // Without news a comment, which apps skip.
+                let event = news.map_or(":\n\n".to_string(), delta);
+                return Some((event, Some((text, steady))));
             }
             let last = match text.whole().await? {
                 Ok(whole) => {

@@ -186,11 +186,11 @@ impl Upload {
 
         let base = url.strip_suffix("/audio/transcriptions");
         let models = format!("{}/models", base.ok_or("unusual address")?);
-        let models = signed(client.get(models).timeout(Duration::from_secs(10)));
-        let models = capped(models.send().await, Duration::from_secs(10)).await?;
-        let models: serde_json::Value =
-            serde_json::from_slice(&models).map_err(|e| e.to_string())?;
-        if models.pointer("/data/0/id").and_then(|id| id.as_str()) != Some("mywhisper") {
+        let models = || signed(client.get(&models).timeout(Duration::from_secs(10)));
+        let answer = capped(models().send().await, Duration::from_secs(10)).await?;
+        let known: serde_json::Value =
+            serde_json::from_slice(&answer).map_err(|e| e.to_string())?;
+        if known.pointer("/data/0/id").and_then(|id| id.as_str()) != Some("mywhisper") {
             return Err("this server gets whole recordings only".into());
         }
         self.ready.store(true, Ordering::SeqCst);
@@ -209,10 +209,17 @@ impl Upload {
             .mime_str("audio/wav")
             .map_err(|e| format!("multipart: {e}"))?;
         let answer = signed(client.post(&url)).multipart(form.part("file", file));
-        // It comes at once, but proxies may keep it until the end.
+        // It comes at once, but proxies may keep it until all of the sound
+        // is there. That takes a while on a slow connection: wait as long as
+        // the server can be reached.
         let late = async {
             let _ = ended.await;
-            sleep(QUIET).await;
+            loop {
+                sleep(QUIET).await;
+                if models().timeout(QUIET).send().await.is_err() {
+                    break;
+                }
+            }
         };
         let answer = match select(std::pin::pin!(answer.send()), std::pin::pin!(late)).await {
             Either::Left((answer, _)) => answer,
