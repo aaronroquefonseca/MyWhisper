@@ -7,8 +7,9 @@
 //! works everywhere.
 //! `retry` transcribes the recordings that failed before (Activity's
 //! Retry button sends it); `engine-start` and `engine-stop` are the
-//! buttons of the speech engine in Settings; `share-refresh` applies
-//! changed sharing settings at once.
+//! buttons of the speech engine in Settings, `cleanup-start` and
+//! `cleanup-stop` those of the text cleanup engine; `share-refresh`
+//! applies changed sharing settings at once.
 
 use super::{COMMAND_SINK, HotkeyAction, HotkeyEvent};
 use std::os::unix::fs::PermissionsExt;
@@ -18,7 +19,7 @@ use std::path::PathBuf;
 /// Binding index for command events: never collides with a key binding.
 pub(super) const COMMAND_BINDING: usize = usize::MAX;
 
-const ACTIONS: [&str; 8] = [
+const ACTIONS: [&str; 10] = [
     "press",
     "release",
     "toggle",
@@ -26,6 +27,8 @@ const ACTIONS: [&str; 8] = [
     "retry",
     "engine-start",
     "engine-stop",
+    "cleanup-start",
+    "cleanup-stop",
     "share-refresh",
 ];
 
@@ -96,6 +99,16 @@ fn dispatch(action: &str) {
         }
         "engine-stop" => {
             crate::engine::engine().stop();
+            return;
+        }
+        "cleanup-start" => {
+            let ticket = crate::cleaner::cleaner().ticket();
+            crate::runtime::spawn_dedicated("cleanup-start", move || {
+                crate::service::start_cleaner(ticket)
+            })
+        }
+        "cleanup-stop" => {
+            crate::cleaner::cleaner().stop();
             return;
         }
         "share-refresh" => {

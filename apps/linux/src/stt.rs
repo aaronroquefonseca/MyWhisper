@@ -1,4 +1,5 @@
-//! Local speech-to-text: model registry, downloads, storage.
+//! Local models (speech, and [text cleanup](cleanup)): registry,
+//! downloads, storage.
 //!
 //! Files live under `<data>/models/`:
 //!
@@ -9,7 +10,7 @@
 //! demand with progress and cancel through one installer (`Asset`):
 //! every installed file is pinned to exact size + SHA-256, staged, and
 //! published by one rename once all of them verified. Running them is
-//! [`crate::engine`]'s job, not this module's.
+//! [`crate::engine`]'s and [`crate::cleaner`]'s job, not this module's.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,9 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+mod cleanup;
+pub use cleanup::*;
 
 // ---------------------------------------------------------------- registry
 
@@ -26,6 +30,8 @@ pub enum ModelKind {
     Parakeet,
     Whistle,
     Qwen,
+    /// Corrects a transcript instead of making one.
+    Cleanup,
 }
 
 #[derive(Debug, Clone)]
@@ -566,6 +572,7 @@ pub fn find_model(id: &str) -> Option<&'static ModelEntry> {
         .chain(WHISTLE_MODELS.iter())
         .chain(QWEN_MODELS.iter())
         .find(|m| m.id == id)
+        .or_else(|| find_cleanup_model(id))
 }
 
 // ---------------------------------------------------------------- storage
@@ -581,6 +588,7 @@ pub fn model_dir(data_dir: &Path, entry: &ModelEntry) -> PathBuf {
         ModelKind::Parakeet => "parakeet",
         ModelKind::Whistle => "whistle",
         ModelKind::Qwen => "qwen",
+        ModelKind::Cleanup => "cleanup",
     };
     models_dir(data_dir).join(sub).join(entry.id)
 }
@@ -1564,6 +1572,9 @@ fn find_asset(data_dir: &Path, id: &str) -> Option<Asset> {
     if id == ENGINE_PACK_ID {
         return engine_asset(data_dir).ok();
     }
+    if id == CLEANUP_PACK_ID {
+        return cleanup_engine_asset(data_dir).ok();
+    }
     needle_asset(data_dir).ok().filter(|a| a.id == id)
 }
 
@@ -1574,8 +1585,10 @@ fn all_assets(data_dir: &Path) -> Vec<Asset> {
         .chain(PARAKEET_MODELS)
         .chain(WHISTLE_MODELS)
         .chain(QWEN_MODELS)
+        .chain(CLEANUP_MODELS)
         .map(|m| model_asset(data_dir, m))
         .chain(engine_asset(data_dir).ok())
+        .chain(cleanup_engine_asset(data_dir).ok())
         .chain(needle_asset(data_dir).ok())
         .collect()
 }
@@ -1674,6 +1687,7 @@ mod tests {
             (PARAKEET_MODELS, 6),
             (QWEN_MODELS, 2),
             (WHISTLE_MODELS, 1),
+            (CLEANUP_MODELS, 2),
         ] {
             assert_eq!(models.len(), count);
             assert_eq!(models.iter().filter(|m| m.recommended).count(), 1);
@@ -2174,7 +2188,8 @@ mod tests {
                 + PARAKEET_MODELS.len()
                 + WHISTLE_MODELS.len()
                 + QWEN_MODELS.len()
-                + 2
+                + CLEANUP_MODELS.len()
+                + 3
         );
         for a in &assets {
             assert!(!a.files.is_empty(), "{}", a.id);

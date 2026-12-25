@@ -647,13 +647,13 @@ impl CloudLlm {
 
 /// One configured LLM option. Ordered in the list: the future
 /// pipeline tries enabled entries top-down until one answers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LlmEntry {
     pub id: String,
     pub name: String,
     pub kind: LlmKind,
     pub enabled: bool,
-    /// Ollama: server URL + model. Local: model path/name.
+    /// Ollama: server URL + model. Local: id in the registry.
     pub url: String,
     pub model: String,
     /// Cloud only.
@@ -677,6 +677,16 @@ pub struct LlmEntry {
 }
 
 impl LlmEntry {
+    /// A model that this app runs itself, by its id in the registry.
+    pub fn local(model: &str) -> Self {
+        let known = crate::stt::find_cleanup_model(model);
+        Self {
+            name: known.map_or(model, |known| known.name).to_string(),
+            kind: LlmKind::Local,
+            ..Self::ollama("", model)
+        }
+    }
+
     pub fn ollama(url: &str, model: &str) -> Self {
         Self {
             id: String::new(),
@@ -703,7 +713,7 @@ impl LlmEntry {
                     format!("{} · keep {}", base, self.keep_alive.trim())
                 }
             }
-            LlmKind::Local => self.model.clone(),
+            LlmKind::Local => crate::i18n::tr("stt.thiscomputer").to_string(),
             LlmKind::Cloud => format!("{} · {}", self.provider.name(), self.model),
         }
     }
@@ -724,12 +734,18 @@ pub struct LanguageModelSettings {
     pub cloud_api_key: String,
     pub cleanup_enabled: bool,
     pub cleanup_prompt: String,
+    /// Never run a model of ours on the graphics card.
+    #[serde(default)]
+    pub local_cpu_only: bool,
 }
+
+/// The model that cleans up unless the user chose another one.
+pub const DEFAULT_CLEANUP_MODEL: &str = "gemma-4-e2b";
 
 impl Default for LanguageModelSettings {
     fn default() -> Self {
         Self {
-            entries: vec![LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b")],
+            entries: vec![LlmEntry::local(DEFAULT_CLEANUP_MODEL)],
             ollama_url: "http://127.0.0.1:11434".to_string(),
             ollama_model: "gemma4:e4b".to_string(),
             local_model: String::new(),
@@ -740,6 +756,7 @@ impl Default for LanguageModelSettings {
             // Off until the user has a model that works.
             cleanup_enabled: false,
             cleanup_prompt: String::new(),
+            local_cpu_only: false,
         }
     }
 }
@@ -795,8 +812,15 @@ impl SttSettings {
 
 impl LanguageModelSettings {
     /// One-time seed for pre-list configs: convert legacy fields, or
-    /// fall back to the default Ollama entry. Idempotent.
+    /// fall back to the default entry. Idempotent.
     pub fn ensure_seed(&mut self) {
+        // The default of earlier versions, which nobody chose or used.
+        let old = LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b");
+        if !self.cleanup_enabled && self.entries == [old] {
+            self.entries.clear();
+            self.ollama_url.clear();
+            self.ollama_model.clear();
+        }
         if !self.entries.is_empty() {
             return;
         }
@@ -813,8 +837,7 @@ impl LanguageModelSettings {
             };
             self.entries.push(LlmEntry::ollama(&url, &model));
         } else {
-            self.entries
-                .push(LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b"));
+            self.entries.push(LlmEntry::local(DEFAULT_CLEANUP_MODEL));
         }
         // Legacy localhost form canonicalized to 127.0.0.1.
         for e in &mut self.entries {
@@ -957,7 +980,7 @@ mod tests {
     #[test]
     fn chain_respects_order_and_enabled() {
         let mut lm = LanguageModelSettings::default();
-        assert_eq!(lm.chain().len(), 1); // seeded ollama
+        assert_eq!(lm.chain().len(), 1); // seeded
         lm.entries[0].enabled = false;
         assert!(lm.chain().is_empty());
         let mut second = LlmEntry::ollama("http://192.168.1.10:11434", "llama3.1");
@@ -983,6 +1006,28 @@ mod tests {
         // Idempotent.
         lm.ensure_seed();
         assert_eq!(lm.entries.len(), 1);
+    }
+
+    #[test]
+    fn the_unused_old_default_becomes_a_model_of_ours() {
+        let own = [LlmEntry::local(DEFAULT_CLEANUP_MODEL)];
+        assert_eq!(own[0].name, "Gemma 4 E2B");
+        let old = LanguageModelSettings {
+            entries: vec![LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b")],
+            ..LanguageModelSettings::default()
+        };
+        let seeded = |mut lm: LanguageModelSettings| {
+            lm.ensure_seed();
+            lm.entries
+        };
+        assert_eq!(seeded(old.clone()), own);
+        // In use, or chosen by hand.
+        let mut used = old.clone();
+        used.cleanup_enabled = true;
+        assert_eq!(seeded(used.clone()), used.entries);
+        let mut added = old;
+        added.entries[0].id = "lm-1".to_string();
+        assert_eq!(seeded(added.clone()), added.entries);
     }
 
     #[test]

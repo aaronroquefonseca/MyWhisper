@@ -49,8 +49,6 @@ pub enum Blocker {
     NeedsStreaming,
     /// Dictation rejects this provider.
     Unsupported,
-    /// Managed local language models are not implemented.
-    LocalUnavailable,
 }
 
 /// What a finished probe found.
@@ -214,7 +212,7 @@ pub fn stt_blocker(entry: &SttChainEntry) -> Option<Blocker> {
 /// Why this LLM entry cannot be tested, or `None` when it can.
 pub fn llm_blocker(entry: &LlmEntry) -> Option<Blocker> {
     match entry.kind {
-        LlmKind::Local => Some(Blocker::LocalUnavailable),
+        LlmKind::Local => None,
         LlmKind::Ollama => {
             let url = entry.url.trim();
             if url.is_empty() {
@@ -326,7 +324,20 @@ pub fn probe_stt(entry: &SttChainEntry, s: &SttSettings, data_dir: &Path) -> Tes
 }
 
 /// Test one LLM entry against its provider.
-pub fn probe_llm(entry: &LlmEntry) -> TestResult {
+pub fn probe_llm(entry: &LlmEntry, data_dir: &Path) -> TestResult {
+    if entry.kind == LlmKind::Local {
+        use crate::stt;
+        return timed(entry.name.clone(), || {
+            let model = stt::find_cleanup_model(&entry.model);
+            let ready = model.is_some_and(|model| stt::is_installed(data_dir, model))
+                && stt::cleanup_engine_installed(data_dir);
+            if ready {
+                Outcome::Installed
+            } else {
+                Outcome::NotInstalled
+            }
+        });
+    }
     probe_llm_at(entry, entry.provider.base_url())
 }
 
@@ -338,7 +349,7 @@ fn probe_llm_at(entry: &LlmEntry, cloud_base: &str) -> TestResult {
     let key = entry.api_key.trim();
     let base = cloud_base.trim_end_matches('/');
     timed(model.clone(), || match (entry.kind, entry.provider) {
-        (LlmKind::Local, _) => Outcome::Blocked(Blocker::LocalUnavailable),
+        (LlmKind::Local, _) => Outcome::NotInstalled,
         (LlmKind::Ollama, _) => probe_ollama(&entry.url, &model, key),
         (LlmKind::Cloud, CloudLlm::Claude) => model_resource(base, &model, Auth::Anthropic(key)),
         (LlmKind::Cloud, CloudLlm::Google) => {
@@ -967,7 +978,10 @@ mod tests {
             "llama3",
             "",
         );
-        assert_eq!(probe_llm(&entry).outcome, Outcome::ModelMissing);
+        assert_eq!(
+            probe_llm(&entry, Path::new("")).outcome,
+            Outcome::ModelMissing
+        );
         assert!(server.seen.lock().unwrap()[0].starts_with("GET /api/tags "));
     }
 

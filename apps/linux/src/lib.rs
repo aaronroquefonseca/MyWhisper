@@ -7,6 +7,7 @@ pub mod app_scroller;
 pub mod app_settings;
 pub mod app_sync;
 pub mod audio;
+pub mod cleaner;
 pub mod clipboard;
 pub mod dates;
 pub mod device;

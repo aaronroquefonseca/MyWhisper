@@ -17,13 +17,19 @@ const SERVICE_APP_ID: &str = "com.mywhisper.Service";
 /// service isn't running, the GUI says so and offers to start it.
 fn main() -> gtk4::glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    // Before anything else: the engine process has no window, no files of
-    // its own and no log but the service's.
+    // Before anything else: the engine processes have no window, no files
+    // of their own and no log but the service's.
     if args
         .get(1)
         .is_some_and(|a| a == mywhisper::engine::WORKER_ARG)
     {
         mywhisper::engine::worker_main();
+    }
+    if args
+        .get(1)
+        .is_some_and(|a| a == mywhisper::cleaner::WORKER_ARG)
+    {
+        mywhisper::cleaner::worker_main();
     }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("mywhisper {}", mywhisper::APP_VERSION);
@@ -223,6 +229,7 @@ fn run_headless(
     }
     // Loads the chosen local model, so the first press only arms capture.
     mywhisper::engine::engine().publish_to(paths.state_dir.join(mywhisper::engine::STATUS_FILE));
+    mywhisper::cleaner::cleaner().publish_to(paths.state_dir.join(mywhisper::cleaner::STATUS_FILE));
     mywhisper::service::spawn_engine_watcher(db_path.clone());
     mywhisper::share::spawn_watcher(db_path.clone(), &paths.state_dir);
     // Service heartbeat for the home banner (5 s cadence).
@@ -284,6 +291,9 @@ fn run_headless(
                                         }) {
                                         Ok((data_dir, store)) => {
                                             let settings = store.load_settings();
+                                            mywhisper::transcribe::prepare_cleanup(
+                                                &settings, &data_dir,
+                                            );
                                             mywhisper::transcribe::begin_utterance_for(
                                                 ticket,
                                                 settings.stt,

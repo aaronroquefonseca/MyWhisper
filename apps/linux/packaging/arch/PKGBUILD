@@ -7,7 +7,8 @@ pkgdesc="Voice dictation with on-device transcription"
 arch=('x86_64')
 url="https://github.com/aaronroquefonseca/MyWhisper"
 license=('MIT')
-depends=('gtk4>=4.22' 'libadwaita>=1.5' 'gtk4-layer-shell' 'alsa-lib' 'hicolor-icon-theme' 'wl-clipboard' 'wtype' 'libpulse' 'ca-certificates')
+# openssl-3 and libgomp: the text cleanup engine, which the app downloads, links them.
+depends=('gtk4>=4.22' 'libadwaita>=1.5' 'gtk4-layer-shell' 'alsa-lib' 'hicolor-icon-theme' 'wl-clipboard' 'wtype' 'libpulse' 'ca-certificates' 'openssl-3' 'libgomp')
 optdepends=('gnome-keyring: Secret Service for encrypted settings' 'ydotool: optional paste backend (requires ydotoold)' 'xclip: optional X11 copy backend' 'xdotool: optional X11 paste backend')
 source=("$url/releases/download/v${pkgver}/mywhisper-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
 # Published v0.9.3 asset digest, verified through authenticated GitHub metadata.
