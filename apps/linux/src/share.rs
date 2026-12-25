@@ -6,7 +6,7 @@
 //!
 //! It answers at the address the phone apps use (OpenAI's transcription
 //! format) and at `/inference`, whisper-server's, for proxies set up for
-//! earlier versions.
+//! earlier versions. [`live`] sends the text while the sound arrives.
 
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -14,17 +14,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::channel::Channel;
+use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::audio::{ENGINE_RATE, Resampler};
 use crate::settings::SharingSettings;
 use crate::store::Store;
+
+mod live;
+
+use live::Listen;
 
 /// Where the service reports [`Status`], in the state directory.
 pub const STATUS_FILE: &str = "share.json";
@@ -60,8 +65,29 @@ pub enum Status {
 #[derive(Debug, PartialEq)]
 pub struct Job {
     pub audio: Vec<f32>,
+    pub wish: Wish,
+}
+
+/// How to transcribe it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Wish {
     pub language: Option<String>,
     pub words: Vec<String>,
+}
+
+impl Wish {
+    fn new(language: Option<&str>, prompt: Option<&str>) -> Self {
+        let given = |text: Option<&str>| text.map(str::to_string).filter(|t| !t.trim().is_empty());
+        Self {
+            // "es-ES" is "es" to the models.
+            language: given(language)
+                .and_then(|code| Some(code.trim().split(['-', '_']).next()?.to_lowercase())),
+            // The apps send their dictionary words here, separated by commas.
+            words: given(prompt)
+                .map(|words| words.split(',').map(|w| w.trim().to_string()).collect())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 type Transcribe = Arc<dyn Fn(Job) -> Result<String, String> + Send + Sync>;
@@ -105,11 +131,16 @@ struct Shared {
     /// Hash of the password; `None` for this computer only.
     password: Option<[u8; 32]>,
     transcribe: Transcribe,
+    listen: Listen,
     /// For the recordings that are transcribed at once.
     slots: Arc<Semaphore>,
 }
 
-fn serve(settings: &SharingSettings, transcribe: Transcribe) -> std::io::Result<Server> {
+fn serve(
+    settings: &SharingSettings,
+    transcribe: Transcribe,
+    listen: Listen,
+) -> std::io::Result<Server> {
     let host = if settings.network {
         Ipv4Addr::UNSPECIFIED
     } else {
@@ -122,6 +153,7 @@ fn serve(settings: &SharingSettings, transcribe: Transcribe) -> std::io::Result<
             .network
             .then(|| Sha256::digest(settings.password.trim()).into()),
         transcribe,
+        listen,
         slots: Arc::new(Semaphore::new(settings.at_once.clamp(1, 4))),
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -166,24 +198,25 @@ async fn accept(listener: tokio::net::TcpListener, shared: Arc<Shared>) {
         };
         let shared = shared.clone();
         tokio::spawn(async move {
-            let _slot = slot;
+            let slot = Arc::new(slot);
             let service = hyper::service::service_fn(move |request| {
-                let shared = shared.clone();
-                async move { Ok::<_, Infallible>(answer(request, &shared).await) }
+                let (shared, slot) = (shared.clone(), slot.clone());
+                async move { Ok::<_, Infallible>(answer(request, &shared, &slot).await) }
             });
             let _ = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(HEAD_TIMEOUT)
                 .serve_connection(TokioIo::new(stream), service)
+                .with_upgrades()
                 .await;
         });
     }
 }
 
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<Either<Full<Bytes>, Channel<Bytes>>>;
 
 fn reply(status: StatusCode, body: serde_json::Value) -> Reply {
-    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
+    let mut response = Response::new(Either::Left(Full::from(body.to_string())));
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -210,7 +243,11 @@ fn admitted(request: &Request<Incoming>, password: Option<&[u8; 32]>) -> bool {
         .is_some_and(|(_, given)| Sha256::digest(given.trim_ascii())[..] == password[..])
 }
 
-async fn answer(request: Request<Incoming>, shared: &Shared) -> Reply {
+async fn answer(
+    mut request: Request<Incoming>,
+    shared: &Arc<Shared>,
+    connection: &Arc<OwnedSemaphorePermit>,
+) -> Reply {
     if !admitted(&request, shared.password.as_ref()) {
         tokio::time::sleep(REFUSAL_DELAY).await;
         // Most apps read the answer only after they sent everything.
@@ -220,6 +257,10 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Reply {
         })
         .await;
         return refuse(StatusCode::UNAUTHORIZED, "wrong or missing password");
+    }
+    // At any address: apps ask for the one the person typed.
+    if let Some(reply) = live::upgrade(&mut request, shared, connection) {
+        return reply;
     }
     match (request.method(), request.uri().path()) {
         (&Method::POST, "/v1/audio/transcriptions" | "/inference") => {}
@@ -240,14 +281,36 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Reply {
     let Some(boundary) = boundary else {
         return refuse(StatusCode::BAD_REQUEST, "expected multipart/form-data");
     };
-    let body = Limited::new(request.into_body(), MAX_BODY).collect();
-    let body = match tokio::time::timeout(BODY_TIMEOUT, body).await {
-        Ok(Ok(body)) => body.to_bytes(),
-        Ok(Err(e)) if e.is::<http_body_util::LengthLimitError>() => {
-            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "the audio is too long");
+    let mut arriving = Limited::new(request.into_body(), MAX_BODY);
+    let mut body = Vec::new();
+    let deadline = tokio::time::Instant::now() + BODY_TIMEOUT;
+    let mut whole = false;
+    loop {
+        match tokio::time::timeout_at(deadline, arriving.frame()).await {
+            Ok(None) => break,
+            Ok(Some(Ok(frame))) => body.extend(frame.into_data().unwrap_or_default()),
+            Ok(Some(Err(e))) if e.is::<http_body_util::LengthLimitError>() => {
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE, "the audio is too long");
+            }
+            _ => return refuse(StatusCode::BAD_REQUEST, "the audio did not arrive"),
         }
-        _ => return refuse(StatusCode::BAD_REQUEST, "the audio did not arrive"),
-    };
+        if !whole && let Some(early) = live::early(&body, &boundary) {
+            match early {
+                Some(early) => {
+                    return live::answer_early(early, body, arriving, &boundary, shared);
+                }
+                None => whole = true,
+            }
+        }
+    }
+    if streams(&fields(&body, &boundary).0) {
+        let job = tokio::task::spawn_blocking(move || read_job(&body, &boundary)).await;
+        return match job {
+            Ok(Ok(job)) => live::answer_file(job, shared),
+            Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, &e),
+            Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "the request failed"),
+        };
+    }
     // First come, first served. Who hangs up leaves the line.
     let slot = shared.slots.clone().acquire_owned().await;
     let transcribe = shared.transcribe.clone();
@@ -291,19 +354,21 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// The fields of a multipart/form-data body, in order.
-fn fields<'a>(body: &'a [u8], boundary: &str) -> Vec<(String, &'a [u8])> {
+type Fields<'a> = Vec<(String, &'a [u8])>;
+
+/// The fields of a multipart/form-data body, in order, and the one whose end
+/// has not arrived, with where its value begins.
+fn fields<'a>(body: &'a [u8], boundary: &str) -> (Fields<'a>, Option<(String, usize)>) {
     let open = format!("--{boundary}");
     let close = format!("\r\n--{boundary}");
     let mut fields = Vec::new();
     let Some(start) = find(body, open.as_bytes()) else {
-        return fields;
+        return (fields, None);
     };
     let mut rest = &body[start + open.len()..];
     // The last boundary ends with `--` instead of a line break.
     while let Some(part) = rest.strip_prefix(b"\r\n") {
-        let (Some(head), Some(end)) = (find(part, b"\r\n\r\n"), find(part, close.as_bytes()))
-        else {
+        let Some(head) = find(part, b"\r\n\r\n") else {
             break;
         };
         let name = String::from_utf8_lossy(&part[..head])
@@ -311,31 +376,42 @@ fn fields<'a>(body: &'a [u8], boundary: &str) -> Vec<(String, &'a [u8])> {
             .filter_map(|line| line.split_once(':'))
             .find(|(key, _)| key.eq_ignore_ascii_case("content-disposition"))
             .and_then(|(_, value)| parameter(value, "name"));
+        // An empty value ends with the line break of its head.
+        let Some(end) = find(&part[head + 2..], close.as_bytes()).map(|end| end + head + 2) else {
+            let value = body.len() - part.len() + head + 4;
+            return (fields, name.map(|name| (name, value)));
+        };
         if let (Some(name), Some(value)) = (name, part.get(head + 4..end)) {
             fields.push((name, value));
         }
         rest = &part[end + close.len()..];
     }
-    fields
+    (fields, None)
+}
+
+fn text<'a>(fields: &Fields<'a>, name: &str) -> Option<std::borrow::Cow<'a, str>> {
+    let (_, value) = fields.iter().find(|(n, _)| n == name)?;
+    Some(String::from_utf8_lossy(value))
+}
+
+fn wish(fields: &Fields) -> Wish {
+    Wish::new(
+        text(fields, "language").as_deref(),
+        text(fields, "prompt").as_deref(),
+    )
+}
+
+/// The text is wanted as it is made.
+fn streams(fields: &Fields) -> bool {
+    text(fields, "stream").is_some_and(|on| on.trim().eq_ignore_ascii_case("true"))
 }
 
 fn read_job(body: &[u8], boundary: &str) -> Result<Job, String> {
-    let fields = fields(body, boundary);
-    let field = |name: &str| fields.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
-    let text = |name: &str| {
-        field(name)
-            .map(|value| String::from_utf8_lossy(value).trim().to_string())
-            .filter(|value| !value.is_empty())
-    };
+    let (fields, _) = fields(body, boundary);
+    let file = fields.iter().find(|(name, _)| name == "file");
     Ok(Job {
-        audio: decode(field("file").ok_or("the file field is missing")?.to_vec())?,
-        // "es-ES" is "es" to the models.
-        language: text("language")
-            .and_then(|code| Some(code.split(['-', '_']).next()?.to_lowercase())),
-        // The apps send their dictionary words here, separated by commas.
-        words: text("prompt")
-            .map(|words| words.split(',').map(|w| w.trim().to_string()).collect())
-            .unwrap_or_default(),
+        audio: decode(file.ok_or("the file field is missing")?.1.to_vec())?,
+        wish: wish(&fields),
     })
 }
 
@@ -422,16 +498,19 @@ pub fn spawn_watcher(db_path: PathBuf, state_dir: &Path) {
         }
     };
     let data_dir = db_path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let transcribe: Transcribe = {
+    let settings = {
         let db_path = db_path.clone();
-        Arc::new(move |job| {
-            let stt = Store::open(&db_path)
-                .map_err(|e| e.to_string())?
-                .load_settings()
-                .stt;
-            crate::transcribe::shared_transcribe(&stt, &data_dir, &job)
-        })
+        move || -> Result<_, String> {
+            let store = Store::open(&db_path).map_err(|e| e.to_string())?;
+            Ok(store.load_settings().stt)
+        }
     };
+    let transcribe: Transcribe = {
+        let (settings, data_dir) = (settings.clone(), data_dir.clone());
+        Arc::new(move |job| crate::transcribe::shared_transcribe(&settings()?, &data_dir, &job))
+    };
+    let listen: Listen =
+        Arc::new(move |wish| crate::transcribe::shared_live(&settings()?, &data_dir, wish));
     let spawned = crate::runtime::spawn_dedicated("share-watcher", move || {
         /// A port another program holds may come free.
         const RETRY: Duration = Duration::from_secs(10);
@@ -455,7 +534,7 @@ pub fn spawn_watcher(db_path: PathBuf, state_dir: &Path) {
                         Status::Off
                     } else {
                         let port = wanted.port;
-                        match serve(&wanted, transcribe.clone()) {
+                        match serve(&wanted, transcribe.clone(), listen.clone()) {
                             Ok(running) => {
                                 server = Some(running);
                                 Status::On {

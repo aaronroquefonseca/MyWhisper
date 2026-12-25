@@ -318,13 +318,13 @@ fn capped_words(words: &[String], limit: usize) -> Vec<String> {
 /// any length by itself. They take it as a whole: others would wait for all
 /// of it, Parakeet needs 5 GB for 20 minutes, and Cohere stops writing after
 /// about 80 s of speech.
-const WHOLE_PART: usize = 40 * ENGINE_RATE as usize;
+pub(crate) const WHOLE_PART: usize = 40 * ENGINE_RATE as usize;
 /// Audio this short is not split any further.
 const SHORT_PART: usize = 20 * ENGINE_RATE as usize;
 
 /// Where to cut `audio` so that no word is split: the quietest moment
 /// in the 10 s before `latest`.
-fn quiet_point(audio: &[f32], latest: usize) -> usize {
+pub(crate) fn quiet_point(audio: &[f32], latest: usize) -> usize {
     const FRAME: usize = ENGINE_RATE as usize * 3 / 10;
     let earliest = latest.saturating_sub(10 * ENGINE_RATE as usize);
     let loudness = |frame: &[f32; FRAME]| frame.iter().map(|s| s * s).sum::<f32>();
@@ -337,7 +337,7 @@ fn quiet_point(audio: &[f32], latest: usize) -> usize {
         .map_or(latest, |(i, _)| earliest + i * FRAME + FRAME / 2)
 }
 
-fn local_transcribe(
+pub(crate) fn local_transcribe(
     model: &stt::ModelEntry,
     spec: &engine::Spec,
     lang: &str,
@@ -373,30 +373,48 @@ fn local_transcribe(
     Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// Transcribe for another device (`share`) with the local model that
-/// dictation uses, whichever model the device asks for.
-pub fn shared_transcribe(
+/// The local model that dictation uses, for another device (`share`),
+/// whichever model the device asks for.
+fn shared_plan(
     s: &SttSettings,
     data_dir: &Path,
-    job: &crate::share::Job,
-) -> Result<String, String> {
+    language: Option<&str>,
+) -> Result<(&'static stt::ModelEntry, engine::Spec, String), String> {
     let mut s = s.clone();
-    if let Some(language) = &job.language
+    if let Some(language) = language
         // The one model that has to be told the language.
         && !(language == "auto" && s.local_provider == LocalSttProvider::Cohere)
     {
-        s.language = language.clone();
+        s.language = language.to_string();
     }
-    let (model, spec, lang) = plans_for(&s, data_dir)?
+    plans_for(&s, data_dir)?
         .into_iter()
         .find_map(|(_, plan)| match plan {
             Plan::Local { model, spec, lang } => Some((model, spec, lang)),
             _ => None,
         })
         .filter(|_| stt::engine_installed(data_dir))
-        .ok_or("no local model is ready to run")?;
+        .ok_or_else(|| "no local model is ready to run".to_string())
+}
+
+pub fn shared_transcribe(
+    s: &SttSettings,
+    data_dir: &Path,
+    job: &crate::share::Job,
+) -> Result<String, String> {
+    let (model, spec, lang) = shared_plan(s, data_dir, job.wish.language.as_deref())?;
     let ticket = engine().ticket();
-    local_transcribe(model, &spec, &lang, &job.audio, &job.words, ticket)
+    local_transcribe(model, &spec, &lang, &job.audio, &job.wish.words, ticket)
+}
+
+/// The same while the other device still records.
+pub fn shared_live(
+    s: &SttSettings,
+    data_dir: &Path,
+    wish: crate::share::Wish,
+) -> Result<crate::live::Live, String> {
+    let (model, spec, lang) = shared_plan(s, data_dir, wish.language.as_deref())?;
+    crate::live::Live::new(model, spec, lang, wish.words, engine().ticket())
 }
 
 // ------------------------------------------------------- health
@@ -842,7 +860,7 @@ fn ws_read_timeout(ws: &Ws, timeout: Duration) {
 }
 
 impl OnlineSession {
-    fn open_with_authorization(
+    pub(crate) fn open_with_authorization(
         url: &str,
         key: &str,
         read_timeout: Duration,

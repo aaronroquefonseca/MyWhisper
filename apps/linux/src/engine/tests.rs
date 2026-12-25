@@ -415,12 +415,18 @@ fn a_short_recording_does_not_wait_for_a_long_one() {
 #[test]
 fn a_lost_process_does_not_lose_the_other_recordings() {
     let engine = &pretend();
-    run(engine, "steps").unwrap();
+    // On the processor, where nothing else is tried again.
+    let spec = &Spec {
+        cpu_only: true,
+        ..spec("steps")
+    };
+    engine.start(spec, engine.ticket()).unwrap();
     std::thread::scope(|scope| {
         let ticket = engine.ticket();
-        let long = move || engine.transcribe(&spec("steps"), ticket, &[0.0; 300], "es", &[]);
+        let long = move || engine.transcribe(spec, ticket, &[0.0; 300], "es", &[]);
         let both = [scope.spawn(long), scope.spawn(long)];
-        while engine.status().phase != Phase::Busy {
+        let worker = lock(&engine.state).worker.clone().unwrap();
+        while lock(&worker.calls.open).as_ref().unwrap().len() < 2 {
             std::thread::yield_now();
         }
         let child = pid(engine).unwrap() as i32;
@@ -436,11 +442,7 @@ fn a_lost_process_does_not_lose_the_other_recordings() {
 
 #[test]
 fn only_the_recording_that_breaks_the_engine_fails() {
-    for (bad, cpu_only, error) in [
-        ("crash", true, CLOSED),
-        ("crash", false, CLOSED),
-        ("hang", false, STUCK),
-    ] {
+    let check = |bad: &str, cpu_only, error: &str| {
         let engine = &Engine::new(|| command("1000"));
         let spec = &Spec {
             cpu_only,
@@ -451,7 +453,8 @@ fn only_the_recording_that_breaks_the_engine_fails() {
             let text = engine.transcribe(spec, ticket, &vec![0.0; steps], "es", &words);
             text.map(|t| t.text)
         };
-        run(1, "").unwrap();
+        // Work that takes long is no hang.
+        run(1500, "").unwrap();
         std::thread::scope(|scope| {
             let broken = scope.spawn(|| run(200, bad));
             // Longer than the limit, also because they wait for each other.
@@ -461,7 +464,47 @@ fn only_the_recording_that_breaks_the_engine_fails() {
                 assert_eq!(fine.join().unwrap().unwrap(), "steps 500 es ok");
             }
         });
-    }
+        // Also with only one other.
+        std::thread::scope(|scope| {
+            let fine = scope.spawn(|| run(1500, "ok"));
+            assert_eq!(run(200, bad), Err(error.to_string()));
+            assert_eq!(fine.join().unwrap().unwrap(), "steps 1500 es ok");
+        });
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| check("crash", true, CLOSED));
+        scope.spawn(|| check("crash", false, CLOSED));
+        scope.spawn(|| check("hang", true, STUCK));
+    });
+}
+
+#[test]
+fn a_recording_that_meets_a_replacement_asks_the_new_process() {
+    let engine = &pretend();
+    let ticket = engine.ticket();
+    let chosen = Spec {
+        cpu_only: true,
+        ..spec("a")
+    };
+    engine.start(&chosen, ticket).unwrap();
+    // It waits for its turn while the process is replaced under it.
+    let lane = engine.lane.write().unwrap();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| engine.transcribe(&chosen, ticket, &[0.0; 3], "es", &[]));
+        let worker = lock(&engine.state).worker.clone().unwrap();
+        while worker.jobs.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        worker.calls.replaced.store(true, Ordering::SeqCst);
+        // SAFETY: our own child, still held by the engine.
+        unsafe { libc::kill(pid(engine).unwrap() as i32, libc::SIGSTOP) };
+        drop(lane);
+        while lock(&worker.calls.open).as_ref().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        lock(&engine.state).unload();
+        assert_eq!(waiting.join().unwrap().unwrap().text, "a 3 es ");
+    });
 }
 
 #[test]
