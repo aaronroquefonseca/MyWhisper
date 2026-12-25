@@ -2555,6 +2555,7 @@ mod tests {
         s.language_models.entries = vec![LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b")];
         // As versions up to 0.9.2 saved it.
         s.language_models.entries[0].thinking = None;
+        s.language_models.own_default_seen = false;
         store.save_settings(&s).unwrap();
         assert_eq!(
             store.load_settings().language_models.entries,

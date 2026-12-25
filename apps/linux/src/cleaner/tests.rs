@@ -132,7 +132,7 @@ fn clean(cleaner: &Cleaner, model: &'static str) -> Result<String, String> {
 fn one_model_is_loaded_once_and_replaced() {
     let cleaner = pretend();
     cleaner
-        .prepare(&spec("good"), cleaner.ticket(), "fix")
+        .prepare(&spec("good"), cleaner.ticket(), "fix", || {})
         .unwrap();
     assert_eq!(phase(&cleaner), Phase::Ready);
     assert_eq!(clean(&cleaner, "good").unwrap(), "fix hola card 2");
@@ -166,9 +166,28 @@ fn a_card_that_fails_is_followed_by_the_processor() {
 fn what_the_server_refuses_is_not_tried_again() {
     let cleaner = pretend();
     let ticket = cleaner.ticket();
-    cleaner.prepare(&spec("small"), ticket, "fix").unwrap();
+    cleaner
+        .prepare(&spec("small"), ticket, "fix", || {})
+        .unwrap();
     assert!(!lock(&cleaner.state).fell_back);
     assert!(clean(&cleaner, "small").unwrap_err().contains("400"));
+    assert_eq!(phase(&cleaner), Phase::Ready);
+}
+
+/// Key presses while a model loads must not wait for it one by one.
+#[test]
+fn only_one_waits_to_prepare() {
+    let cleaner = pretend();
+    let ticket = cleaner.ticket();
+    cleaner
+        .prepare(&spec("good"), ticket, "fix", || {
+            let again = std::thread::scope(|scope| {
+                let next = || cleaner.prepare(&spec("good"), ticket, "fix", || panic!("waits"));
+                scope.spawn(next).join().unwrap()
+            });
+            assert!(again.is_ok());
+        })
+        .unwrap();
     assert_eq!(phase(&cleaner), Phase::Ready);
 }
 

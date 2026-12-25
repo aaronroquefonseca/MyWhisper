@@ -444,7 +444,7 @@ pub fn start_cleaner(ticket: u64) {
             let (spec, _) = crate::transcribe::cleanup_target(lm, &paths.data_dir)
                 .ok_or("no text cleanup model is ready to run")?;
             let system = crate::transcribe::cleanup_system(lm, &settings.dictionary.words);
-            crate::cleaner::cleaner().prepare(&spec, ticket, &system)
+            crate::cleaner::cleaner().prepare(&spec, ticket, &system, || {})
         });
     if let Err(e) = loaded {
         eprintln!("[cleanup] start: {e}");

@@ -737,6 +737,9 @@ pub struct LanguageModelSettings {
     /// Never run a model of ours on the graphics card.
     #[serde(default)]
     pub local_cpu_only: bool,
+    /// These settings were loaded once since our own model is the default.
+    #[serde(default)]
+    pub own_default_seen: bool,
 }
 
 /// The model that cleans up unless the user chose another one.
@@ -757,6 +760,7 @@ impl Default for LanguageModelSettings {
             cleanup_enabled: false,
             cleanup_prompt: String::new(),
             local_cpu_only: false,
+            own_default_seen: false,
         }
     }
 }
@@ -814,14 +818,17 @@ impl LanguageModelSettings {
     /// One-time seed for pre-list configs: convert legacy fields, or
     /// fall back to the default entry. Idempotent.
     pub fn ensure_seed(&mut self) {
+        self.seed_entries();
         // The default of earlier versions, with cleanup turned off. While it
-        // is on, somebody may use it.
+        // is on, somebody may use it, and that person may turn it off later.
         let old = LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b");
-        if !self.cleanup_enabled && self.entries == [old] {
-            self.entries.clear();
-            self.ollama_url.clear();
-            self.ollama_model.clear();
+        if !self.own_default_seen && !self.cleanup_enabled && self.entries == [old] {
+            self.entries = vec![LlmEntry::local(DEFAULT_CLEANUP_MODEL)];
         }
+        self.own_default_seen = true;
+    }
+
+    fn seed_entries(&mut self) {
         if !self.entries.is_empty() {
             return;
         }
@@ -1025,6 +1032,10 @@ mod tests {
         // In use, or chosen by hand.
         let mut used = old.clone();
         used.cleanup_enabled = true;
+        assert_eq!(seeded(used.clone()), used.entries);
+        // Also when it is turned off later.
+        used.ensure_seed();
+        used.cleanup_enabled = false;
         assert_eq!(seeded(used.clone()), used.entries);
         let mut added = old;
         added.entries[0].id = "lm-1".to_string();

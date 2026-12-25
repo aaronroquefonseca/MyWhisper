@@ -265,7 +265,12 @@ impl Cleaner {
     pub fn publish_to(&self, path: PathBuf) {
         let left = socket_dir().and_then(std::fs::read_dir);
         for socket in left.into_iter().flatten().flatten() {
-            let _ = std::fs::remove_file(socket.path());
+            // Named after its service, which may be another one that runs.
+            let name = socket.file_name();
+            let owner = name.to_str().and_then(|name| name.split_once('-'));
+            if owner.is_some_and(|(pid, _)| !Path::new("/proc").join(pid).exists()) {
+                let _ = std::fs::remove_file(socket.path());
+            }
         }
         let _ = self.status_file.set(path);
         let mut state = lock(&self.state);
@@ -309,11 +314,19 @@ impl Cleaner {
     }
 
     /// Load `spec` ahead of the transcript that will need it, unless the
-    /// engine is at work: the transcript waits for that anyway.
-    pub fn prepare(&self, spec: &Spec, ticket: u64, system: &str) -> Result<(), String> {
+    /// engine is at work: the transcript waits for that anyway. `before` runs
+    /// only when it is not, so many calls don't wait there together.
+    pub fn prepare(
+        &self,
+        spec: &Spec,
+        ticket: u64,
+        system: &str,
+        before: impl FnOnce(),
+    ) -> Result<(), String> {
         let Ok(_work) = self.work.try_lock() else {
             return Ok(());
         };
+        before();
         self.running(spec, ticket, system, false).map(drop)
     }
 

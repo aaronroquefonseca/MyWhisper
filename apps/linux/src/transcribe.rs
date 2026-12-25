@@ -3275,10 +3275,11 @@ pub fn prepare_cleanup(
     let (stt, data_dir) = (settings.stt.clone(), data_dir.to_path_buf());
     // Both report their own errors, and the transcript loads them too.
     let _ = crate::runtime::submit("cleanup-warmup", move || {
-        if let Some((speech, true)) = engine_target(&stt, &data_dir) {
-            let _ = engine().start(&speech, press.engine);
-        }
-        let _ = cleaner.prepare(&spec, ticket, &system);
+        let _ = cleaner.prepare(&spec, ticket, &system, || {
+            if let Some((speech, true)) = engine_target(&stt, &data_dir) {
+                let _ = engine().start(&speech, press.engine);
+            }
+        });
     });
 }
 
