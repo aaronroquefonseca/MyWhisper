@@ -15,6 +15,7 @@ use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -51,9 +52,13 @@ pub(super) enum Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Reply {
-    Loaded { device: String },
+    Loaded {
+        device: String,
+    },
     Text(Text),
     Failed(String),
+    /// This request blocked the model. The process ends right after.
+    Hung,
 }
 
 /// A transcript, and its parts when the model reports times.
@@ -79,6 +84,10 @@ pub(super) trait Session: Send {
     fn feed(&mut self, audio: &[f32]) -> Result<String, String>;
     fn finish(&mut self) -> Result<String, String>;
 }
+
+/// No sign of life from the model for this long: it hangs. The longest step
+/// is 40 s of speech in one go, with a big model on a slow processor.
+const HANGS: Duration = Duration::from_secs(300);
 
 const HEADER_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -130,10 +139,11 @@ pub fn main() -> ! {
     // SAFETY: the service hands over the socket as descriptor 0; nothing
     // else in this process uses it.
     let socket = unsafe { UnixStream::from_raw_fd(0) };
-    serve(socket, |library, model| {
+    let load: Load = |library, model| {
         super::library::Library::load(library, model)
             .map(|(model, device)| (Box::new(model) as Box<dyn Model>, device))
-    })
+    };
+    serve(socket, load, HANGS)
 }
 
 /// End without exit handlers: they must not run under a decode, and the
@@ -145,17 +155,30 @@ fn quit() -> ! {
 
 /// Who computes: one at a time, first come first served.
 pub(super) struct Turns {
-    /// The next number to give out, and the one whose turn it is.
-    line: Mutex<(u64, u64)>,
+    line: Mutex<Line>,
     moved: Condvar,
 }
 
+struct Line {
+    /// The next number to give out, and the one whose turn it is.
+    next: u64,
+    now: u64,
+    /// The request that computes, and its last sign of life.
+    request: u64,
+    alive: Option<Instant>,
+}
+
 pub(super) static TURNS: Turns = Turns {
-    line: Mutex::new((0, 0)),
+    line: Mutex::new(Line {
+        next: 0,
+        now: 0,
+        request: 0,
+        alive: None,
+    }),
     moved: Condvar::new(),
 };
 
-pub(super) struct Turn<'a>(&'a Turns);
+struct Turn<'a>(&'a Turns);
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
@@ -164,33 +187,49 @@ impl Drop for Turn<'_> {
 }
 
 impl Turns {
-    pub(super) fn wait(&self) -> Turn<'_> {
-        self.begin();
+    fn wait(&self, request: u64) -> Turn<'_> {
+        self.begin(request);
         Turn(self)
     }
 
-    fn begin(&self) {
+    fn begin(&self, request: u64) {
         let mut line = lock(&self.line);
-        let number = line.0;
-        line.0 += 1;
-        let _mine = self
+        let number = line.next;
+        line.next += 1;
+        let mut line = self
             .moved
-            .wait_while(line, |line| line.1 != number)
+            .wait_while(line, |line| line.now != number)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        line.request = request;
+        line.alive = Some(Instant::now());
     }
 
     fn end(&self) {
-        lock(&self.line).1 += 1;
+        let mut line = lock(&self.line);
+        line.now += 1;
+        line.alive = None;
         self.moved.notify_all();
     }
 
     /// Whoever has the turn lets the others go first, then goes on.
     pub(super) fn pass(&self) {
-        let (next, now) = *lock(&self.line);
-        if next - now > 1 {
+        let (request, others) = {
+            let mut line = lock(&self.line);
+            line.alive = Some(Instant::now());
+            (line.request, line.next - line.now > 1)
+        };
+        if others {
             self.end();
-            self.begin();
+            self.begin(request);
         }
+    }
+
+    /// The request that computes without a sign of life for `limit`.
+    fn hung(&self, limit: Duration) -> Option<u64> {
+        let line = lock(&self.line);
+        let alive = line.alive.filter(|alive| alive.elapsed() >= limit)?;
+        eprintln!("[engine] no progress for {:?}", alive.elapsed());
+        Some(line.request)
     }
 }
 
@@ -206,7 +245,7 @@ struct Desk {
 }
 
 /// Runs on the main thread, so losing the service ends any work at once.
-pub(super) fn serve(mut requests: UnixStream, load: Load) -> ! {
+pub(super) fn serve(mut requests: UnixStream, load: Load, hangs: Duration) -> ! {
     let replies = Arc::new(Mutex::new(requests.try_clone().expect("engine socket")));
     let desk = Arc::new(Desk {
         load,
@@ -214,11 +253,27 @@ pub(super) fn serve(mut requests: UnixStream, load: Load) -> ! {
         idle: Mutex::default(),
         streams: Mutex::default(),
     });
+    let answers = replies.clone();
+    let watch = move || {
+        loop {
+            std::thread::sleep(hangs / 10);
+            if let Some(id) = TURNS.hung(hangs) {
+                let _ = write_frame(&mut lock(&answers), &(id, Reply::Hung), &[]);
+                quit()
+            }
+        }
+    };
+    if std::thread::Builder::new().spawn(watch).is_err() {
+        quit()
+    }
     while let Ok(((id, request), audio)) = read_frame::<(u64, Request)>(&mut requests) {
         let (desk, replies) = (desk.clone(), replies.clone());
         let work = move || {
             let silent = matches!(request, Request::Close { .. });
-            let answer = || desk.answer(request, &audio).unwrap_or_else(Reply::Failed);
+            let answer = || {
+                desk.answer(id, request, &audio)
+                    .unwrap_or_else(Reply::Failed)
+            };
             // Without an answer the service would wait for a long time.
             let Ok(reply) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(answer)) else {
                 quit()
@@ -235,14 +290,14 @@ pub(super) fn serve(mut requests: UnixStream, load: Load) -> ! {
 }
 
 impl Desk {
-    fn answer(&self, request: Request, audio: &[f32]) -> Result<Reply, String> {
+    fn answer(&self, id: u64, request: Request, audio: &[f32]) -> Result<Reply, String> {
         let text = |text| {
             Reply::Text(Text {
                 text,
                 ..Text::default()
             })
         };
-        let _turn = TURNS.wait();
+        let _turn = TURNS.wait(id);
         if let Request::Load { library, model } = &request {
             let (model, device) = (self.load)(library, model)?;
             let _ = self.model.set(model);

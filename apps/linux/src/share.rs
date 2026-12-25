@@ -122,7 +122,7 @@ fn serve(settings: &SharingSettings, transcribe: Transcribe) -> std::io::Result<
             .network
             .then(|| Sha256::digest(settings.password.trim()).into()),
         transcribe,
-        slots: Arc::new(Semaphore::new(settings.at_once.max(1))),
+        slots: Arc::new(Semaphore::new(settings.at_once.clamp(1, 4))),
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

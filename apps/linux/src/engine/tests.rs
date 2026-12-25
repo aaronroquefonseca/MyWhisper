@@ -29,7 +29,13 @@ impl Session for Pretend {
             "crash" => std::process::abort(),
             "weak-card" if self.device == "gpu" => std::process::abort(),
             "steps" => {
-                for _ in 0..audio.len() {
+                for step in 0..audio.len() {
+                    // What the recording itself does to the engine.
+                    match words.first().map(String::as_str) {
+                        Some("crash") if step == 20 => std::process::abort(),
+                        Some("hang") if step == 20 => std::thread::sleep(Duration::from_secs(60)),
+                        _ => {}
+                    }
                     std::thread::sleep(Duration::from_millis(1));
                     TURNS.pass();
                 }
@@ -68,12 +74,13 @@ impl Session for Pretend {
 /// Not a test of its own: the child process of the tests below.
 #[test]
 fn pretend_worker() {
-    if std::env::var_os(PRETEND).is_none() {
+    let Some(hangs) = std::env::var(PRETEND).ok() else {
         return;
-    }
+    };
+    let hangs = Duration::from_millis(hangs.parse().unwrap());
     // SAFETY: `Worker::spawn` passes its socket as descriptor 0.
     let socket = unsafe { UnixStream::from_raw_fd(0) };
-    serve(socket, |library: &Path, model: &Path| {
+    let load = |library: &Path, model: &Path| {
         let name = model.file_name().unwrap().to_str().unwrap().to_string();
         let mut device = std::env::var("TRANSCRIBE_BACKENDS").unwrap_or_else(|_| "gpu".into());
         // This card is gone once the test says so, by adding the file.
@@ -94,18 +101,21 @@ fn pretend_worker() {
             }) as Box<dyn Model>,
             device,
         ))
-    });
+    };
+    serve(socket, load, hangs);
+}
+
+fn command(hangs: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "engine::tests::pretend_worker", "--nocapture"])
+        .env(PRETEND, hangs)
+        .stderr(Stdio::null());
+    command
 }
 
 pub(super) fn pretend() -> Engine {
-    Engine::new(|| {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command
-            .args(["--exact", "engine::tests::pretend_worker", "--nocapture"])
-            .env(PRETEND, "1")
-            .stderr(Stdio::null());
-        command
-    })
+    Engine::new(|| command("60000"))
 }
 
 fn spec(id: &'static str) -> Spec {
@@ -422,6 +432,36 @@ fn a_lost_process_does_not_lose_the_other_recordings() {
     });
     // A bug in the engine process is reported at once.
     assert!(run(engine, "panic").unwrap_err().contains("unexpectedly"));
+}
+
+#[test]
+fn only_the_recording_that_breaks_the_engine_fails() {
+    for (bad, cpu_only, error) in [
+        ("crash", true, CLOSED),
+        ("crash", false, CLOSED),
+        ("hang", false, STUCK),
+    ] {
+        let engine = &Engine::new(|| command("1000"));
+        let spec = &Spec {
+            cpu_only,
+            ..spec("steps")
+        };
+        let run = |steps: usize, word: &str| {
+            let (ticket, words) = (engine.ticket(), [word.to_string()]);
+            let text = engine.transcribe(spec, ticket, &vec![0.0; steps], "es", &words);
+            text.map(|t| t.text)
+        };
+        run(1, "").unwrap();
+        std::thread::scope(|scope| {
+            let broken = scope.spawn(|| run(200, bad));
+            // Longer than the limit, also because they wait for each other.
+            let fine: Vec<_> = (0..3).map(|_| scope.spawn(|| run(500, "ok"))).collect();
+            assert_eq!(broken.join().unwrap(), Err(error.to_string()));
+            for fine in fine {
+                assert_eq!(fine.join().unwrap().unwrap(), "steps 500 es ok");
+            }
+        });
+    }
 }
 
 #[test]
