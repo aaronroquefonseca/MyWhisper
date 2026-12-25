@@ -115,6 +115,8 @@ pub(crate) fn backend_text(text: &'static str) -> &'static str {
         "Multilingual Parakeet fine-tune (CC-BY-SA-4.0)" => "backend.caption.12",
         "LLM-based multilingual ASR, 30 languages + dialects" => "backend.caption.26",
         "Lightweight LLM-based ASR, 30 languages + dialects" => "backend.caption.27",
+        "Fast, for most computers" => "backend.caption.28",
+        "More careful, needs about 3 GB of graphics memory" => "backend.caption.29",
         _ => return text,
     };
     tr(tag)
@@ -453,9 +455,16 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Sent as a Bearer token (reverse-proxy setups). Empty means no token.",
             "Se envía como token Bearer (proxies inversos). Vacío significa sin token.",
         ),
-        "lm.local.note" => (
-            "Local self-managed engines are not implemented yet — use Ollama.",
-            "Los motores locales autogestionados aún no están implementados: usa Ollama.",
+        "cleaner.pack" => ("Text cleanup engine", "Motor de limpieza de texto"),
+        "cleaner.pack.about" => (
+            "Runs language models on this computer · 30 MB",
+            "Ejecuta los modelos de lenguaje en este ordenador · 30 MB",
+        ),
+        "cleaner.ready" => ("{model} ready", "{model} listo"),
+        "cleaner.busy" => ("Cleaning up with {model}…", "Limpiando con {model}…"),
+        "cleaner.off" => (
+            "Turn on text cleanup first.",
+            "Activa antes la limpieza de texto.",
         ),
         "lm.list.empty" => (
             "No language models configured. Add one to get started.",
@@ -602,10 +611,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "opt.selfhosted" => ("Your own server", "Servidor propio"),
         "opt.ollama" => ("Ollama", "Ollama"),
         "opt.localmodel" => ("Local model", "Modelo local"),
-        "opt.localmodel.unavailable" => (
-            "Managed local model (unavailable)",
-            "Modelo local gestionado (no disponible)",
-        ),
         "opt.disabled" => ("Disabled", "Desactivado"),
         "opt.forever" => ("Forever", "Para siempre"),
         "opt.never" => ("Never", "Nunca"),
@@ -937,10 +942,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Dictation doesn't support this provider.",
             "El dictado no admite este proveedor.",
         ),
-        "provider_test.local_na" => (
-            "Local engines can't be tested yet — use Ollama.",
-            "Los motores locales aún no se pueden probar: usa Ollama.",
-        ),
         "provider_test.installed" => (
             "{model} is installed and ready.",
             "{model} está instalado y listo.",
@@ -1071,6 +1072,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "cleanup.needstest" => (
             "Test a model before turning this on.",
             "Prueba un modelo antes de activar la limpieza de texto.",
+        ),
+        "cleanup.ownhint" => (
+            "Runs on this computer. The model is downloaded once.",
+            "Funciona en este ordenador. El modelo se descarga una sola vez.",
         ),
         "action.undo" => ("Undo", "Deshacer"),
         "feedback.undofailed" => (
@@ -1264,6 +1269,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "confirm.download.body" => (
             "You will need to download it again to use it. Your settings and dictation history will be kept.",
             "Tendrás que volver a descargarlo para usarlo. Se conservarán tus ajustes y tu historial de dictados.",
+        ),
+        "backend.caption.28" => (
+            "Fast, for most computers",
+            "Rápido, para la mayoría de los ordenadores",
+        ),
+        "backend.caption.29" => (
+            "More careful, needs about 3 GB of graphics memory",
+            "Más cuidadoso, necesita unos 3 GB de memoria gráfica",
         ),
         "backend.caption.0" => ("Fastest, lower quality", "Máxima velocidad, menor calidad"),
         "backend.caption.1" => ("Good balance", "Buen equilibrio"),

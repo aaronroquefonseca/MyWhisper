@@ -3162,7 +3162,7 @@ EDIT ACTIVELY, BUT LOCALLY:
 - Prefer the smallest correction that restores the intended meaning. Do not paraphrase otherwise coherent text, embellish, summarize, change tone, or replace the speaker's word choices just to sound more polished.
 - Remove meaningless hesitations, stutters, abandoned starts, and accidental repetitions. Preserve meaningful discourse words such as "well", "actually", "mira", and "vale" when they function as part of the speaker's voice.
 - When the speaker clearly corrects themselves ("no, I meant", "perdón", "wait, Thursday"), keep the final corrected wording and discard the abandoned version. Don't leave both alternatives.
-- Keep the original language or language mix, including English/Spanish code-switching. Preserve technical vocabulary, jargon, proper nouns, APIs, and identifiers; fix only unambiguous spelling or casing errors.
+- Keep the original language or language mix, including English/Spanish code-switching. Never translate: an English phrase inside a Spanish sentence stays in English, and the other way round. Preserve technical vocabulary, jargon, proper nouns, APIs, and identifiers; fix only unambiguous spelling or casing errors.
 - Convert spoken punctuation and layout commands ("period", "punto", "new line", "nueva línea") into formatting when clearly dictated as commands. Use bullets or lists only when naturally called for.
 - Use conventional notation for unambiguous dates, times, amounts, and currencies ("three hundred dollars" -> "$300"). Do NOT add information the speaker never specified: "a las nueve" does not mean "9:00 AM".
 - If a passage is already correct, leave its wording intact. If a passage is clearly broken, do not leave it broken merely to minimize editing.
@@ -3219,6 +3219,70 @@ fn post_process(
     cleanup_once(raw, lm, words, None).unwrap_or_else(|| raw.to_string())
 }
 
+/// What a model that cleans up is told: the prompt and the dictionary.
+pub fn cleanup_system(lm: &crate::settings::LanguageModelSettings, words: &[String]) -> String {
+    let prompt = effective_prompt(&lm.cleanup_prompt);
+    match dictionary_suffix(words) {
+        Some(suffix) => format!("{prompt}\n\n{suffix}"),
+        None => prompt.to_string(),
+    }
+}
+
+/// How to run the downloaded text cleanup model `id` on this computer.
+fn cleanup_spec(id: &str, cpu_only: bool, data_dir: &Path) -> Option<engine::Spec> {
+    let model = stt::find_cleanup_model(id)?;
+    let ready = stt::cleanup_engine_installed(data_dir) && stt::is_installed(data_dir, model);
+    ready.then(|| engine::Spec {
+        id: model.id,
+        library: stt::cleanup_engine_dir(data_dir),
+        model: stt::model_dir(data_dir, model).join(model.files[0].name),
+        cpu_only,
+    })
+}
+
+/// The first local model that could clean up now, and whether it is the
+/// first one to be asked. `None` while text cleanup is off.
+pub fn cleanup_target(
+    lm: &crate::settings::LanguageModelSettings,
+    data_dir: &Path,
+) -> Option<(engine::Spec, bool)> {
+    if !lm.cleanup_enabled {
+        return None;
+    }
+    lm.chain().iter().enumerate().find_map(|(place, entry)| {
+        let local = entry.kind == crate::settings::LlmKind::Local;
+        let spec = local.then(|| cleanup_spec(&entry.model, lm.local_cpu_only, data_dir))??;
+        Some((spec, place == 0))
+    })
+}
+
+/// Load the model that will clean up while the user speaks. After the
+/// speech model, so that one gets the graphics card if both don't fit.
+pub fn prepare_cleanup(
+    settings: &crate::settings::AppSettings,
+    data_dir: &Path,
+    press: PressTicket,
+) {
+    let lm = &settings.language_models;
+    let Some((spec, true)) = cleanup_target(lm, data_dir) else {
+        return;
+    };
+    let cleaner = crate::cleaner::cleaner();
+    let (system, ticket) = (
+        cleanup_system(lm, &settings.dictionary.words),
+        cleaner.ticket(),
+    );
+    let (stt, data_dir) = (settings.stt.clone(), data_dir.to_path_buf());
+    // Both report their own errors, and the transcript loads them too.
+    let _ = crate::runtime::submit("cleanup-warmup", move || {
+        let _ = cleaner.prepare(&spec, ticket, &system, || {
+            if let Some((speech, true)) = engine_target(&stt, &data_dir) {
+                let _ = engine().start(&speech, press.engine);
+            }
+        });
+    });
+}
+
 /// One successful cleanup run, or `None` when cleanup is disabled,
 /// has no enabled options, or the whole chain fails. `extra_system`
 /// appends a section to the system prompt (used for the snippet
@@ -3237,16 +3301,13 @@ fn cleanup_once(
         eprintln!("[llm] cleanup on but no enabled options; passthrough");
         return None;
     }
-    let mut system = match dictionary_suffix(words) {
-        Some(suffix) => format!("{}\n\n{suffix}", effective_prompt(&lm.cleanup_prompt)),
-        None => effective_prompt(&lm.cleanup_prompt).to_string(),
-    };
+    let mut system = cleanup_system(lm, words);
     if let Some(extra) = extra_system {
         system.push_str("\n\n");
         system.push_str(extra);
     }
     for entry in chain {
-        match llm_cleanup(entry, &system, text) {
+        match llm_cleanup(entry, lm.local_cpu_only, &system, text) {
             Ok(cleaned) if !cleaned.trim().is_empty() => {
                 eprintln!("[llm] cleaned via {}", entry.name);
                 return Some(cleaned.trim().to_string());
@@ -3259,17 +3320,25 @@ fn cleanup_once(
     None
 }
 
-/// One cleanup call against a configured entry. Local kind has no
-/// engine: always an error (skipped by the runner).
+/// One cleanup call against a configured entry. `cpu_only` is for models
+/// on this computer.
 fn llm_cleanup(
     entry: &crate::settings::LlmEntry,
+    cpu_only: bool,
     system: &str,
     raw: &str,
 ) -> Result<String, String> {
     use crate::settings::{CloudLlm, LlmKind};
     let user = format!("<transcript>{raw}</transcript>");
     match entry.kind {
-        LlmKind::Local => Err("local engines not implemented".to_string()),
+        LlmKind::Local => {
+            let cleaner = crate::cleaner::cleaner();
+            let ticket = cleaner.ticket();
+            let paths = crate::paths::AppPaths::create().map_err(|e| e.to_string())?;
+            let spec = cleanup_spec(&entry.model, cpu_only, &paths.data_dir)
+                .ok_or("the model is not downloaded")?;
+            cleaner.clean(&spec, ticket, system, &user)
+        }
         LlmKind::Ollama => {
             // Sampling mirrors OpenWhispr's local bridge: pinned
             // temp 0 plus top_p/top_k/repeat_penalty. The penalty is

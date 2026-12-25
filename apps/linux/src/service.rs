@@ -368,9 +368,10 @@ pub fn spawn_hotkey_watcher(
     });
 }
 
-/// Keep the speech engine in line with the settings: load the chosen
-/// model ahead of time, replace it when the choice changes and unload it
-/// when it is idle. Never during a recording; the next poll does it then.
+/// Keep the speech engine and the text cleanup engine in line with the
+/// settings: load the chosen models ahead of time, replace them when the
+/// choice changes and unload them when they are idle. Never during a
+/// recording; the next poll does it then.
 ///
 /// Engine owner only: call from the service.
 pub fn spawn_engine_watcher(db_path: PathBuf) {
@@ -382,19 +383,32 @@ pub fn spawn_engine_watcher(db_path: PathBuf) {
             if let Ok(store) = Store::open(&db_path)
                 && !crate::transcribe::inference_active()
             {
-                let stt = store.load_settings().stt;
-                let target = crate::transcribe::engine_target(&stt, &data_dir);
+                let settings = store.load_settings();
+                let stt = &settings.stt;
+                let target = crate::transcribe::engine_target(stt, &data_dir);
                 let first = target.as_ref().is_some_and(|(_, first)| *first);
                 let keep_warm = crate::transcribe::keep_warm_timeout(&stt.keep_warm);
-                let idle = if first {
-                    keep_warm
-                } else {
-                    Some(keep_warm.map_or(FALLBACK_IDLE, |limit| limit.min(FALLBACK_IDLE)))
+                let idle = |first: bool| {
+                    if first {
+                        keep_warm
+                    } else {
+                        Some(keep_warm.map_or(FALLBACK_IDLE, |limit| limit.min(FALLBACK_IDLE)))
+                    }
                 };
                 crate::engine::engine().tidy(
                     target.as_ref().map(|(spec, _)| spec),
                     first && stt.auto_start_server,
-                    idle,
+                    idle(first),
+                );
+                // Second, so the speech model gets the graphics card first.
+                let lm = &settings.language_models;
+                let target = crate::transcribe::cleanup_target(lm, &data_dir);
+                let first = target.as_ref().is_some_and(|(_, first)| *first);
+                crate::cleaner::cleaner().tidy(
+                    target.as_ref().map(|(spec, _)| spec),
+                    first && stt.auto_start_server,
+                    idle(first),
+                    &crate::transcribe::cleanup_system(lm, &settings.dictionary.words),
                 );
             }
             std::thread::sleep(Duration::from_secs(2));
@@ -416,6 +430,24 @@ pub fn start_engine(ticket: u64) {
         });
     if let Err(e) = loaded {
         eprintln!("[engine] start: {e}");
+    }
+}
+
+/// Load the chosen text cleanup model now (its Start button).
+pub fn start_cleaner(ticket: u64) {
+    let loaded = crate::paths::AppPaths::create()
+        .map_err(|e| e.to_string())
+        .and_then(|paths| {
+            let store = Store::open(&paths.db_file()).map_err(|e| e.to_string())?;
+            let settings = store.load_settings();
+            let lm = &settings.language_models;
+            let (spec, _) = crate::transcribe::cleanup_target(lm, &paths.data_dir)
+                .ok_or("no text cleanup model is ready to run")?;
+            let system = crate::transcribe::cleanup_system(lm, &settings.dictionary.words);
+            crate::cleaner::cleaner().prepare(&spec, ticket, &system, || {})
+        });
+    if let Err(e) = loaded {
+        eprintln!("[cleanup] start: {e}");
     }
 }
 
@@ -595,7 +627,12 @@ mod tests {
             mdns: None,
             listener: Some(serve),
         });
-        TcpListener::bind(("127.0.0.1", port)).expect("port still held after stop");
+        // Another test that starts a process can hold a copy for a moment.
+        let free = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            TcpListener::bind(("127.0.0.1", port)).is_ok()
+        });
+        assert!(free, "port still held after stop");
         std::fs::remove_file(&db).ok();
     }
 }

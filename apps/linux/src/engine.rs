@@ -156,7 +156,7 @@ pub(crate) fn write_status(path: &Path, json: &[u8]) {
     let _ = std::fs::write(&fresh, json).and_then(|()| std::fs::rename(&fresh, path));
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

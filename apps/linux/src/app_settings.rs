@@ -342,7 +342,6 @@ fn blocker_text(blocker: crate::provider_test::Blocker) -> &'static str {
         Blocker::NeedKey => tr("provider_test.need_key"),
         Blocker::NeedsStreaming => tr("provider_test.needs_streaming"),
         Blocker::Unsupported => tr("provider_test.unsupported"),
-        Blocker::LocalUnavailable => tr("provider_test.local_na"),
     }
 }
 
@@ -472,8 +471,7 @@ impl LmDraft {
     fn entry(&self) -> Option<crate::settings::LlmEntry> {
         use crate::settings::{LlmEntry, LlmKind};
         let kind = match self.kind_dd.upgrade()?.selected() {
-            1 => LlmKind::Local,
-            2 => LlmKind::Cloud,
+            1 => LlmKind::Cloud,
             _ => LlmKind::Ollama,
         };
         let cloud = kind == LlmKind::Cloud;
@@ -1915,148 +1913,245 @@ fn fill_stt_models(
         (false, true) => tr("stt.models.nostream"),
         (false, false) => tr("stt.models.neither"),
     };
-    let dim = |text: &str| {
-        let label = Label::new(Some(text));
-        label.add_css_class("dim");
-        label.set_xalign(0.0);
-        label.set_wrap(true);
-        label
-    };
     // Said once when it is the same for all of them.
     let shared = entries.windows(2).all(|m| ability(&m[0]) == ability(&m[1]));
     if shared && let Some(m) = entries.first() {
-        container.append(&dim(ability(m)));
+        container.append(&dim_label(ability(m)));
     }
-    let sizes = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
-    let ends = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
+    let group = || gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
+    let columns = (group(), group());
 
     for m in &entries {
-        let card = GtkBox::new(Orientation::Horizontal, 16);
-        card.add_css_class("setting-row");
-        // The name ties the row to its model for progress updates.
-        card.set_widget_name(m.id);
-        let info = GtkBox::new(Orientation::Vertical, 2);
-        info.set_hexpand(true);
-        let title = format!("{}{}", m.name, if m.recommended { " ★" } else { "" });
-        let name = Label::new(Some(&title));
-        name.add_css_class("row-label");
-        name.set_xalign(0.0);
-        name.set_wrap(true);
-        let description = crate::i18n::backend_text(m.description);
-        if compact {
-            info.append(&name);
-            info.append(&dim(&format!("{description} · {}", m.size_label)));
-        } else {
-            name.set_width_request(170);
-            name.set_max_width_chars(20);
-            card.append(&name);
-            info.set_valign(gtk4::Align::Center);
-            info.append(&dim(description));
-        }
-        if !shared {
-            info.append(&dim(ability(m)));
-        }
-        card.append(&info);
-        if !compact {
-            let size = dim(m.size_label);
-            sizes.add_widget(&size);
-            card.append(&size);
-        }
-        let end = GtkBox::new(Orientation::Horizontal, 16);
-        end.add_css_class("link-buttons");
-        ends.add_widget(&end);
-        card.append(&end);
-
-        if let Some(dl) = stt::download_state(m.id) {
-            let col = GtkBox::new(Orientation::Vertical, 4);
-            match &dl.phase {
-                stt::DlPhase::Failed(e) => {
-                    fill_failed_download(&col, state, m.id, e, stt::start_download);
-                }
-                _ => {
-                    let bar = gtk4::ProgressBar::new();
-                    set_bar_state(&bar, &dl);
-                    col.append(&bar);
-                    let cancel = Button::with_label(tr("action.cancel"));
-                    {
-                        let id = m.id;
-                        cancel.connect_clicked(move |_| stt::cancel_download(id));
-                    }
-                    col.append(&cancel);
-                }
-            }
-            end.append(&col);
-        } else if stt::is_installed(&data_dir, m) {
-            if vendor_in_use && selected == m.id {
-                let using = Label::new(Some(&format!("✓ {}", tr("action.using"))));
-                using.add_css_class("cap-ok");
-                end.append(&using);
-            } else {
-                let use_btn = Button::with_label(tr("action.use"));
+        let in_use = vendor_in_use && selected == m.id;
+        let use_it = {
+            let state = state.clone();
+            let id = m.id.to_string();
+            let refresh_holder = refresh_holder.clone();
+            move || {
                 {
-                    let state = state.clone();
-                    let id = m.id.to_string();
-                    let refresh_holder = refresh_holder.clone();
-                    use_btn.connect_clicked(move |_| {
-                        {
-                            let mut s = state.settings.borrow_mut();
-                            s.stt.local_provider = vendor;
-                            match vendor {
-                                LocalSttProvider::Nvidia => {
-                                    s.stt.parakeet_model = id.clone();
-                                }
-                                LocalSttProvider::Qwen => {
-                                    s.stt.qwen_model = id.clone();
-                                }
-                                LocalSttProvider::OpenAi => {
-                                    s.stt.whisper_model = id.clone();
-                                }
-                                // One model each: the vendor says it all.
-                                LocalSttProvider::Oruk
-                                | LocalSttProvider::Cohere
-                                | LocalSttProvider::Whistle => {}
-                            }
+                    let mut s = state.settings.borrow_mut();
+                    s.stt.local_provider = vendor;
+                    match vendor {
+                        LocalSttProvider::Nvidia => {
+                            s.stt.parakeet_model = id.clone();
                         }
-                        persist_prefs(state.clone())();
-                        // The language list follows the model in use.
-                        if let Some(refresh) = refresh_holder.borrow().as_ref() {
-                            refresh();
+                        LocalSttProvider::Qwen => {
+                            s.stt.qwen_model = id.clone();
                         }
-                    });
-                }
-                end.append(&use_btn);
-            }
-            end.append(&model_delete_button(state, m.id));
-        } else {
-            let dl_btn = Button::with_label(tr("action.download"));
-            {
-                let state = state.clone();
-                let id = m.id;
-                dl_btn.connect_clicked(move |_| {
-                    let data_dir = state
-                        .db_path
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_default();
-                    // A model is no use without the program that runs it.
-                    let pack = Pack::for_vendor(vendor);
-                    if !(pack.installed)(&data_dir) && stt::download_state(pack.id).is_none() {
-                        (pack.start)(data_dir.clone());
+                        LocalSttProvider::OpenAi => {
+                            s.stt.whisper_model = id.clone();
+                        }
+                        // One model each: the vendor says it all.
+                        LocalSttProvider::Oruk
+                        | LocalSttProvider::Cohere
+                        | LocalSttProvider::Whistle => {}
                     }
-                    stt::start_download(data_dir, id);
-                });
+                }
+                persist_prefs(state.clone())();
+                // The language list follows the model in use.
+                if let Some(refresh) = refresh_holder.borrow().as_ref() {
+                    refresh();
+                }
             }
-            end.append(&dl_btn);
-            append_remove_incomplete(&end, state, m.id);
+        };
+        let note = (!shared).then(|| ability(m));
+        let pack = Pack::for_vendor(vendor);
+        container.append(&model_card(
+            state,
+            m,
+            note,
+            compact,
+            &columns,
+            (!in_use).then_some(use_it),
+            pack,
+        ));
+    }
+}
+
+fn dim_label(text: &str) -> Label {
+    let label = Label::new(Some(text));
+    label.add_css_class("dim");
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label
+}
+
+/// One downloadable model. `columns` line up the sizes and the buttons of a
+/// list; `use_it` chooses the model, `None` when it is in use; `pack` is
+/// the program that runs it.
+fn model_card(
+    state: &Rc<AppState>,
+    m: &crate::stt::ModelEntry,
+    note: Option<&str>,
+    compact: bool,
+    columns: &(gtk4::SizeGroup, gtk4::SizeGroup),
+    use_it: Option<impl Fn() + 'static>,
+    pack: &'static Pack,
+) -> GtkBox {
+    use crate::stt;
+    let card = GtkBox::new(Orientation::Horizontal, 16);
+    card.add_css_class("setting-row");
+    // The name ties the row to its model for progress updates.
+    card.set_widget_name(m.id);
+    let info = GtkBox::new(Orientation::Vertical, 2);
+    info.set_hexpand(true);
+    let title = format!("{}{}", m.name, if m.recommended { " ★" } else { "" });
+    let name = Label::new(Some(&title));
+    name.add_css_class("row-label");
+    name.set_xalign(0.0);
+    name.set_wrap(true);
+    let description = crate::i18n::backend_text(m.description);
+    if compact {
+        info.append(&name);
+        info.append(&dim_label(&format!("{description} · {}", m.size_label)));
+    } else {
+        name.set_width_request(170);
+        name.set_max_width_chars(20);
+        card.append(&name);
+        info.set_valign(gtk4::Align::Center);
+        info.append(&dim_label(description));
+    }
+    if let Some(note) = note {
+        info.append(&dim_label(note));
+    }
+    card.append(&info);
+    if !compact {
+        let size = dim_label(m.size_label);
+        columns.0.add_widget(&size);
+        card.append(&size);
+    }
+    let end = GtkBox::new(Orientation::Horizontal, 16);
+    end.add_css_class("link-buttons");
+    columns.1.add_widget(&end);
+    card.append(&end);
+
+    if let Some(dl) = stt::download_state(m.id) {
+        let col = GtkBox::new(Orientation::Vertical, 4);
+        match &dl.phase {
+            stt::DlPhase::Failed(e) => {
+                fill_failed_download(&col, state, m.id, e, stt::start_download);
+            }
+            _ => {
+                let bar = gtk4::ProgressBar::new();
+                set_bar_state(&bar, &dl);
+                col.append(&bar);
+                let cancel = Button::with_label(tr("action.cancel"));
+                {
+                    let id = m.id;
+                    cancel.connect_clicked(move |_| stt::cancel_download(id));
+                }
+                col.append(&cancel);
+            }
         }
-        // As wide as the widest, with the buttons at the end.
-        end.set_hexpand(false);
-        if let Some(first) = end.first_child() {
-            first.set_hexpand(true);
-            first.set_halign(gtk4::Align::End);
+        end.append(&col);
+    } else if stt::is_installed(&data_dir(state), m) {
+        if let Some(use_it) = use_it {
+            let use_btn = Button::with_label(tr("action.use"));
+            use_btn.connect_clicked(move |_| use_it());
+            end.append(&use_btn);
+        } else {
+            let using = Label::new(Some(&format!("✓ {}", tr("action.using"))));
+            using.add_css_class("cap-ok");
+            end.append(&using);
         }
-        center_controls(&card);
-        container.append(&card);
+        end.append(&model_delete_button(state, m.id));
+    } else {
+        let dl_btn = Button::with_label(tr("action.download"));
+        {
+            let state = state.clone();
+            let id = m.id;
+            dl_btn.connect_clicked(move |_| {
+                let data_dir = data_dir(&state);
+                // A model is no use without the program that runs it.
+                if !(pack.installed)(&data_dir) && stt::download_state(pack.id).is_none() {
+                    (pack.start)(data_dir.clone());
+                }
+                stt::start_download(data_dir, id);
+            });
+        }
+        end.append(&dl_btn);
+        append_remove_incomplete(&end, state, m.id);
+    }
+    // As wide as the widest, with the buttons at the end.
+    end.set_hexpand(false);
+    if let Some(first) = end.first_child() {
+        first.set_hexpand(true);
+        first.set_halign(gtk4::Align::End);
+    }
+    center_controls(&card);
+    card
+}
+
+/// The models that clean up text, for the list `container`. With `missing`,
+/// only the chosen one, and only while it is not downloaded. `chosen` runs
+/// after another model was chosen.
+fn fill_cleanup_models(
+    container: &GtkBox,
+    state: &Rc<AppState>,
+    missing: bool,
+    chosen: &Rc<dyn Fn()>,
+) {
+    use crate::settings::{LlmEntry, LlmKind};
+    use crate::stt;
+    let dir = data_dir(state);
+    let (used, on) = {
+        let lm = &state.settings.borrow().language_models;
+        let first = lm.chain().first().map(|entry| (*entry).clone());
+        let local = first.filter(|entry| entry.kind == LlmKind::Local);
+        (local.map(|entry| entry.model), lm.cleanup_enabled)
+    };
+    let shown: Vec<&'static stt::ModelEntry> = stt::CLEANUP_MODELS
+        .iter()
+        .filter(|m| {
+            let chosen = used.as_deref() == Some(m.id);
+            !missing || (on && chosen && !stt::is_installed(&dir, m))
+        })
+        .collect();
+    let states: Vec<_> = shown
+        .iter()
+        .map(|m| {
+            let phase = stt::download_state(m.id).map(|d| d.phase);
+            let left = stt::has_incomplete(&dir, m.id);
+            (m.id, stt::is_installed(&dir, m), left, phase)
+        })
+        .collect();
+    let sig = format!("{used:?} {states:?}");
+    if container.widget_name() == sig {
+        update_progress(container);
+        return;
+    }
+    container.set_widget_name(&sig);
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+    container.set_visible(!shown.is_empty());
+    let group = || gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
+    let columns = (group(), group());
+    for m in shown {
+        let use_it = {
+            let (state, chosen) = (state.clone(), chosen.clone());
+            move || {
+                {
+                    let entries = &mut state.settings.borrow_mut().language_models.entries;
+                    entries.retain(|entry| entry.kind != LlmKind::Local);
+                    let mut entry = LlmEntry::local(m.id);
+                    entry.id = "lm-local".to_string();
+                    entries.insert(0, entry);
+                }
+                persist_prefs(state.clone())();
+                chosen();
+            }
+        };
+        let in_use = used.as_deref() == Some(m.id);
+        container.append(&model_card(
+            state,
+            m,
+            None,
+            false,
+            &columns,
+            (!in_use).then_some(use_it),
+            CLEANUP_PACK,
+        ));
     }
 }
 
@@ -2189,6 +2284,13 @@ const ENGINE_PACK: &Pack = &Pack {
     delete: crate::stt::delete_engine,
 };
 
+const CLEANUP_PACK: &Pack = &Pack {
+    id: crate::stt::CLEANUP_PACK_ID,
+    installed: crate::stt::cleanup_engine_installed,
+    start: crate::stt::start_cleanup_engine_download,
+    delete: crate::stt::delete_cleanup_engine,
+};
+
 /// Whistle brings its own.
 const NEEDLE_PACK: &Pack = &Pack {
     id: crate::stt::NEEDLE_ENGINE_ID,
@@ -2293,13 +2395,43 @@ fn append_old_files_row(rows: &GtkBox, state: &Rc<AppState>) {
     });
 }
 
-/// What the speech engine is doing, as the service last reported it.
-fn engine_status(state: &AppState) -> Option<crate::engine::Status> {
+/// What an engine is doing, as the service last reported it in `file`.
+fn status_in(state: &AppState, file: &str) -> Option<crate::engine::Status> {
     if !state.service_alive.get() {
         return None;
     }
     let dir = crate::paths::AppPaths::create().ok()?.state_dir;
-    serde_json::from_slice(&std::fs::read(dir.join(crate::engine::STATUS_FILE)).ok()?).ok()
+    serde_json::from_slice(&std::fs::read(dir.join(file)).ok()?).ok()
+}
+
+fn engine_status(state: &AppState) -> Option<crate::engine::Status> {
+    status_in(state, crate::engine::STATUS_FILE)
+}
+
+/// Like [`engine_line`], for the text cleanup engine.
+fn cleaner_line(status: Option<&crate::engine::Status>) -> String {
+    use crate::engine::Phase;
+    let Some(crate::engine::Status {
+        phase,
+        model,
+        device,
+    }) = status
+    else {
+        return tr("home.svc.off").to_string();
+    };
+    let id = model.as_deref().unwrap_or_default();
+    let name = crate::stt::find_cleanup_model(id).map_or("", |m| m.name);
+    let model = [("model", name)];
+    match phase {
+        // Only named after the graphics card failed.
+        Phase::Ready if device.is_some() => {
+            let args = [("model", name), ("device", tr("engine.on.cpu"))];
+            trf("engine.ready", &args)
+        }
+        Phase::Ready => trf("cleaner.ready", &model),
+        Phase::Busy => trf("cleaner.busy", &model),
+        _ => engine_line(status),
+    }
 }
 
 fn engine_line(status: Option<&crate::engine::Status>) -> String {
@@ -2743,11 +2875,104 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
     }
 }
 
+/// A program that runs models: download it, or delete it.
+fn append_pack_row(
+    rows: &GtkBox,
+    state: &Rc<AppState>,
+    pack: &'static Pack,
+    title: &str,
+    about: &str,
+) -> GtkBox {
+    let line = GtkBox::new(Orientation::Horizontal, 12);
+    line.add_css_class("setting-row");
+    let info = GtkBox::new(Orientation::Vertical, 2);
+    info.set_hexpand(true);
+    let name = Label::new(Some(title));
+    name.add_css_class("row-label");
+    name.set_xalign(0.0);
+    info.append(&name);
+    info.append(&dim_label(about));
+    line.append(&info);
+    let action = GtkBox::new(Orientation::Horizontal, 12);
+    line.append(&action);
+    center_controls(&line);
+    rows.append(&line);
+    refresh_pack_action(&action, state, pack);
+    let state = state.clone();
+    let action = action.downgrade();
+    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        let Some(action) = action.upgrade() else {
+            return gtk4::glib::ControlFlow::Break;
+        };
+        refresh_pack_action(&action, &state, pack);
+        gtk4::glib::ControlFlow::Continue
+    });
+    line
+}
+
+/// What an engine is doing, with Stop and Start, which send these commands
+/// to the service. See [`refresh_engine_widgets`].
+fn append_status_row(
+    rows: &GtkBox,
+    stop: &'static str,
+    start: &'static str,
+) -> (Label, Button, Button) {
+    let (line, _) = row(tr("engine.status"));
+    let status = Label::new(None);
+    status.set_xalign(0.0);
+    status.set_wrap(true);
+    status.set_hexpand(true);
+    line.append(&status);
+    let button = |label: &str, action: &'static str| {
+        let button = Button::with_label(tr(label));
+        button.connect_clicked(move |_| {
+            if let Err(e) = crate::hotkey::command::send(action) {
+                eprintln!("[engine] {action}: {e}");
+                super::app::notify(tr("home.svc.off"));
+            }
+        });
+        button
+    };
+    let (stop, start) = (button("action.stop", stop), button("action.start", start));
+    row_actions(&line, &[stop.upcast_ref(), start.upcast_ref()]);
+    rows.append(&line);
+    (status, stop, start)
+}
+
+/// Where an engine may run its model.
+fn append_device_row(
+    rows: &GtkBox,
+    state: &Rc<AppState>,
+    cpu_only: fn(&mut crate::settings::AppSettings) -> &mut bool,
+) {
+    let (line, _) = row(tr("engine.device"));
+    let device = DropDown::new(
+        Some(StringList::new(&[
+            tr("engine.device.auto"),
+            tr("engine.device.cpu"),
+        ])),
+        None::<gtk4::Expression>,
+    );
+    device.set_selected((*cpu_only(&mut state.settings.borrow_mut())).into());
+    let state = state.clone();
+    device.connect_selected_notify(move |d| {
+        *cpu_only(&mut state.settings.borrow_mut()) = d.selected() == 1;
+        persist_prefs(state.clone())();
+    });
+    line.append(&device);
+    rows.append(&line);
+}
+
 /// Status text, and Start or Stop, whichever makes sense now.
-fn refresh_engine_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, start: &Button) {
+fn refresh_engine_widgets(
+    state: &Rc<AppState>,
+    (status, stop, start): (&Label, &Button, &Button),
+    now: Option<crate::engine::Status>,
+    line: &str,
+    runnable: bool,
+) {
     use crate::engine::Phase;
-    let now = engine_status(state);
-    status.set_text(&engine_line(now.as_ref()));
+    status.set_text(line);
     status.set_tooltip_text(match now.as_ref().map(|status| &status.phase) {
         Some(Phase::Failed(error)) => Some(error),
         _ => None,
@@ -2757,8 +2982,6 @@ fn refresh_engine_widgets(state: &Rc<AppState>, status: &Label, stop: &Button, s
     stop.set_visible(!off);
     stop.set_sensitive(phase != Phase::Stopping);
     start.set_visible(off);
-    let runnable =
-        crate::transcribe::engine_target(&state.settings.borrow().stt, &data_dir(state)).is_some();
     start.set_sensitive(runnable && state.service_alive.get());
     start.set_tooltip_text((!runnable).then(|| tr("engine.needs")));
 }
@@ -3508,37 +3731,7 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     // ---- The speech engine: the program that runs local models ----
     let (card, rows) = group(tr("group.speechengine"));
     // One row per program; the maker on screen decides which one shows.
-    let pack_row = |pack: &'static Pack, title: &str, about: &str| {
-        let line = GtkBox::new(Orientation::Horizontal, 12);
-        line.add_css_class("setting-row");
-        let info = GtkBox::new(Orientation::Vertical, 2);
-        info.set_hexpand(true);
-        let name = Label::new(Some(title));
-        name.add_css_class("row-label");
-        name.set_xalign(0.0);
-        info.append(&name);
-        let about = Label::new(Some(about));
-        about.add_css_class("dim");
-        about.set_xalign(0.0);
-        about.set_wrap(true);
-        info.append(&about);
-        line.append(&info);
-        let action = GtkBox::new(Orientation::Horizontal, 12);
-        line.append(&action);
-        center_controls(&line);
-        rows.append(&line);
-        refresh_pack_action(&action, state, pack);
-        let state = state.clone();
-        let action = action.downgrade();
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            let Some(action) = action.upgrade() else {
-                return gtk4::glib::ControlFlow::Break;
-            };
-            refresh_pack_action(&action, &state, pack);
-            gtk4::glib::ControlFlow::Continue
-        });
-        line
-    };
+    let pack_row = |pack, title, about| append_pack_row(&rows, state, pack, title, about);
     let engine_row = pack_row(ENGINE_PACK, tr("engine.pack"), tr("engine.pack.about"));
     let needle_row = pack_row(
         NEEDLE_PACK,
@@ -3549,49 +3742,9 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let engine_rows = GtkBox::new(Orientation::Vertical, 0);
     engine_rows.add_css_class("settings-rows");
     rows.append(&engine_rows);
-    let (engine_label, engine_stop, engine_start) = {
-        let (b, _) = row(tr("engine.status"));
-        let status = Label::new(None);
-        status.set_xalign(0.0);
-        status.set_wrap(true);
-        status.set_hexpand(true);
-        b.append(&status);
-        let button = |label: &str, action: &'static str| {
-            let button = Button::with_label(tr(label));
-            button.connect_clicked(move |_| {
-                if let Err(e) = crate::hotkey::command::send(action) {
-                    eprintln!("[engine] {action}: {e}");
-                    super::app::notify(tr("home.svc.off"));
-                }
-            });
-            button
-        };
-        let stop = button("action.stop", "engine-stop");
-        let start = button("action.start", "engine-start");
-        row_actions(&b, &[stop.upcast_ref(), start.upcast_ref()]);
-        engine_rows.append(&b);
-        (status, stop, start)
-    };
-    {
-        let (b, _) = row(tr("engine.device"));
-        let device = DropDown::new(
-            Some(StringList::new(&[
-                tr("engine.device.auto"),
-                tr("engine.device.cpu"),
-            ])),
-            None::<gtk4::Expression>,
-        );
-        device.set_selected(state.settings.borrow().stt.engine_cpu_only.into());
-        {
-            let state = state.clone();
-            device.connect_selected_notify(move |d| {
-                state.settings.borrow_mut().stt.engine_cpu_only = d.selected() == 1;
-                persist_prefs(state.clone())();
-            });
-        }
-        b.append(&device);
-        engine_rows.append(&b);
-    }
+    let (engine_label, engine_stop, engine_start) =
+        append_status_row(&engine_rows, "engine-stop", "engine-start");
+    append_device_row(&engine_rows, state, |s| &mut s.stt.engine_cpu_only);
     {
         let (b, _) = row(tr("engine.autostart"));
         let sw = Switch::new();
@@ -3748,7 +3901,12 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
                     }
                 }
             }));
-            refresh_engine_widgets(&state, &engine_label, &engine_stop, &engine_start);
+            let now = engine_status(&state);
+            let line = engine_line(now.as_ref());
+            let stt = state.settings.borrow().stt.clone();
+            let target = crate::transcribe::engine_target(&stt, &data_dir(&state));
+            let widgets = (&engine_label, &engine_stop, &engine_start);
+            refresh_engine_widgets(&state, widgets, now, &line, target.is_some());
         }
     });
     {
@@ -4171,6 +4329,8 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
         actions.append(&test_btn);
         // (refills below use the outer form handle)
         let edit = Button::with_label(tr("action.edit"));
+        // Our own model is chosen in the list below instead.
+        edit.set_visible(entry.kind != crate::settings::LlmKind::Local);
         edit.set_valign(gtk4::Align::Center);
         {
             let state = state.clone();
@@ -4223,14 +4383,10 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
                 });
                 // After the provider: its change handler resets the model.
                 form.cloud_model_e.set_text(&e.model);
-                form.kind_dd.set_selected(match e.kind {
-                    crate::settings::LlmKind::Local => 1,
-                    crate::settings::LlmKind::Cloud => 2,
-                    _ => 0,
-                });
+                let cloud = e.kind == crate::settings::LlmKind::Cloud;
+                form.kind_dd.set_selected(cloud.into());
                 // Keys last: they bind to the destination filled above.
                 // The key only fills the field of its own kind.
-                let cloud = e.kind == crate::settings::LlmKind::Cloud;
                 form.key_e.set_text(if cloud { "" } else { &e.api_key });
                 form.cloud_key_e
                     .set_text(if cloud { &e.api_key } else { "" });
@@ -4271,14 +4427,57 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
         test_row.reset(crate::provider_test::llm_blocker(entry));
         {
             let entry = entry.clone();
+            let dir = data_dir(state);
             test_btn.connect_clicked(move |_| {
-                let entry = entry.clone();
-                test_row.start(move || crate::provider_test::probe_llm(&entry));
+                let (entry, dir) = (entry.clone(), dir.clone());
+                test_row.start(move || crate::provider_test::probe_llm(&entry, &dir));
             });
         }
         row.append(&test_status);
         list.append(&row);
     }
+}
+
+/// The models this app runs itself, and the engine that runs them.
+fn own_cleanup_models(state: &Rc<AppState>, chosen: Rc<dyn Fn()>) -> GtkBox {
+    let (card, rows) = group(tr("stt.thiscomputer"));
+    card.set_widget_name("own-cleanup-models");
+    let models = row_list();
+    rows.append(&models);
+    append_pack_row(
+        &rows,
+        state,
+        CLEANUP_PACK,
+        tr("cleaner.pack"),
+        tr("cleaner.pack.about"),
+    );
+    let (status, stop, start) = append_status_row(&rows, "cleanup-stop", "cleanup-start");
+    append_device_row(&rows, state, |s| &mut s.language_models.local_cpu_only);
+    let refresh = {
+        let state = state.clone();
+        move |models: &GtkBox| {
+            fill_cleanup_models(models, &state, false, &chosen);
+            let now = status_in(&state, crate::cleaner::STATUS_FILE);
+            let line = cleaner_line(now.as_ref());
+            let lm = state.settings.borrow().language_models.clone();
+            let target = crate::transcribe::cleanup_target(&lm, &data_dir(&state));
+            let widgets = (&status, &stop, &start);
+            refresh_engine_widgets(&state, widgets, now, &line, target.is_some());
+            if target.is_none() && !lm.cleanup_enabled {
+                start.set_tooltip_text(Some(tr("cleaner.off")));
+            }
+        }
+    };
+    refresh(&models);
+    let models = models.downgrade();
+    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        let Some(models) = models.upgrade() else {
+            return gtk4::glib::ControlFlow::Break;
+        };
+        refresh(&models);
+        gtk4::glib::ControlFlow::Continue
+    });
+    card
 }
 
 fn language_models_page(state: &Rc<AppState>) -> GtkBox {
@@ -4288,11 +4487,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     // Add card: pick a type to configure, fill the form, Add.
     let (card, rows) = group(tr("group.lmadd"));
     let kind_dd = DropDown::new(
-        Some(StringList::new(&[
-            tr("opt.ollama"),
-            tr("opt.localmodel.unavailable"),
-            tr("opt.cloud"),
-        ])),
+        Some(StringList::new(&[tr("opt.ollama"), tr("opt.cloud")])),
         None::<gtk4::Expression>,
     );
     kind_dd.set_valign(gtk4::Align::Center);
@@ -4354,7 +4549,6 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     // Form boxes per kind, only one visible.
     let ollama_box = GtkBox::new(Orientation::Vertical, 8);
     let cloud_box = GtkBox::new(Orientation::Vertical, 8);
-    let local_box = GtkBox::new(Orientation::Vertical, 8);
     let keepalive_dd = DropDown::new(
         Some(StringList::new(&keep_alive_labels())),
         None::<gtk4::Expression>,
@@ -4504,24 +4698,13 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
         cloud_box.append(&b);
     }
     {
-        // Local has no fields: self-managed engines aren't
-        // implemented yet. Text only, Add stays greyed.
-        let note = Label::new(Some(tr("lm.local.note")));
-        note.add_css_class("dim");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        local_box.append(&note);
-    }
-    {
         let (b, _) = row(tr("row.model"));
         b.append(&cloud_model_e);
         cloud_box.append(&b);
     }
     rows.append(&ollama_box);
     rows.append(&cloud_box);
-    rows.append(&local_box);
     cloud_box.set_visible(false);
-    local_box.set_visible(false);
     // Draft Test above Add/Save: verify before committing.
     let (lm_draft_status, lm_draft_btn, lm_draft_row) = TestRow::new(tr("action.test.draft.lm"));
     rows.append(&lm_draft_status);
@@ -4542,14 +4725,9 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     {
         let ollama_box = ollama_box.clone();
         let cloud_box = cloud_box.clone();
-        let local_box = local_box.clone();
-        let add_btn = add_btn.clone();
         kind_dd.connect_selected_notify(move |d| {
             ollama_box.set_visible(d.selected() == 0);
-            cloud_box.set_visible(d.selected() == 2);
-            local_box.set_visible(d.selected() == 1);
-            // Local can't be added yet: text only.
-            add_btn.set_sensitive(d.selected() != 1);
+            cloud_box.set_visible(d.selected() == 1);
         });
     }
     {
@@ -4578,6 +4756,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
     });
     model_rows.append(&cleanup_link);
     root.insert_child_after(&card, root.first_child().as_ref());
+    let configured = card;
 
     // Form bundle shared with the list rows (Edit refills it).
     let form = LmForm {
@@ -4600,6 +4779,11 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
         bound: draft.bound.clone(),
     };
     fill_lm_models(&list, state, &form);
+    let own = own_cleanup_models(state, {
+        let (list, state, form) = (list.clone(), state.clone(), form.clone());
+        Rc::new(move || fill_lm_models(&list, &state, &form))
+    });
+    root.insert_child_after(&own, Some(&configured));
     // Re-entering this page reflects cleanup priority changes without losing form drafts.
     {
         let state = state.clone();
@@ -4655,8 +4839,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
                 return;
             }
             let kind = match kind_dd.selected() {
-                1 => LlmKind::Local,
-                2 => LlmKind::Cloud,
+                1 => LlmKind::Cloud,
                 _ => LlmKind::Ollama,
             };
             let provider = match provider_dd.selected() {
@@ -4666,16 +4849,12 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
                 4 => CloudLlm::Google,
                 _ => CloudLlm::OpenAI,
             };
-            let model = if kind == LlmKind::Local {
-                // No fields for local yet: nothing to configure.
-                String::new()
-            } else if kind == LlmKind::Cloud {
+            let model = if kind == LlmKind::Cloud {
                 cloud_model_e.text().to_string()
             } else {
                 ollama_model_e.text().to_string()
             };
-            if kind == LlmKind::Local
-                || model.trim().is_empty()
+            if model.trim().is_empty()
                 || (kind == LlmKind::Cloud && cloud_key_e.text().trim().is_empty())
                 || (kind == LlmKind::Ollama && !valid_server_url(&url_e.text(), false))
             {
@@ -4718,11 +4897,10 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
             };
             if entry.name.trim().is_empty() {
                 entry.name = match kind {
-                    LlmKind::Ollama => format!("Ollama ({})", entry.model),
-                    LlmKind::Local => "Local engine".to_string(),
                     LlmKind::Cloud => {
                         format!("{} ({})", entry.provider.name(), entry.model)
                     }
+                    _ => format!("Ollama ({})", entry.model),
                 };
             }
             {
@@ -4772,9 +4950,11 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
         });
         {
             let draft = draft.clone();
+            let dir = data_dir(state);
             lm_draft_btn.connect_clicked(move |_| {
                 if let Some(entry) = draft.bound_entry() {
-                    lm_draft_row.start(move || crate::provider_test::probe_llm(&entry));
+                    let dir = dir.clone();
+                    lm_draft_row.start(move || crate::provider_test::probe_llm(&entry, &dir));
                 }
             });
         }
@@ -4992,6 +5172,36 @@ fn open_prompt_editor(from: &Button, state: &Rc<AppState>, status: &Label, previ
     text.grab_focus();
 }
 
+/// Offers the download while text cleanup is on without its model.
+fn missing_cleanup_model(state: &Rc<AppState>, hint: &Label) -> GtkBox {
+    let slot = row_list();
+    let (state, hint) = (state.clone(), hint.clone());
+    let refresh = move |slot: &GtkBox| {
+        let ours = {
+            let settings = state.settings.borrow();
+            let chain = settings.language_models.chain();
+            matches!(chain.first(), Some(e) if e.kind == crate::settings::LlmKind::Local)
+        };
+        hint.set_text(tr(if ours {
+            "cleanup.ownhint"
+        } else {
+            "cleanup.needstest"
+        }));
+        let nothing: Rc<dyn Fn()> = Rc::new(|| {});
+        fill_cleanup_models(slot, &state, true, &nothing);
+    };
+    refresh(&slot);
+    let weak = slot.downgrade();
+    gtk4::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        let Some(slot) = weak.upgrade() else {
+            return gtk4::glib::ControlFlow::Break;
+        };
+        refresh(&slot);
+        gtk4::glib::ControlFlow::Continue
+    });
+    slot
+}
+
 fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 12);
     root.add_css_class("page");
@@ -5022,7 +5232,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
             });
         }
         b.append(&sw);
-        let untested = Label::new(Some(tr("cleanup.needstest")));
+        let untested = Label::new(None);
         untested.set_xalign(0.0);
         untested.set_wrap(true);
         untested.add_css_class("dim");
@@ -5033,6 +5243,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
         rows.append(&b);
         rows.append(&description);
         rows.append(&untested);
+        rows.append(&missing_cleanup_model(state, &untested));
         let instructions = GtkBox::new(Orientation::Horizontal, 16);
         let info = GtkBox::new(Orientation::Vertical, 4);
         info.set_hexpand(true);

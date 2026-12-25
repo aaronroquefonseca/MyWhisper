@@ -26,6 +26,10 @@ Requires:       ca-certificates
 Requires:       hicolor-icon-theme
 # parec records the microphone.
 Requires:       pulseaudio-utils
+# The text cleanup engine, which the app downloads, links these.
+Requires:       libssl.so.3()(64bit)
+Requires:       libcrypto.so.3()(64bit)
+Requires:       libgomp.so.1()(64bit)
 Requires:       wl-clipboard
 Requires:       wtype
 Recommends:     xclip

@@ -714,9 +714,6 @@ impl Store {
                 settings
             }
         };
-        // Pre-list configs seed one entry from legacy fields.
-        settings.language_models.ensure_seed();
-        settings.stt.ensure_seed();
         // Old default left Ollama thinking unset: force off (new
         // default). Runs every load, so existing installs migrate.
         for e in &mut settings.language_models.entries {
@@ -724,6 +721,9 @@ impl Store {
                 e.thinking = Some(false);
             }
         }
+        // Pre-list configs seed one entry from legacy fields.
+        settings.language_models.ensure_seed();
+        settings.stt.ensure_seed();
         // Typed tables are authoritative for dictionary content.
         settings.dictionary.words = self.load_words().unwrap_or_default();
         settings.dictionary.snippets = self.load_snippets().unwrap_or_default();
@@ -2545,6 +2545,22 @@ mod tests {
         let loaded = store.load_settings();
         assert_eq!(loaded.stt.local_provider, LocalSttProvider::Nvidia);
         assert_eq!(loaded.stt.whisper_model, "small");
+    }
+
+    #[test]
+    fn an_unused_ollama_default_without_thinking_becomes_a_model_of_ours() {
+        use crate::settings::{DEFAULT_CLEANUP_MODEL, LlmEntry};
+        let store = Store::open_memory().unwrap();
+        let mut s = store.load_settings();
+        s.language_models.entries = vec![LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b")];
+        // As versions up to 0.9.2 saved it.
+        s.language_models.entries[0].thinking = None;
+        s.language_models.own_default_seen = false;
+        store.save_settings(&s).unwrap();
+        assert_eq!(
+            store.load_settings().language_models.entries,
+            [LlmEntry::local(DEFAULT_CLEANUP_MODEL)]
+        );
     }
 
     fn write_settings_blob(store: &Store, blob: &str) {

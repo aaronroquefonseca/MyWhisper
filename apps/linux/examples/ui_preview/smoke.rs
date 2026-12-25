@@ -771,9 +771,18 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 button(&root, "action.cancel").emit_clicked();
                 settings.set_visible_child_name("Language Models");
             }
-            14 => button(&root, "action.edit").emit_clicked(),
+            14 => {
+                // A model of ours is there from the start, to be downloaded.
+                let own: gtk4::Box = named(&root, "own-cleanup-models");
+                let models = mywhisper::stt::CLEANUP_MODELS;
+                for model in models {
+                    named::<gtk4::Box>(own.upcast_ref(), model.id);
+                }
+                let entries = state.store.load_settings().language_models.entries;
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].model, models[0].id);
+            }
             15 => {
-                button(&root, "action.cancel").emit_clicked();
                 button(&root, "action.cleanupsettings").emit_clicked();
             }
             16 => {
@@ -942,6 +951,8 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 button(&root, "action.managelm").emit_clicked();
             }
             26 => {
+                button(&root, "action.edit").emit_clicked();
+                button(&root, "action.cancel").emit_clicked();
                 button(&root, "action.edit").emit_clicked();
                 assert_eq!(
                     named::<gtk4::Entry>(&root, "lm-name").text(),
