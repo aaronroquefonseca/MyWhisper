@@ -2300,7 +2300,9 @@ pub fn begin_utterance_for(
         let look = move |audio: &[f32]| {
             local_transcribe(model, &spec, &lang, audio, &words, ticket.engine)
         };
-        if let Err(e) = crate::runtime::submit("stt-preview", move || preview_only(look, &tap)) {
+        // Not on the pool: it lasts as long as the recording.
+        let preview = move || preview_only(look, &tap);
+        if let Err(e) = crate::runtime::spawn_dedicated("stt-preview", preview) {
             eprintln!("[stt] press: {e}");
         }
     } else if let Plan::SelfHostedWs { url, key } = &stream_plan {
@@ -2426,10 +2428,25 @@ fn pump_engine(
 /// the recording again and again. The final text doesn't come from here, so
 /// it is the same as without the preview.
 fn preview_only(look: impl Fn(&[f32]) -> Result<String, String> + 'static, tap: &Tap) {
-    let mut looks = crate::live::Live::repeat(Box::new(look));
-    let listening = || !tap.stop.load(Ordering::Relaxed) && tap.wanted();
+    /// Recordings that were cancelled wait here with their last look, not in
+    /// the engine before the text of a newer one.
+    static ONE: Mutex<()> = Mutex::new(());
+    let (stop, cancel) = (tap.stop.clone(), tap.cancel.clone());
+    let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let failing = failed.clone();
+    let listening =
+        move || !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) && !failed.get();
+    let still = listening.clone();
+    let mut looks = crate::live::Live::repeat(Box::new(move |audio| {
+        let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+        if !still() {
+            return Err("released".into());
+        }
+        // One failure is enough: each try could load the model again.
+        look(audio).inspect_err(|_| failing.set(true))
+    }));
     let _ = pump(tap, |chunk| {
-        if !listening() {
+        if !listening() || !tap.reset.current() {
             return Err("released".into());
         }
         let behind = chunk.len() > ENGINE_RATE as usize;
@@ -5383,6 +5400,72 @@ mod tests {
         assert_eq!(shown.unwrap(), "ggml-tiny.bin 16000 es");
         assert_eq!(text.unwrap().unwrap(), "ggml-tiny.bin 24000 es niri");
         assert_eq!(take_live_text(), None);
+    }
+
+    /// Start the preview of a recording that hears a second of speech every
+    /// 250 ms, with `look` as its model.
+    fn previewed(
+        look: impl Fn(&[f32]) -> Result<String, String> + Send + 'static,
+    ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+        let rec = Arc::new(Mutex::new(Recorder::default()));
+        rec.lock().unwrap().start(16_000);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let tap = Tap {
+            rec: rec.clone(),
+            stop: Arc::new(AtomicBool::new(false)),
+            cancel: cancel.clone(),
+            settled: Arc::new(AtomicBool::new(false)),
+            reset: Arc::new(CaptureResetCheck {
+                store: Mutex::new(crate::store::Store::open_memory().unwrap()),
+                stamp: None,
+            }),
+        };
+        let cancelled = cancel.clone();
+        let done = std::thread::spawn(move || {
+            std::thread::spawn(move || {
+                while !cancelled.load(Ordering::Relaxed) {
+                    rec.lock().unwrap().push(&[2_000; 16_000]);
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            });
+            preview_only(look, &tap);
+        });
+        (cancel, done)
+    }
+
+    #[test]
+    fn previews_do_not_pile_up_in_front_of_the_final_text() {
+        let _guard = serial();
+        // A model that fails is not tried again every second.
+        let (tried, tries) = mpsc::channel();
+        let (cancel, done) = previewed(move |_| {
+            let _ = tried.send(());
+            Err("no memory".into())
+        });
+        done.join().unwrap();
+        cancel.store(true, Ordering::Relaxed);
+        assert_eq!(tries.iter().count(), 1);
+
+        // Cancelled while an older look still runs: its own never starts.
+        let ((busy, is_busy), (finish, finished)) = (mpsc::channel(), mpsc::channel::<()>());
+        let (first, first_done) = previewed(move |_| {
+            let _ = busy.send(());
+            let _ = finished.recv_timeout(Duration::from_secs(10));
+            Ok(String::new())
+        });
+        is_busy.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (tried, tries) = mpsc::channel();
+        let (second, second_done) = previewed(move |_| {
+            let _ = tried.send(());
+            Ok(String::new())
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        first.store(true, Ordering::Relaxed);
+        second.store(true, Ordering::Relaxed);
+        let _ = finish.send(());
+        first_done.join().unwrap();
+        second_done.join().unwrap();
+        assert_eq!(tries.iter().count(), 0);
     }
 
     #[test]

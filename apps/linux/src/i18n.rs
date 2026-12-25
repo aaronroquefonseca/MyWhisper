@@ -419,8 +419,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.specoverlap" => ("Overlap (s)", "Solapamiento (s)"),
         "row.livepreview" => ("Live transcription preview", "Vista previa en vivo"),
         "stt.live.note" => (
-            "Shows the text while you speak. Works with the models on this computer and with streaming servers.",
-            "Muestra el texto mientras hablas. Funciona con los modelos de este ordenador y con servidores con streaming.",
+            "Shows the text while you speak. Works with the models on this computer and with streaming servers, but not together with speculative passes.",
+            "Muestra el texto mientras hablas. Funciona con los modelos de este ordenador y con servidores con streaming, pero no junto con las pasadas especulativas.",
         ),
         "row.ollamaurl" => ("Ollama URL", "URL de Ollama"),
         "row.ollamamodel" => ("Ollama model", "Modelo Ollama"),
