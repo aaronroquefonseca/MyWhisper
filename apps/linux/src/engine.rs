@@ -14,19 +14,25 @@
 //! - Whatever turned a model off on purpose (Stop, being idle, a
 //!   failure) is remembered in `resting`, so [`tidy`](Engine::tidy) does
 //!   not bring it back by itself.
+//! - Several recordings can be under way at once. They share the model and
+//!   take turns in the engine process, so a short one never waits for a
+//!   long one to end.
+//! - When the process dies under several of them, nobody knows whose fault
+//!   it was. Each is tried again alone, and only one that ends the process
+//!   alone fails.
 //! - A model that fell back to the processor returns to the graphics card
 //!   after a while without use, at a growing distance if that fails.
 
 mod library;
 mod worker;
 
-use std::io::ErrorKind;
+use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -42,11 +48,10 @@ pub const STATUS_FILE: &str = "engine.json";
 pub const STOPPED: &str = "the speech engine was stopped";
 
 const STUCK: &str = "the speech engine took too long";
+const CLOSED: &str = "the speech engine closed unexpectedly";
 
 /// Big models from a slow disk.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// On top of [`Duration`] of the audio itself, twice.
-const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 /// Before a failed graphics card is tried again; doubles each time.
 const CARD_REST: Duration = Duration::from_secs(600);
 
@@ -86,6 +91,8 @@ pub struct Engine {
     /// Held while starting or replacing the process.
     changing: Mutex<()>,
     state: Mutex<State>,
+    /// Held for writing by a recording that has to run alone.
+    lane: RwLock<()>,
     /// Counts Stops. Changed under `state`; read without it, because the
     /// key press that takes a ticket must never wait.
     stops: AtomicU64,
@@ -111,19 +118,32 @@ struct State {
 }
 
 struct Worker {
-    /// Held for one request and its reply.
+    /// To send requests; held for one at a time.
     link: Mutex<UnixStream>,
-    /// Second handle, to interrupt a request that holds `link`.
+    /// Second handle, to hang up while `link` is held.
     hangup: UnixStream,
+    calls: Arc<Calls>,
     child: Mutex<Child>,
     jobs: AtomicUsize,
+}
+
+/// Requests that wait for their reply, by number.
+#[derive(Default)]
+struct Calls {
+    /// `None` once the process is gone.
+    open: Mutex<Option<HashMap<u64, mpsc::Sender<Reply>>>>,
+    last: AtomicU64,
+    closed: Condvar,
+    /// The process ended under more than one request, or one that hung was
+    /// named: the ones still open are not to blame.
+    shared_end: AtomicBool,
 }
 
 enum Fault {
     /// The model answered with an error; the process is fine.
     Refused(String),
-    /// The process is gone or stuck.
-    Lost(String),
+    /// The process is gone. `blamed`: this request ended it.
+    Lost { error: String, blamed: bool },
 }
 
 /// The settings window reads these files at any moment, so they are
@@ -148,36 +168,72 @@ impl Worker {
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
             .spawn()?;
+        let calls = Arc::new(Calls::default());
+        *lock(&calls.open) = Some(HashMap::new());
+        let (mut replies, waiting) = (ours.try_clone()?, calls.clone());
+        std::thread::Builder::new().spawn(move || {
+            let mut hung = false;
+            while let Ok(((number, reply), _)) = read_frame::<(u64, Reply)>(&mut replies) {
+                hung |= matches!(reply, Reply::Hung);
+                if let Some(caller) = waiting.close(number) {
+                    let _ = caller.send(reply);
+                }
+            }
+            // Every caller still waiting learns that the process is gone.
+            let mut open = lock(&waiting.open);
+            let several = open.as_ref().is_some_and(|open| open.len() > 1);
+            waiting.shared_end.store(hung || several, Ordering::SeqCst);
+            *open = None;
+            drop(open);
+            waiting.closed.notify_all();
+        })?;
         Ok(Self {
             hangup: ours.try_clone()?,
             link: Mutex::new(ours),
+            calls,
             child: Mutex::new(child),
             jobs: AtomicUsize::new(0),
         })
     }
 
     fn call(&self, request: &Request, audio: &[f32], limit: Duration) -> Result<Reply, Fault> {
-        let lost = |e: std::io::Error| {
-            Fault::Lost(match e.kind() {
-                ErrorKind::WouldBlock | ErrorKind::TimedOut => STUCK.to_string(),
-                _ => "the speech engine closed unexpectedly".to_string(),
-            })
+        let lost = |error: &str, blamed| Fault::Lost {
+            error: error.to_string(),
+            blamed,
         };
-        let mut link = lock(&self.link);
-        link.set_read_timeout(Some(limit)).map_err(lost)?;
-        write_frame(&mut link, request, audio).map_err(lost)?;
-        match read_frame(&mut link).map_err(lost)?.0 {
+        let number = self.calls.last.fetch_add(1, Ordering::SeqCst);
+        let (caller, reply) = mpsc::channel();
+        match &mut *lock(&self.calls.open) {
+            Some(open) => open.insert(number, caller),
+            None => return Err(lost(CLOSED, false)),
+        };
+        let sent = write_frame(&mut lock(&self.link), &(number, request), audio);
+        if sent.is_err() {
+            // Its end tells who is to blame.
+            self.kill();
+        }
+        let reply = reply.recv_timeout(limit).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => lost(STUCK, true),
+            mpsc::RecvTimeoutError::Disconnected => {
+                lost(CLOSED, !self.calls.shared_end.load(Ordering::SeqCst))
+            }
+        });
+        self.calls.close(number);
+        match reply? {
             Reply::Failed(error) => Err(Fault::Refused(error)),
+            Reply::Hung => Err(lost(STUCK, true)),
             reply => Ok(reply),
         }
     }
 
+    /// However long it takes: the process ends itself when it hangs.
     fn text(&self, request: &Request, audio: &[f32]) -> Result<Text, Fault> {
-        let limit = RUN_TIMEOUT
-            + Duration::from_secs(2 * (audio.len() / crate::audio::ENGINE_RATE as usize) as u64);
-        match self.call(request, audio, limit)? {
+        match self.call(request, audio, Duration::MAX)? {
             Reply::Text(text) => Ok(text),
-            reply => Err(Fault::Lost(format!("unexpected engine reply {reply:?}"))),
+            reply => Err(Fault::Lost {
+                error: format!("unexpected engine reply {reply:?}"),
+                blamed: true,
+            }),
         }
     }
 
@@ -190,6 +246,23 @@ impl Worker {
         let mut child = lock(&self.child);
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+impl Calls {
+    fn close(&self, number: u64) -> Option<mpsc::Sender<Reply>> {
+        let caller = lock(&self.open).as_mut()?.remove(&number);
+        self.closed.notify_all();
+        caller
+    }
+
+    /// Wait until nobody waits for a reply.
+    fn finish(&self) {
+        let busy = |open: &mut Option<HashMap<_, _>>| open.as_ref().is_some_and(|o| !o.is_empty());
+        let _open = self
+            .closed
+            .wait_while(lock(&self.open), busy)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 }
 
@@ -268,6 +341,7 @@ impl Engine {
                 resting: None,
                 streams: 0,
             }),
+            lane: RwLock::new(()),
             stops: AtomicU64::new(0),
             status_file: OnceLock::new(),
         }
@@ -345,7 +419,7 @@ impl Engine {
                 }
                 let expired = idle.is_some_and(|limit| state.used.elapsed() >= limit);
                 if !worker.alive() {
-                    self.fail(&mut state, "the speech engine closed unexpectedly");
+                    self.fail(&mut state, CLOSED);
                 } else if expired || state.spec.as_ref() != wanted || state.card_is_due() {
                     if expired {
                         state.resting = state.spec.clone();
@@ -419,8 +493,8 @@ impl Engine {
     fn load(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
         let old = lock(&self.state).worker.clone();
         if let Some(old) = old {
-            // Let the request that is running finish first.
-            let _idle = lock(&old.link);
+            // Let the requests that are running finish first.
+            old.calls.finish();
             lock(&self.state).unload();
         }
         let attempts: &[bool] = if spec.cpu_only || processor {
@@ -483,7 +557,7 @@ impl Engine {
                     return Ok(self.job(&state, &worker));
                 }
                 Ok(reply) => error = format!("unexpected engine reply {reply:?}"),
-                Err(Fault::Refused(e) | Fault::Lost(e)) => error = e,
+                Err(Fault::Refused(e) | Fault::Lost { error: e, .. }) => error = e,
             }
             eprintln!("[engine] {} (processor only: {cpu_only}): {error}", spec.id);
             state.unload();
@@ -504,15 +578,13 @@ impl Engine {
         }
     }
 
-    /// `worker` stopped answering. False when it was replaced or stopped
-    /// on purpose, so there is nothing to report.
-    fn lost(&self, worker: &Arc<Worker>, error: &str) -> bool {
+    /// `worker` stopped answering; nothing to report if it was replaced or
+    /// stopped on purpose.
+    fn lost(&self, worker: &Arc<Worker>, error: &str) {
         let mut state = lock(&self.state);
-        let current = state.is_current(worker);
-        if current {
+        if state.is_current(worker) {
             self.fail(&mut state, error);
         }
-        current
     }
 
     /// Transcribe 16 kHz audio, loading `spec` first when needed.
@@ -529,26 +601,39 @@ impl Engine {
             language: language.to_string(),
             words: words.to_vec(),
         };
-        let mut losses = 0;
+        let (mut losses, mut alone) = (0, false);
         loop {
             let job = self.acquire(spec, ticket, losses == 2)?;
             let on_card = !lock(&self.state).on_processor();
-            match job.worker.text(&request, audio) {
+            let answer = if alone {
+                let _lane = self.lane.write().unwrap_or_else(PoisonError::into_inner);
+                job.worker.text(&request, audio)
+            } else {
+                let _lane = self.lane.read().unwrap_or_else(PoisonError::into_inner);
+                job.worker.text(&request, audio)
+            };
+            match answer {
                 Ok(text) => {
                     self.worked(&job.worker, &text);
                     return Ok(text);
                 }
                 Err(Fault::Refused(e)) => return Err(e),
-                Err(Fault::Lost(e)) if self.lost(&job.worker, &e) => {
+                Err(Fault::Lost { error, blamed }) => {
+                    self.lost(&job.worker, &error);
+                    if self.ticket() != ticket {
+                        return Err(STOPPED.to_string());
+                    }
+                    if !blamed {
+                        alone = true;
+                        continue;
+                    }
                     // A graphics card may work again in a new process;
                     // after that the processor has to do.
-                    if !on_card || losses == 2 || e == STUCK {
-                        return Err(e);
+                    if !on_card || losses == 2 || error == STUCK {
+                        return Err(error);
                     }
                     losses += 1;
                 }
-                // Replaced under us: ask the new one.
-                Err(Fault::Lost(_)) => {}
             }
         }
     }
@@ -579,16 +664,28 @@ pub struct Stream<'a> {
     id: u64,
 }
 
+impl Drop for Stream<'_> {
+    fn drop(&mut self) {
+        // No reply comes, so nobody waits.
+        let close = Request::Close { stream: self.id };
+        let _ = write_frame(&mut lock(&self.job.worker.link), &(0u64, close), &[]);
+    }
+}
+
 impl Stream<'_> {
     fn ask(&self, request: &Request, audio: &[f32]) -> Result<String, String> {
-        match self.job.worker.text(request, audio) {
+        let Job { engine, worker } = &self.job;
+        let _lane = engine.lane.read().unwrap_or_else(PoisonError::into_inner);
+        match worker.text(request, audio) {
             Ok(text) => {
-                self.job.engine.worked(&self.job.worker, &text);
+                engine.worked(worker, &text);
                 Ok(text.text)
             }
             Err(Fault::Refused(e)) => Err(e),
-            Err(Fault::Lost(e)) if self.job.engine.lost(&self.job.worker, &e) => Err(e),
-            Err(Fault::Lost(_)) => Err(STOPPED.to_string()),
+            Err(Fault::Lost { error, .. }) => {
+                engine.lost(worker, &error);
+                Err(error)
+            }
         }
     }
 

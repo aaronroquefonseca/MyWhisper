@@ -79,7 +79,9 @@ Release notes use dated, release-linked headings and the categories in [the rele
   computer's local model over one HTTP port you pick, for this computer
   only or for the network with a password (sent as the API key). It
   answers OpenAI's `POST /v1/audio/transcriptions` and whisper-server's
-  `POST /inference`. HTTP is not encrypted: outside a network you trust,
+  `POST /inference`. Several recordings can be transcribed at once (two by
+  default): they share the loaded model and take turns, so a short one does
+  not wait for a long one. HTTP is not encrypted: outside a network you trust,
   put an HTTPS proxy in front.
 - **Sync**: serverless device-to-device over encrypted TCP
   (Noise_XX, ed25519 session proofs), mDNS discovery, LWW merge.

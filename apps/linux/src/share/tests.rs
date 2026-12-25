@@ -12,6 +12,7 @@ fn settings(network: bool) -> SharingSettings {
         network,
         port: free_port(),
         password: "contraseña buena".into(),
+        at_once: 2,
     }
 }
 
@@ -181,4 +182,42 @@ fn broken_forms_are_refused() {
         fields(empty.as_bytes(), "x"),
         [("prompt".to_string(), &b""[..])]
     );
+}
+
+#[test]
+fn only_so_many_recordings_are_transcribed_at_once() {
+    for at_once in [1, 2] {
+        let settings = SharingSettings {
+            at_once,
+            ..settings(false)
+        };
+        let (now, most) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+        let seen = most.clone();
+        let server = serve(
+            &settings,
+            Arc::new(move |_| {
+                {
+                    let mut now = now.lock().unwrap();
+                    *now += 1;
+                    let mut most = most.lock().unwrap();
+                    *most = (*now).max(*most);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                *now.lock().unwrap() -= 1;
+                Ok("heard".to_string())
+            }),
+        )
+        .unwrap();
+        let url = &format!("http://127.0.0.1:{}/inference", settings.port);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(move || {
+                    let reply = upload(url, one_second()).send().unwrap();
+                    assert_eq!(reply.status(), 200);
+                });
+            }
+        });
+        assert_eq!(*seen.lock().unwrap(), at_once);
+        drop(server);
+    }
 }
