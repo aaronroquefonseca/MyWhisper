@@ -45,6 +45,11 @@ pub fn blocking_client() -> Result<reqwest::blocking::ClientBuilder, String> {
     Ok(reqwest::blocking::Client::builder().use_preconfigured_tls(client_config()?))
 }
 
+/// The same for work on a runtime.
+pub fn client() -> Result<reqwest::ClientBuilder, String> {
+    Ok(reqwest::Client::builder().use_preconfigured_tls(client_config()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

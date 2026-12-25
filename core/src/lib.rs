@@ -8,6 +8,7 @@
 pub mod audio;
 pub mod device;
 pub mod engine;
+pub mod live_upload;
 pub mod local_llm;
 pub mod local_stt;
 pub mod net;
@@ -19,6 +20,7 @@ pub mod sync_ctl;
 pub mod textnorm;
 pub mod tls;
 pub mod viz_types;
+mod ws;
 
 // IOS PORT: Apple/host builds talk to the engine through the C-ABI
 // bridge in `capple.rs` (Swift calls it via the xcframework); the JNI

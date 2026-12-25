@@ -200,7 +200,7 @@
     <string name="stt_apikey_show">Show API key</string>
     <string name="stt_apikey_hide">Hide API key</string>
     <string name="stt_streaming">Send audio as you speak</string>
-    <string name="stt_streaming_note">Only works with server addresses that start with ws:// or wss://.</string>
+    <string name="stt_streaming_note">Works with a computer running MyWhisper, and with addresses that start with ws:// or wss://.</string>
 
     <!-- Cleanup -->
     <string name="cleanup_enable">Clean up dictations</string>

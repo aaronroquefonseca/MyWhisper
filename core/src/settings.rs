@@ -431,7 +431,7 @@ pub enum SttEntryKind {
     Cloud,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SttChainEntry {
     pub id: String,
     pub name: String,
@@ -442,9 +442,8 @@ pub struct SttChainEntry {
     pub url: String,
     pub model: String,
     pub api_key: String,
-    /// Self-hosted only: server speaks a streaming protocol
-    /// (ws:// sherpa servers). Default true; http(s) URLs always
-    /// use request/response regardless.
+    /// Self-hosted only: send the recording while it is made
+    /// (`live_upload`), and use sherpa's streaming protocol for ws(s) URLs.
     #[serde(default = "default_true")]
     pub streaming: bool,
 }

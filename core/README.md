@@ -41,7 +41,7 @@ it. The key is reserved for optional SQLCipher
 ## TODO (later)
 
 - On-device STT (sherpa-onnx/whisper JNI) → stop skipping `Local` chain entries.
-- Streaming partials (sherpa WS online pump while held).
+- Show the text while somebody speaks (`live_upload` already sends the audio).
 - Optional SQLCipher on Android (needs vendored OpenSSL; currently
   plaintext `bundled`), tracked in #111.
 - Foreground service for always-on sync (currently runs while the app
