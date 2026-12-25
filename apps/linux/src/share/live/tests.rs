@@ -291,17 +291,26 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
         assert!(text.matches("w1 ").count() >= seconds / 40);
     }
 
-    // A failure is never taken for a transcript.
-    let mut socket = connect(&settings);
-    socket.send(Message::text(r#"{"language": "xx"}"#)).unwrap();
-    for _ in 0..100 {
-        socket.send(Message::binary(sound(1))).unwrap();
-        std::thread::sleep(Duration::from_millis(2));
+    // A failure is never taken for a transcript, and always told: to who
+    // still speaks, and to who sent everything at once.
+    let mut whole = ENGINE_RATE.to_le_bytes().to_vec();
+    whole.extend((60 * ENGINE_RATE).to_le_bytes());
+    whole.extend(sound(60));
+    for parts in [vec![sound(1); 100], vec![whole]] {
+        let mut socket = connect(&settings);
+        socket.send(Message::text(r#"{"language": "xx"}"#)).unwrap();
+        let spoken = parts.len() > 1;
+        for part in parts {
+            socket.send(Message::binary(part)).unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let error = socket.read().unwrap().into_text().unwrap();
+        assert!(error.contains("no model"), "{error}");
+        if spoken {
+            socket.send(Message::text("Done")).unwrap();
+        }
+        assert!(socket.read().is_err());
     }
-    let error = socket.read().unwrap().into_text().unwrap();
-    assert!(error.contains("no model"), "{error}");
-    socket.send(Message::text("Done")).unwrap();
-    assert!(socket.read().is_err());
 }
 
 #[test]

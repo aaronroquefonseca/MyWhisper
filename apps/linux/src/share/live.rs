@@ -85,8 +85,9 @@ fn hear(shared: &Shared, wish: Wish) -> Heard {
     }
 }
 
-/// `None`: the recording was given up. Takes a place in the line only for the moments the model works, so
-/// that somebody who speaks for long blocks nobody.
+/// `None`: the recording was given up. Takes a place in the line only for
+/// the moments the model works, so that somebody who speaks for long blocks
+/// nobody.
 fn transcribe(
     listen: &Listen,
     wish: Wish,
@@ -144,6 +145,9 @@ fn transcribe(
         let behind = ended || !arriving.is_empty();
         let mut pieces = waiting.chunks(PIECE).peekable();
         while let Some(piece) = pieces.next() {
+            if say.is_closed() {
+                return Ok(None);
+            }
             if let Some(text) = live.hear(piece, behind || pieces.peek().is_some())? {
                 say.send_if_modified(|said| {
                     let news = *said != text;
@@ -443,7 +447,8 @@ async fn talk(socket: Socket, shared: &Shared) {
     let at_once = AtomicBool::new(false);
     let complete = AtomicBool::new(false);
     // Apart from each other: some apps read nothing until they sent it all.
-    // Ends when the device is gone, or has sent everything for nothing.
+    // Ends when the device is gone (false), or has sent everything after a
+    // failure (true).
     let receive = async {
         let mut message = first;
         while let Some(now) = message {
@@ -463,19 +468,21 @@ async fn talk(socket: Socket, shared: &Shared) {
                     }
                 }
                 Message::Text(text) if text.as_str() == "Done" => Some(Sound::End),
-                Message::Close(_) => return,
+                Message::Close(_) => return false,
                 _ => None,
             };
             if let Some(end) = end {
-                complete.store(true, Ordering::SeqCst);
-                if sound.send(end).await.is_ok() {
-                    // Nothing more comes, except its goodbye.
-                    while let Some(Ok(_)) = arriving.next().await {}
+                if sound.send(end).await.is_err() {
+                    return true;
                 }
-                return;
+                complete.store(true, Ordering::SeqCst);
+                // Nothing more comes, except its goodbye.
+                while let Some(Ok(_)) = arriving.next().await {}
+                return false;
             }
             message = next(&mut arriving).await;
         }
+        false
     };
     let answer = async {
         let say = |text: &str, last: bool| {
@@ -505,10 +512,12 @@ async fn talk(socket: Socket, shared: &Shared) {
     };
     // After a failure, an app that still sends would not see the message
     // if the connection ended under it.
-    if let First::Right((_, receive)) = select(pin!(receive), pin!(answer)).await
-        && !complete.load(Ordering::SeqCst)
-    {
-        receive.await;
+    match select(pin!(receive), pin!(answer)).await {
+        First::Left((true, answer)) => answer.await,
+        First::Right((_, receive)) if !complete.load(Ordering::SeqCst) => {
+            receive.await;
+        }
+        _ => {}
     }
 }
 
