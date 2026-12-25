@@ -79,7 +79,7 @@ M = {
     "Enabled": "stt_enabled",
     "Server URL (http(s) or ws(s))": "stt_url_server",
     "Base URL (blank = vendor default)": "stt_url_cloud",
-    "Streaming (ws servers)": "stt_streaming",
+    "Send audio as you speak": "stt_streaming",
     "URL": "llm_url",
     "URL (blank = vendor default)": "llm_url_cloud",
     "Keep-alive (blank, -1, 0, 5m…)": "llm_keepalive",

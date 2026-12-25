@@ -5,7 +5,8 @@
 //! - Self-hosted `http(s)` → OpenAI-compatible `POST {base}/v1/audio/transcriptions`
 //!   (multipart `file` WAV 16 kHz mono + `model` + optional `language`/`prompt`).
 //! - Self-hosted `ws(s)://` + streaming → sherpa-online protocol: binary f32LE
-//!   chunks, text `"Done"`, JSON partials until `is_final`.
+//!   chunks, text `"Done"`, JSON partials until `"Done!"`. The recording is
+//!   sent while it is made when it can be (see `live_upload`).
 //! - Self-hosted `ws(s)://` without streaming → sherpa-offline protocol:
 //!   `[rate u32 LE][frames u32 LE][f32 LE…]`, single JSON reply.
 //! - Cloud OpenAI/Groq/Mistral → same OpenAI-compatible endpoint on the
@@ -262,12 +263,12 @@ fn openai_base_for(provider: &str, entry_url: &str) -> Option<String> {
     }
 }
 
-fn is_ws(url: &str) -> bool {
+pub(crate) fn is_ws(url: &str) -> bool {
     let u = url.trim().to_ascii_lowercase();
     u.starts_with("ws://") || u.starts_with("wss://")
 }
 
-fn http_transcribe_url(base: &str) -> String {
+pub(crate) fn http_transcribe_url(base: &str) -> String {
     if base.contains("/audio/transcriptions") {
         base.to_string()
     } else {
@@ -285,7 +286,7 @@ fn http_transcribe_url(base: &str) -> String {
 /// cancel-during-transfer; the witness gate in
 /// `transcribe_chain_witnessed` (no fallback upload after cancel) plus
 /// the engine post-guard (stale results settle) cover delivery.
-const CONNECT_TIMEOUT_SECS: u64 = 5;
+pub(crate) const CONNECT_TIMEOUT_SECS: u64 = 5;
 pub(crate) const INFERENCE_TIMEOUT_SECS: u64 = 180;
 const RESPONSE_CAP: usize = 1024 * 1024;
 
@@ -526,31 +527,63 @@ fn reply_text(msg: &str) -> Option<(String, bool)> {
     Some((text, done))
 }
 
-/// Sherpa-online (streaming) protocol: binary f32LE chunks, `"Done"`,
-/// JSON partials with `text`/`is_final` until final.
-fn ws_online(url: &str, pcm_f32: &[f32]) -> Result<String, String> {
-    let (mut sock, _) = tungstenite::connect(url).map_err(|e| format!("ws connect: {e}"))?;
-    for chunk in pcm_f32.chunks(8000) {
-        let mut raw = Vec::with_capacity(chunk.len() * 4);
-        for s in chunk {
-            raw.extend_from_slice(&s.to_le_bytes());
-        }
-        sock.send(tungstenite::Message::Binary(raw.into()))
-            .map_err(|e| format!("ws send: {e}"))?;
+pub(crate) type Socket =
+    tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+pub(crate) fn ws_connect(url: &str, api_key: &str) -> Result<Socket, String> {
+    use tungstenite::client::IntoClientRequest;
+    use tungstenite::http::header::{AUTHORIZATION, HeaderValue};
+    use tungstenite::stream::MaybeTlsStream;
+
+    let mut request = url
+        .trim()
+        .into_client_request()
+        .map_err(|e| format!("ws address: {e}"))?;
+    if !api_key.trim().is_empty() {
+        let value = HeaderValue::from_str(&format!("Bearer {}", api_key.trim()))
+            .map_err(|_| "this key cannot be sent")?;
+        request.headers_mut().insert(AUTHORIZATION, value);
     }
-    sock.send(tungstenite::Message::Text("Done".into()))
+    let (socket, _) = tungstenite::connect(request).map_err(|e| format!("ws connect: {e}"))?;
+    let stream = match socket.get_ref() {
+        MaybeTlsStream::Plain(stream) => Some(stream),
+        MaybeTlsStream::Rustls(stream) => Some(stream.get_ref()),
+        _ => None,
+    };
+    if let Some(stream) = stream {
+        let limit = Some(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS));
+        let _ = stream.set_read_timeout(limit);
+        let _ = stream.set_write_timeout(limit);
+    }
+    Ok(socket)
+}
+
+fn f32le(samples: &[f32]) -> impl Iterator<Item = u8> {
+    samples.iter().flat_map(|s| s.to_le_bytes())
+}
+
+pub(crate) fn ws_send(socket: &mut Socket, samples: &[f32]) -> Result<(), String> {
+    let bytes: Vec<u8> = f32le(samples).collect();
+    socket
+        .send(tungstenite::Message::Binary(bytes.into()))
+        .map_err(|e| format!("ws send: {e}"))
+}
+
+/// End of the sound; the whole text. A server may close one sentence
+/// after another (`is_final`), and each answer covers only its own.
+pub(crate) fn ws_done(mut socket: Socket) -> Result<String, String> {
+    socket
+        .send(tungstenite::Message::Text("Done".into()))
         .map_err(|e| format!("ws done: {e}"))?;
-    let mut last = String::new();
+    let (mut closed, mut open) = (Vec::new(), String::new());
     loop {
-        let msg = sock.read().map_err(|e| format!("ws read: {e}"))?;
-        match msg {
+        match socket.read().map_err(|e| format!("ws read: {e}"))? {
+            tungstenite::Message::Text(t) if t.as_str() == "Done!" => break,
             tungstenite::Message::Text(t) => {
                 if let Some((text, done)) = reply_text(&t) {
-                    if !text.is_empty() {
-                        last = text;
-                    }
+                    open = text;
                     if done {
-                        break;
+                        closed.push(std::mem::take(&mut open));
                     }
                 }
             }
@@ -558,20 +591,30 @@ fn ws_online(url: &str, pcm_f32: &[f32]) -> Result<String, String> {
             _ => {}
         }
     }
-    let _ = sock.close(None);
-    Ok(last)
+    let _ = socket.close(None);
+    closed.push(open);
+    let words = closed.iter().flat_map(|text| text.split_whitespace());
+    Ok(words.collect::<Vec<_>>().join(" "))
+}
+
+/// Sherpa-online (streaming) protocol: binary f32LE chunks, `"Done"`,
+/// JSON partials with `text`/`is_final`, then `"Done!"`.
+fn ws_online(url: &str, api_key: &str, pcm_f32: &[f32]) -> Result<String, String> {
+    let mut socket = ws_connect(url, api_key)?;
+    for chunk in pcm_f32.chunks(8000) {
+        ws_send(&mut socket, chunk)?;
+    }
+    ws_done(socket)
 }
 
 /// Sherpa-offline protocol: `[rate u32 LE][frames u32 LE][f32 LE…]`,
 /// single JSON reply with `text`.
-fn ws_offline(url: &str, pcm_f32: &[f32]) -> Result<String, String> {
-    let (mut sock, _) = tungstenite::connect(url).map_err(|e| format!("ws connect: {e}"))?;
+fn ws_offline(url: &str, api_key: &str, pcm_f32: &[f32]) -> Result<String, String> {
+    let mut sock = ws_connect(url, api_key)?;
     let mut raw = Vec::with_capacity(8 + pcm_f32.len() * 4);
     raw.extend_from_slice(&16000u32.to_le_bytes());
     raw.extend_from_slice(&(pcm_f32.len() as u32).to_le_bytes());
-    for s in pcm_f32 {
-        raw.extend_from_slice(&s.to_le_bytes());
-    }
+    raw.extend(f32le(pcm_f32));
     sock.send(tungstenite::Message::Binary(raw.into()))
         .map_err(|e| format!("ws send: {e}"))?;
     let mut last = String::new();
@@ -628,9 +671,9 @@ pub(crate) fn transcribe_entry(
             }
             if is_ws(&entry.url) {
                 let text = if entry.streaming {
-                    ws_online(entry.url.trim(), pcm_f32)?
+                    ws_online(&entry.url, &entry.api_key, pcm_f32)?
                 } else {
-                    ws_offline(entry.url.trim(), pcm_f32)?
+                    ws_offline(&entry.url, &entry.api_key, pcm_f32)?
                 };
                 Ok(Transcript {
                     text,

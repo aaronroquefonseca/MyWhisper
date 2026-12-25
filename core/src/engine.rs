@@ -16,6 +16,7 @@
 //! over to the next entry.
 
 use crate::audio::{self, MIN_SAMPLES_16K, Recorder};
+use crate::live_upload::LiveUpload;
 use crate::server_stt::{
     ChainPart, TickOutcome, Transcript, capped_text, part_entries, record_stop,
     server_status as chain_status, stt_fingerprint, stt_primary_id, stt_watcher_tick,
@@ -565,6 +566,8 @@ pub struct Engine {
     /// pass so [`ChainPart::AfterLocal`] can retry it once the platform's
     /// on-device decode misses. Dropped on start, cancel and local finish.
     held: Option<HeldUtterance>,
+    /// Sends the recording to the first server while it is made.
+    live: Option<LiveUpload>,
 }
 
 /// Prepared (resampled + VAD) audio between the two chain passes.
@@ -615,6 +618,7 @@ impl Engine {
             last_stt_auto,
             utterance_active: false,
             held: None,
+            live: None,
         })
     }
 
@@ -695,6 +699,8 @@ impl Engine {
     /// must present (see [`UTTERANCE_TOKEN`]).
     pub fn start_utterance(&mut self, rate: u32) -> u64 {
         self.held = None;
+        let words = || self.store.load_words().unwrap_or_default();
+        self.live = LiveUpload::start(&self.settings.stt, words, rate);
         self.recorder.start(rate);
         self.rate = rate;
         self.started_at = Some(Instant::now());
@@ -707,6 +713,9 @@ impl Engine {
 
     pub fn push_pcm(&mut self, samples: &[i16]) {
         self.recorder.push(samples);
+        if let Some(live) = &self.live {
+            live.push(samples);
+        }
     }
 
     pub fn cancel_utterance(&mut self) -> i64 {
@@ -717,6 +726,7 @@ impl Engine {
         self.recorder = Recorder::default();
         self.started_at = None;
         self.held = None;
+        self.live = None;
         if self.utterance_active {
             self.utterance_active = false;
             crate::server_stt::active_dec();
@@ -806,7 +816,11 @@ impl Engine {
                     .unwrap_or(0)
                     .max(samples.len() as i64 / i64::from(rate.max(1)))
                     .max(1);
-                let input = FinishInput::Audio { samples, rate };
+                let input = FinishInput::Audio {
+                    samples,
+                    rate,
+                    live: self.live.take(),
+                };
                 (
                     input,
                     part,
@@ -867,6 +881,7 @@ impl Engine {
         self.started_at = None;
         self.recorder = Recorder::default();
         self.held = None;
+        self.live = None;
         self.settings = self.store.load_settings();
         let input = FinishInput::Text {
             raw: raw.to_string(),
@@ -1124,7 +1139,11 @@ impl Drop for ActiveGuard {
 
 enum FinishInput {
     /// Raw recorder output (resampled + VAD in phase 2).
-    Audio { samples: Vec<i16>, rate: u32 },
+    Audio {
+        samples: Vec<i16>,
+        rate: u32,
+        live: Option<LiveUpload>,
+    },
     /// Audio a failed `BeforeLocal` pass already prepared.
     Prepared(Vec<i16>),
     Text {
@@ -1190,23 +1209,29 @@ impl FinishJob {
         let (raw, text, engine) = match self.input {
             FinishInput::Text { raw, text, engine } => (raw, text, engine),
             input => {
-                let pcm16 = match input {
-                    FinishInput::Audio { samples, rate } => {
-                        prepare_audio(&samples, rate, &self.settings.stt)?
-                    }
-                    FinishInput::Prepared(pcm16) => pcm16,
+                let (pcm16, live) = match input {
+                    FinishInput::Audio {
+                        samples,
+                        rate,
+                        live,
+                    } => (prepare_audio(&samples, rate, &self.settings.stt)?, live),
+                    FinishInput::Prepared(pcm16) => (pcm16, None),
                     FinishInput::Text { .. } => unreachable!("handled above"),
                 };
                 // On-device inference lives in Kotlin `LocalStt`, never
                 // in Rust: the server chain skips `Local` entries, so
                 // there is deliberately no pack hashing on this path.
-                let chain = transcribe_chain_witnessed(
-                    &self.settings.stt,
-                    self.part,
-                    &pcm16,
-                    &self.words,
-                    witness,
-                );
+                let early =
+                    live.and_then(|live| live.finish(&self.settings.stt, self.part, superseded));
+                let chain = early.map(Ok).unwrap_or_else(|| {
+                    transcribe_chain_witnessed(
+                        &self.settings.stt,
+                        self.part,
+                        &pcm16,
+                        &self.words,
+                        witness,
+                    )
+                });
                 let Transcript { text: raw, engine } = match chain {
                     Ok(t) => t,
                     Err(error) => {
@@ -1635,7 +1660,7 @@ mod tests {
             url: url.to_string(),
             model: "test".to_string(),
             api_key: String::new(),
-            streaming: true,
+            streaming: false,
         }
     }
 

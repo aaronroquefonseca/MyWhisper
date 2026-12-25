@@ -202,7 +202,7 @@
     <string name="stt_apikey_show">Mostrar clave de API</string>
     <string name="stt_apikey_hide">Ocultar clave de API</string>
     <string name="stt_streaming">Enviar audio mientras hablas</string>
-    <string name="stt_streaming_note">Solo funciona si la dirección del servidor empieza por ws:// o wss://.</string>
+    <string name="stt_streaming_note">Funciona con un ordenador con MyWhisper y con direcciones que empiecen por ws:// o wss://.</string>
 
     <!-- Cleanup -->
     <string name="cleanup_enable">Limpiar los dictados</string>

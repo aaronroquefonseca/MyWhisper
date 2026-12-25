@@ -6,6 +6,8 @@ All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 
 ### Added
 - Gemini speech recognition: a Gemini entry in the speech providers now transcribes with your own API key. Before, it always failed.
+- With a computer running MyWhisper as speech provider, the audio is sent while you speak, so the text comes sooner after you stop. Most noticeable on mobile data. Turn it off with "Send audio as you speak" in the provider's advanced options.
+- WebSocket servers with a password or key work.
 
 ## [0.9.1] - 2026-12-23
 

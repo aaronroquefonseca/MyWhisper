@@ -136,7 +136,7 @@
 "Name (optional)" = "Nombre (opcional)";
 "Model" = "Modelo";
 "API key" = "Clave API";
-"Streaming (ws servers)" = "Streaming (servidores ws)";
+"Send audio as you speak" = "Enviar audio mientras hablas";
 "Server" = "Servidor";
 "Provider" = "Proveedor";
 "Local references the live on-device configuration. Nothing to fill in." = "Local usa la configuración del dispositivo. No hay nada que rellenar.";

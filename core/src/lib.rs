@@ -8,6 +8,7 @@
 pub mod audio;
 pub mod device;
 pub mod engine;
+pub mod live_upload;
 pub mod local_llm;
 pub mod local_stt;
 pub mod net;

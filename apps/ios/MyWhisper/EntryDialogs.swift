@@ -168,7 +168,7 @@ struct SttEntryForm: View {
                             if kind == .cloud {
                                 LabeledField(label: "Provider address", text: $url, prompt: "Default", isURL: true)
                             } else {
-                                Toggle("Streaming (ws servers)", isOn: $streaming)
+                                Toggle("Send audio as you speak", isOn: $streaming)
                             }
                         }
                     }
