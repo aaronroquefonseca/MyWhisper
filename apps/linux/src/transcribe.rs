@@ -2449,7 +2449,8 @@ fn preview_only(look: impl Fn(&[f32]) -> Result<String, String> + 'static, tap: 
         if !listening() || !tap.reset.current() {
             return Err("released".into());
         }
-        let behind = chunk.len() > ENGINE_RATE as usize;
+        // The final text of the recording before goes first.
+        let behind = chunk.len() > ENGINE_RATE as usize || BUSY.load(Ordering::SeqCst);
         let text = looks.hear(chunk, behind)?;
         // It may have been released while the model was busy.
         if let Some(text) = text.filter(|text| !text.is_empty() && listening()) {
