@@ -1,8 +1,8 @@
 //! Speech servers over WebSocket, in sherpa's two protocols.
 
+use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, select};
@@ -22,8 +22,9 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(if cfg!(test) {
     2 * CONNECT_TIMEOUT_SECS
 });
 
-/// Some servers say `is_final` at the end, but never `"Done!"`.
-const LAST_WORD: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
+/// Some servers say `is_final` at the end, but never `"Done!"`. They can
+/// need a while for one more sentence, so this is not a short wait.
+const LAST_WORD: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 12 });
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -74,7 +75,7 @@ pub(crate) async fn online(
 ) -> Result<String, String> {
     let (mut send, mut arriving) = socket.split();
     let beat = quiet / 3;
-    let all_sent = AtomicBool::new(false);
+    let all_sent = Cell::new(None);
     let sending = async {
         let mut asked = Instant::now();
         let mut ended = false;
@@ -93,7 +94,7 @@ pub(crate) async fn online(
                 Some(None) => {
                     ended = true;
                     send.send(Message::text("Done")).await?;
-                    all_sent.store(true, Ordering::SeqCst);
+                    all_sent.set(Some(Instant::now()));
                 }
                 None => {}
             }
@@ -105,24 +106,22 @@ pub(crate) async fn online(
     };
     let hearing = async {
         let mut sentences = Sentences::default();
-        let mut last_word: Option<Instant> = None;
+        let mut last_word = Instant::now();
         loop {
-            let limit = match last_word {
-                Some(at) => LAST_WORD.saturating_sub(at.elapsed()),
-                None => quiet,
-            };
-            let Ok(message) = timeout(limit, arriving.next()).await else {
-                if last_word.is_some() {
-                    break;
-                }
+            // Answers to pings come all the time, so this is seen soon.
+            let sent = all_sent.get().filter(|_| sentences.may_be_all());
+            if sent.is_some_and(|sent| last_word.max(sent).elapsed() >= LAST_WORD) {
+                break;
+            }
+            let Ok(message) = timeout(quiet, arriving.next()).await else {
                 return Err("ws read: the server is gone".to_string());
             };
-            let all_sent = all_sent.load(Ordering::SeqCst);
+            let all_sent = all_sent.get().is_some();
             match message {
                 Some(Ok(Message::Text(t))) if t.as_str() == "Done!" => break,
                 Some(Ok(Message::Text(t))) => {
                     sentences.hear(&t);
-                    last_word = (all_sent && sentences.may_be_all()).then(Instant::now);
+                    last_word = Instant::now();
                 }
                 Some(Ok(Message::Close(why))) => {
                     let normal = why.is_none_or(|why| why.code == CloseCode::Normal);
@@ -270,6 +269,8 @@ mod tests {
         assert_eq!(text, "One two");
     }
 
+    const PAUSE: &str = "a slow sentence";
+
     /// What `online` makes of a server that waits for `sound` messages (one
     /// may be "Done"), sends `answers` and closes with `code`, or not at all.
     fn told(
@@ -286,7 +287,11 @@ mod tests {
                 while socket.read().unwrap().is_ping() {}
             }
             for answer in answers {
-                socket.send(Message::text(*answer)).unwrap();
+                if *answer == PAUSE {
+                    std::thread::sleep(LAST_WORD * 7 / 10);
+                } else {
+                    socket.send(Message::text(*answer)).unwrap();
+                }
             }
             if let Some(code) = code {
                 let reason = Default::default();
@@ -323,6 +328,20 @@ mod tests {
         assert!(told(4, PART, Some(1011)).is_err());
         // Neither "Done!" nor a goodbye.
         assert_eq!(told(4, LAST, None).unwrap(), "all of it");
+        // Not even when the speaker had been silent before the end.
+        assert_eq!(told(1, LAST, None).unwrap(), "all of it");
+        // A slow server says its sentences one by one.
+        const SLOW: &[&str] = &[
+            r#"{"text":"One.","is_final":true}"#,
+            PAUSE,
+            r#"{"text":"Tw","is_final":false}"#,
+            PAUSE,
+            PAUSE,
+            r#"{"text":"Two.","is_final":true}"#,
+            PAUSE,
+            r#"{"text":"Three.","is_final":true}"#,
+        ];
+        assert_eq!(told(4, SLOW, None).unwrap(), "One. Two. Three.");
     }
 
     #[test]

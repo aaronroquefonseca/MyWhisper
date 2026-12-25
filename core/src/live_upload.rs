@@ -210,16 +210,20 @@ impl Upload {
             .map_err(|e| format!("multipart: {e}"))?;
         let answer = signed(client.post(&url)).multipart(form.part("file", file));
         // It comes at once, but proxies may keep it until all of the sound
-        // is there. That takes a while on a slow connection: wait as long as
-        // the server can be reached.
+        // is there. That takes a while on a slow connection: wait while the
+        // server can be reached, but only so long, because this connection
+        // can be dead when a new one works.
         let late = async {
             let _ = ended.await;
-            loop {
-                sleep(QUIET).await;
-                if models().timeout(QUIET).send().await.is_err() {
-                    break;
+            let reached = async {
+                loop {
+                    sleep(QUIET).await;
+                    if models().timeout(QUIET).send().await.is_err() {
+                        break;
+                    }
                 }
-            }
+            };
+            let _ = timeout(4 * QUIET, reached).await;
         };
         let answer = match select(std::pin::pin!(answer.send()), std::pin::pin!(late)).await {
             Either::Left((answer, _)) => answer,
@@ -475,27 +479,32 @@ mod tests {
 
     #[test]
     fn a_dead_connection_is_noticed_soon() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let stt = settings(&format!("http://{}", listener.local_addr().unwrap()));
-        std::thread::spawn(move || {
-            let mut open = Vec::new();
-            for socket in listener.incoming() {
-                let mut socket = socket.unwrap();
-                let mut reader = BufReader::new(socket.try_clone().unwrap());
-                head(&mut reader);
-                answer(&mut socket, r#"{"data":[{"id":"mywhisper"}]}"#);
-                head(&mut reader);
-                // It begins to answer, and then nothing more comes.
-                write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n:\n\n").unwrap();
-                open.push((socket, reader));
-            }
-        });
-        let live = start(&stt);
-        live.push(&[1; 4800]);
-        wait_until_ready(&live);
-        let begun = Instant::now();
-        assert!(live.finish(&stt, ChainPart::All, || false).is_none());
-        assert!(begun.elapsed() < 3 * QUIET);
+        // It begins to answer and then nothing more comes; or nothing comes
+        // at all, though the computer still answers on new connections.
+        const BEGUN: &str = "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n:\n\n";
+        for (begins, limit) in [(BEGUN, 3 * QUIET), ("", 6 * QUIET)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let stt = settings(&format!("http://{}", listener.local_addr().unwrap()));
+            std::thread::spawn(move || {
+                for socket in listener.incoming() {
+                    let mut socket = socket.unwrap();
+                    std::thread::spawn(move || {
+                        let mut reader = BufReader::new(socket.try_clone().unwrap());
+                        while head(&mut reader).starts_with("GET ") {
+                            answer(&mut socket, r#"{"data":[{"id":"mywhisper"}]}"#);
+                        }
+                        write!(socket, "{begins}").unwrap();
+                        let _ = reader.read_to_end(&mut Vec::new());
+                    });
+                }
+            });
+            let live = start(&stt);
+            live.push(&[1; 4800]);
+            wait_until_ready(&live);
+            let begun = Instant::now();
+            assert!(live.finish(&stt, ChainPart::All, || false).is_none());
+            assert!(begun.elapsed() < limit);
+        }
     }
 
     #[test]
