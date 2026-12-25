@@ -288,7 +288,7 @@ pub(crate) fn http_transcribe_url(base: &str) -> String {
 /// the engine post-guard (stale results settle) cover delivery.
 pub(crate) const CONNECT_TIMEOUT_SECS: u64 = 5;
 pub(crate) const INFERENCE_TIMEOUT_SECS: u64 = 180;
-const RESPONSE_CAP: usize = 1024 * 1024;
+pub(crate) const RESPONSE_CAP: usize = 1024 * 1024;
 
 /// Read a bounded UTF-8 body: reject oversized replies from the
 /// `Content-Length` header when present, enforce the byte cap while
@@ -516,133 +516,23 @@ fn post_gemini(
     Ok(gemini_answer(&v)?.trim().to_string())
 }
 
-fn reply_text(msg: &str) -> Option<(String, bool)> {
-    let v: serde_json::Value = serde_json::from_str(msg).ok()?;
-    let text = v
-        .get("text")
-        .and_then(|t| t.as_str())
-        .unwrap_or("")
-        .to_string();
-    let done = v.get("is_final").and_then(|b| b.as_bool()).unwrap_or(false);
-    Some((text, done))
-}
-
-pub(crate) type Socket =
-    tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
-
-pub(crate) fn ws_connect(url: &str, api_key: &str) -> Result<Socket, String> {
-    use tungstenite::client::IntoClientRequest;
-    use tungstenite::http::header::{AUTHORIZATION, HeaderValue};
-    use tungstenite::stream::MaybeTlsStream;
-
-    let mut request = url
-        .trim()
-        .into_client_request()
-        .map_err(|e| format!("ws address: {e}"))?;
-    if !api_key.trim().is_empty() {
-        let value = HeaderValue::from_str(&format!("Bearer {}", api_key.trim()))
-            .map_err(|_| "this key cannot be sent")?;
-        request.headers_mut().insert(AUTHORIZATION, value);
-    }
-    let (socket, _) = tungstenite::connect(request).map_err(|e| format!("ws connect: {e}"))?;
-    let stream = match socket.get_ref() {
-        MaybeTlsStream::Plain(stream) => Some(stream),
-        MaybeTlsStream::Rustls(stream) => Some(stream.get_ref()),
-        _ => None,
-    };
-    if let Some(stream) = stream {
-        let limit = Some(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS));
-        let _ = stream.set_read_timeout(limit);
-        let _ = stream.set_write_timeout(limit);
-    }
-    Ok(socket)
-}
-
-fn f32le(samples: &[f32]) -> impl Iterator<Item = u8> {
-    samples.iter().flat_map(|s| s.to_le_bytes())
-}
-
-pub(crate) fn ws_send(socket: &mut Socket, samples: &[f32]) -> Result<(), String> {
-    let bytes: Vec<u8> = f32le(samples).collect();
-    socket
-        .send(tungstenite::Message::Binary(bytes.into()))
-        .map_err(|e| format!("ws send: {e}"))
-}
-
-/// End of the sound; the whole text. A server may close one sentence
-/// after another (`is_final`), and each answer covers only its own.
-pub(crate) fn ws_done(mut socket: Socket) -> Result<String, String> {
-    socket
-        .send(tungstenite::Message::Text("Done".into()))
-        .map_err(|e| format!("ws done: {e}"))?;
-    let (mut closed, mut open) = (Vec::new(), String::new());
-    loop {
-        match socket.read().map_err(|e| format!("ws read: {e}"))? {
-            tungstenite::Message::Text(t) if t.as_str() == "Done!" => break,
-            tungstenite::Message::Text(t) => {
-                if let Some((text, done)) = reply_text(&t) {
-                    open = text;
-                    if done {
-                        closed.push(std::mem::take(&mut open));
-                    }
-                }
+fn ws_transcribe(entry: &SttChainEntry, pcm_f32: &[f32]) -> Result<String, String> {
+    let limit = std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS);
+    crate::ws::block_on(async {
+        let work = async {
+            let socket = crate::ws::connect(&entry.url, &entry.api_key).await?;
+            if entry.streaming {
+                let mut chunks = pcm_f32.chunks(8000);
+                let sound = async || chunks.next().map(<[f32]>::to_vec);
+                crate::ws::online(socket, sound, limit).await
+            } else {
+                crate::ws::offline(socket, pcm_f32).await
             }
-            tungstenite::Message::Close(_) => break,
-            _ => {}
-        }
-    }
-    let _ = socket.close(None);
-    closed.push(open);
-    let words = closed.iter().flat_map(|text| text.split_whitespace());
-    Ok(words.collect::<Vec<_>>().join(" "))
-}
-
-/// Sherpa-online (streaming) protocol: binary f32LE chunks, `"Done"`,
-/// JSON partials with `text`/`is_final`, then `"Done!"`.
-fn ws_online(url: &str, api_key: &str, pcm_f32: &[f32]) -> Result<String, String> {
-    let mut socket = ws_connect(url, api_key)?;
-    for chunk in pcm_f32.chunks(8000) {
-        ws_send(&mut socket, chunk)?;
-    }
-    ws_done(socket)
-}
-
-/// Sherpa-offline protocol: `[rate u32 LE][frames u32 LE][f32 LE…]`,
-/// single JSON reply with `text`.
-fn ws_offline(url: &str, api_key: &str, pcm_f32: &[f32]) -> Result<String, String> {
-    let mut sock = ws_connect(url, api_key)?;
-    let mut raw = Vec::with_capacity(8 + pcm_f32.len() * 4);
-    raw.extend_from_slice(&16000u32.to_le_bytes());
-    raw.extend_from_slice(&(pcm_f32.len() as u32).to_le_bytes());
-    raw.extend(f32le(pcm_f32));
-    sock.send(tungstenite::Message::Binary(raw.into()))
-        .map_err(|e| format!("ws send: {e}"))?;
-    let mut last = String::new();
-    loop {
-        let msg = sock.read().map_err(|e| format!("ws read: {e}"))?;
-        match msg {
-            tungstenite::Message::Text(t) => {
-                if let Some((text, done)) = reply_text(&t) {
-                    if !text.is_empty() {
-                        last = text;
-                    }
-                    if done {
-                        break;
-                    }
-                    if !last.is_empty() {
-                        break;
-                    }
-                } else if !t.trim().is_empty() {
-                    last = t.to_string();
-                    break;
-                }
-            }
-            tungstenite::Message::Close(_) => break,
-            _ => {}
-        }
-    }
-    let _ = sock.close(None);
-    Ok(last)
+        };
+        tokio::time::timeout(limit, work)
+            .await
+            .unwrap_or_else(|_| Err("ws read: no answer in time".to_string()))
+    })
 }
 
 pub(crate) fn transcribe_entry(
@@ -670,11 +560,7 @@ pub(crate) fn transcribe_entry(
                 return Err("self-hosted entry has no URL".to_string());
             }
             if is_ws(&entry.url) {
-                let text = if entry.streaming {
-                    ws_online(&entry.url, &entry.api_key, pcm_f32)?
-                } else {
-                    ws_offline(&entry.url, &entry.api_key, pcm_f32)?
-                };
+                let text = ws_transcribe(entry, pcm_f32)?;
                 Ok(Transcript {
                     text,
                     engine: format!("self-hosted {}", entry.url.trim()),
@@ -810,6 +696,7 @@ pub fn transcribe_chain(
         samples_16k_i16,
         words,
         server_generation(),
+        None,
     )
 }
 
@@ -820,12 +707,14 @@ pub fn transcribe_chain(
 /// after admission aborts before any further upload, so cancelled
 /// recordings NEVER reach a fallback entry. Stale delivery without a
 /// witness (direct callers) still relies on the engine post-guard.
+/// `failed`: the first entry had its try (`live_upload`), with this error.
 pub fn transcribe_chain_witnessed(
     stt: &SttSettings,
     part: ChainPart,
     samples_16k_i16: &[i16],
     words: &[String],
     witness: u64,
+    mut failed: Option<String>,
 ) -> Result<Transcript, String> {
     let pcm_f32: Vec<f32> = samples_16k_i16
         .iter()
@@ -850,7 +739,11 @@ pub fn transcribe_chain_witnessed(
             );
         }
         usable += 1;
-        match transcribe_entry(entry, stt, &wav, &pcm_f32, words) {
+        let answer = match failed.take() {
+            Some(error) => Err(error),
+            None => transcribe_entry(entry, stt, &wav, &pcm_f32, words),
+        };
+        match answer {
             Ok(t) => return Ok(t),
             Err(e) => errors.push(format!("{}: {e}", entry.name)),
         }
@@ -2132,9 +2025,15 @@ mod tests {
         // Admission witness, then a cancel lands before the chain runs.
         let witness = server_generation();
         record_stop(&stt_fingerprint(&stt));
-        let err =
-            transcribe_chain_witnessed(&stt, ChainPart::All, &vec![1000i16; 1600], &[], witness)
-                .unwrap_err();
+        let err = transcribe_chain_witnessed(
+            &stt,
+            ChainPart::All,
+            &vec![1000i16; 1600],
+            &[],
+            witness,
+            None,
+        )
+        .unwrap_err();
         assert!(
             err.contains("superseded") || err.contains("cancelled"),
             "stale chain must abort, got: {err}"
@@ -2176,6 +2075,7 @@ mod tests {
             &pcm,
             &[],
             server_generation(),
+            None,
         )
         .unwrap_err();
         assert!(
@@ -2187,9 +2087,15 @@ mod tests {
             0,
             "B must wait for the Local attempt"
         );
-        let t =
-            transcribe_chain_witnessed(&stt, ChainPart::AfterLocal, &pcm, &[], server_generation())
-                .unwrap();
+        let t = transcribe_chain_witnessed(
+            &stt,
+            ChainPart::AfterLocal,
+            &pcm,
+            &[],
+            server_generation(),
+            None,
+        )
+        .unwrap();
         assert_eq!(t.text, "b");
         srv_b.join().unwrap();
         assert_eq!(hits_b.load(Ordering::SeqCst), 1);
@@ -2215,6 +2121,7 @@ mod tests {
             &vec![1000i16; 1600],
             &[],
             server_generation(),
+            None,
         )
         .unwrap();
         assert_eq!(t.text, "hello");
@@ -2222,6 +2129,33 @@ mod tests {
         srv_b.join().unwrap();
         assert_eq!(hits_a.load(Ordering::SeqCst), 1);
         assert_eq!(hits_b.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn an_entry_that_had_its_try_is_not_asked_again() {
+        use std::sync::atomic::Ordering;
+        let _guard = status_test_lock();
+        reset_status_state();
+        let (url_a, hits_a, srv_a) = stub_server(r#"{"text":"again"}"#);
+        let (url_b, _, srv_b) = stub_server(r#"{"text":"fallback"}"#);
+        let mut stt = stt_auto(
+            vec![
+                self_hosted_entry("A", &url_a),
+                self_hosted_entry("B", &url_b),
+            ],
+            false,
+        );
+        let run = |stt: &SttSettings| {
+            let failed = Some("too long".to_string());
+            let pcm = [1000; 1600];
+            transcribe_chain_witnessed(stt, ChainPart::All, &pcm, &[], server_generation(), failed)
+        };
+        assert_eq!(run(&stt).unwrap().text, "fallback");
+        stt.entries.pop();
+        assert_eq!(run(&stt).unwrap_err(), "A: too long");
+        srv_a.join().unwrap();
+        srv_b.join().unwrap();
+        assert_eq!(hits_a.load(Ordering::SeqCst), 0);
     }
 
     #[test]

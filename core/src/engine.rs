@@ -699,6 +699,8 @@ impl Engine {
     /// must present (see [`UTTERANCE_TOKEN`]).
     pub fn start_utterance(&mut self, rate: u32) -> u64 {
         self.held = None;
+        // Another process may have removed the server meanwhile.
+        self.settings = self.store.load_settings();
         let words = || self.store.load_words().unwrap_or_default();
         self.live = LiveUpload::start(&self.settings.stt, words, rate);
         self.recorder.start(rate);
@@ -1223,15 +1225,17 @@ impl FinishJob {
                 // there is deliberately no pack hashing on this path.
                 let early =
                     live.and_then(|live| live.finish(&self.settings.stt, self.part, superseded));
-                let chain = early.map(Ok).unwrap_or_else(|| {
-                    transcribe_chain_witnessed(
+                let chain = match early {
+                    Some(Ok(text)) => Ok(text),
+                    early => transcribe_chain_witnessed(
                         &self.settings.stt,
                         self.part,
                         &pcm16,
                         &self.words,
                         witness,
-                    )
-                });
+                        early.and_then(Result::err),
+                    ),
+                };
                 let Transcript { text: raw, engine } = match chain {
                     Ok(t) => t,
                     Err(error) => {
@@ -1705,6 +1709,26 @@ mod tests {
         // before the history write, never after it.
         assert_eq!(history_before, "[]");
         assert_eq!(eng.history_json(10), "[]");
+    }
+
+    #[test]
+    fn a_server_removed_by_another_process_gets_nothing() {
+        let _guard = status_test_lock();
+        let mut eng = open_engine();
+        let mut entry = self_hosted_entry("Old", "http://127.0.0.1:9");
+        entry.streaming = true;
+        eng.put_settings(&settings_with(entry.clone())).unwrap();
+        eng.start_utterance(16000);
+        assert!(eng.live.is_some());
+        eng.cancel_utterance();
+        assert!(eng.live.is_none());
+        // The app on the iPhone, while the keyboard stays open.
+        entry.streaming = false;
+        let changed: AppSettings = serde_json::from_str(&settings_with(entry)).unwrap();
+        eng.store.save_settings(&changed).unwrap();
+        eng.start_utterance(16000);
+        assert!(eng.live.is_none());
+        eng.cancel_utterance();
     }
 
     /// Self-hosted (closed port, fails fast) → Local → `below`.

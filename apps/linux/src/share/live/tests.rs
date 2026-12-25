@@ -187,7 +187,10 @@ fn who_hangs_up_leaves_the_line() {
     waiting.send(Message::text("Done")).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     drop(waiting);
-    assert!(answer(slow).contains(".done"));
+    // Meanwhile, who waits hears that somebody is there.
+    let text = answer(slow);
+    let sign = text.find("\n:\n").unwrap();
+    assert!(sign < text.find(".done").unwrap());
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(looks.load(Ordering::SeqCst), 1);
 }
@@ -201,6 +204,16 @@ fn connect(settings: &SharingSettings) -> tungstenite::WebSocket<impl std::io::R
     let headers = request.headers_mut();
     headers.insert(header::AUTHORIZATION, password.unwrap());
     tungstenite::connect(request).unwrap().0
+}
+
+/// The next text, without the signs of life before it.
+fn read(socket: &mut tungstenite::WebSocket<impl std::io::Read + Write>) -> String {
+    loop {
+        let message = socket.read().unwrap();
+        if !message.is_ping() {
+            return message.into_text().unwrap().to_string();
+        }
+    }
 }
 
 fn sound(seconds: usize) -> Vec<u8> {
@@ -267,12 +280,12 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
     let wish = r#"{"language": "es", "prompt": "Aarón, niri"}"#;
     socket.send(Message::text(wish)).unwrap();
     socket.send(Message::binary(sound(2))).unwrap();
-    let early = socket.read().unwrap().into_text().unwrap();
+    let early = read(&mut socket);
     assert_eq!(early, r#"{"is_final":false,"text":"es Aarón niri w1 w2"}"#);
     socket.send(Message::text("Done")).unwrap();
-    let last = socket.read().unwrap().into_text().unwrap();
+    let last = read(&mut socket);
     assert_eq!(last, r#"{"is_final":true,"text":"es Aarón niri w1 w2"}"#);
-    assert_eq!(socket.read().unwrap().into_text().unwrap(), "Done!");
+    assert_eq!(read(&mut socket), "Done!");
     assert!(socket.read().unwrap().is_close());
 
     // The phone apps with streaming off: all at once, without "Done". They
@@ -283,7 +296,7 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
         whole.extend((seconds as u32 * ENGINE_RATE).to_le_bytes());
         whole.extend(sound(seconds));
         socket.send(Message::binary(whole)).unwrap();
-        let text = socket.read().unwrap().into_text().unwrap();
+        let text = read(&mut socket);
         assert!(
             text.starts_with(r#"{"is_final":true,"text":"w1 w2 w3"#),
             "{text}"
@@ -304,7 +317,7 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
             socket.send(Message::binary(part)).unwrap();
             std::thread::sleep(Duration::from_millis(2));
         }
-        let error = socket.read().unwrap().into_text().unwrap();
+        let error = read(&mut socket);
         assert!(error.contains("no model"), "{error}");
         if spoken {
             socket.send(Message::text("Done")).unwrap();

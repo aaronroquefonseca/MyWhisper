@@ -6,29 +6,37 @@
 //! protocol. `http(s)://` ones only if they are a computer running
 //! MyWhisper, because others may not take a file without a size.
 
-use std::io::Read;
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use reqwest::blocking::multipart::{Form, Part};
+use futures_util::future::{Either, select};
+use reqwest::multipart::{Form, Part};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::{oneshot, watch};
+use tokio::time::{sleep, timeout};
 
+use crate::audio::{Resampler, f32_to_i16};
 use crate::server_stt::{
-    CONNECT_TIMEOUT_SECS, ChainPart, INFERENCE_TIMEOUT_SECS, Transcript, capped_text,
-    http_transcribe_url, is_ws, part_entries, ws_connect, ws_done, ws_send,
+    CONNECT_TIMEOUT_SECS, ChainPart, INFERENCE_TIMEOUT_SECS, RESPONSE_CAP, Transcript,
+    http_transcribe_url, is_ws, part_entries,
 };
 use crate::settings::{SttChainEntry, SttEntryKind, SttSettings};
 use crate::textnorm::{WHISPER_PROMPT_CHARS, dictionary_prompt};
 
-/// Longest recording, with room for its text.
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(3700);
+/// A computer running MyWhisper says every 2 s that it is there. After
+/// this long without a word, the connection is dead.
+const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 6 });
 
 pub struct LiveUpload {
+    /// Dropped first: nothing more is sent, and the connection is cut.
+    _wanted: watch::Sender<()>,
     entry: SttChainEntry,
     language: String,
-    /// `None` ends the recording. Dropping this without it gives it up.
-    sound: Sender<Option<Vec<i16>>>,
+    /// `None` ends the recording.
+    sound: UnboundedSender<Option<Vec<i16>>>,
     /// The server takes it.
     ready: Arc<AtomicBool>,
     text: Receiver<Result<String, String>>,
@@ -49,27 +57,36 @@ impl LiveUpload {
     ) -> Option<Self> {
         let entry = first(stt, ChainPart::All)?.clone();
         let prompt = dictionary_prompt(&words(), WHISPER_PROMPT_CHARS);
-        let (sound, heard) = mpsc::channel();
+        let (sound, heard) = unbounded_channel();
         let (say, text) = mpsc::channel();
+        let (wanted, still_wanted) = watch::channel(());
         let ready = Arc::new(AtomicBool::new(false));
         let upload = Upload {
             entry: entry.clone(),
             language: stt.language.clone(),
             prompt,
-            rate,
             ready: ready.clone(),
+        };
+        let sound_in = Sound {
+            heard,
+            wanted: still_wanted.clone(),
+            resampler: Resampler::new(rate),
         };
         std::thread::Builder::new()
             .name("live-upload".into())
             .spawn(move || {
-                let _ = say.send(if is_ws(&upload.entry.url) {
-                    upload.websocket(&heard)
-                } else {
-                    upload.http(heard)
-                });
+                let mut wanted = still_wanted;
+                let _ = say.send(crate::ws::block_on(async {
+                    let given_up = std::pin::pin!(wanted.changed());
+                    match select(given_up, std::pin::pin!(upload.run(sound_in))).await {
+                        Either::Left(_) => Err("given up".to_string()),
+                        Either::Right((text, _)) => text,
+                    }
+                }));
             })
             .ok()?;
         Some(Self {
+            _wanted: wanted,
             entry,
             language: stt.language.clone(),
             sound,
@@ -82,13 +99,15 @@ impl LiveUpload {
         let _ = self.sound.send(Some(samples.to_vec()));
     }
 
-    /// The text, unless the settings changed meanwhile or anything failed.
+    /// The text. `None` if the settings changed meanwhile or anything
+    /// failed: send the recording the usual way. An error if this server
+    /// had all the time it can get.
     pub fn finish(
         self,
         stt: &SttSettings,
         part: ChainPart,
         superseded: impl Fn() -> bool,
-    ) -> Option<Transcript> {
+    ) -> Option<Result<Transcript, String>> {
         if first(stt, part) != Some(&self.entry)
             || stt.language != self.language
             // Still connecting: the usual way is as fast.
@@ -98,15 +117,18 @@ impl LiveUpload {
         }
         self.sound.send(None).ok()?;
         let limit = Instant::now() + Duration::from_secs(INFERENCE_TIMEOUT_SECS);
-        while Instant::now() < limit && !superseded() {
+        while !superseded() {
             match self.text.recv_timeout(Duration::from_millis(100)) {
                 Ok(Ok(text)) if !text.is_empty() => {
-                    return Some(Transcript {
+                    return Some(Ok(Transcript {
                         text,
                         engine: format!("self-hosted {}", self.entry.url.trim()),
-                    });
+                    }));
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) if Instant::now() < limit => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    return Some(Err("the server took too long".to_string()));
+                }
                 Ok(_) | Err(RecvTimeoutError::Disconnected) => return None,
             }
         }
@@ -114,34 +136,50 @@ impl LiveUpload {
     }
 }
 
+/// The recording as it is made.
+struct Sound {
+    heard: UnboundedReceiver<Option<Vec<i16>>>,
+    wanted: watch::Receiver<()>,
+    resampler: Resampler,
+}
+
+impl Sound {
+    /// The next samples at 16 kHz; `None` at the end.
+    async fn next(&mut self) -> Option<Vec<f32>> {
+        match self.heard.recv().await {
+            // Given up. What still waits must not leave the phone.
+            _ if self.wanted.has_changed().is_err() => std::future::pending().await,
+            Some(Some(samples)) => Some(self.resampler.process(&samples)),
+            _ => None,
+        }
+    }
+}
+
 struct Upload {
     entry: SttChainEntry,
     language: String,
     prompt: Option<String>,
-    rate: u32,
     ready: Arc<AtomicBool>,
 }
 
 impl Upload {
-    fn websocket(self, heard: &Receiver<Option<Vec<i16>>>) -> Result<String, String> {
-        let mut socket = ws_connect(&self.entry.url, &self.entry.api_key)?;
-        self.ready.store(true, Ordering::SeqCst);
-        let mut resampler = crate::audio::Resampler::new(self.rate);
-        while let Some(samples) = heard.recv().map_err(|_| "given up")? {
-            ws_send(&mut socket, &resampler.process(&samples))?;
+    async fn run(self, mut sound: Sound) -> Result<String, String> {
+        if !is_ws(&self.entry.url) {
+            return self.http(sound).await;
         }
-        ws_done(socket)
+        let socket = crate::ws::connect(&self.entry.url, &self.entry.api_key).await?;
+        self.ready.store(true, Ordering::SeqCst);
+        crate::ws::online(socket, async || sound.next().await, QUIET).await
     }
 
-    fn http(self, heard: Receiver<Option<Vec<i16>>>) -> Result<String, String> {
+    async fn http(self, sound: Sound) -> Result<String, String> {
         let url = http_transcribe_url(self.entry.url.trim());
-        let client = crate::tls::blocking_client()?
+        let client = crate::tls::client()?
             .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-            .timeout(TOTAL_TIMEOUT)
             .build()
             .map_err(|e| format!("http client: {e}"))?;
         let key = self.entry.api_key.trim();
-        let signed = |request: reqwest::blocking::RequestBuilder| match key {
+        let signed = |request: reqwest::RequestBuilder| match key {
             "" => request,
             key => request.bearer_auth(key),
         };
@@ -149,8 +187,9 @@ impl Upload {
         let base = url.strip_suffix("/audio/transcriptions");
         let models = format!("{}/models", base.ok_or("unusual address")?);
         let models = signed(client.get(models).timeout(Duration::from_secs(10)));
-        let models = capped_text(models.send().map_err(|e| e.to_string())?, "models")?;
-        let models: serde_json::Value = serde_json::from_str(&models).map_err(|e| e.to_string())?;
+        let models = capped(models.send().await, Duration::from_secs(10)).await?;
+        let models: serde_json::Value =
+            serde_json::from_slice(&models).map_err(|e| e.to_string())?;
         if models.pointer("/data/0/id").and_then(|id| id.as_str()) != Some("mywhisper") {
             return Err("this server gets whole recordings only".into());
         }
@@ -164,76 +203,89 @@ impl Upload {
         if let Some(prompt) = self.prompt {
             form = form.text("prompt", prompt);
         }
-        let file = Part::reader(WavInTheMaking::new(self.rate, heard))
+        let (all_sent, ended) = oneshot::channel();
+        let file = Part::stream(reqwest::Body::wrap_stream(wav(sound, all_sent)))
             .file_name("audio.wav")
             .mime_str("audio/wav")
             .map_err(|e| format!("multipart: {e}"))?;
-        let answer = signed(client.post(&url))
-            .multipart(form.part("file", file))
-            .send()
-            .map_err(|e| format!("request: {e}"))?;
-        if !answer.status().is_success() {
-            return Err(format!("server {}", answer.status()));
+        let answer = signed(client.post(&url)).multipart(form.part("file", file));
+        // It comes at once, but proxies may keep it until the end.
+        let late = async {
+            let _ = ended.await;
+            sleep(QUIET).await;
+        };
+        let answer = match select(std::pin::pin!(answer.send()), std::pin::pin!(late)).await {
+            Either::Left((answer, _)) => answer,
+            Either::Right(_) => return Err("no answer".into()),
+        };
+        whole_text(&capped(answer, QUIET).await?).ok_or_else(|| "no text came".to_string())
+    }
+}
+
+/// The body of an answer that never stops for longer than `quiet`.
+async fn capped(
+    answer: reqwest::Result<reqwest::Response>,
+    quiet: Duration,
+) -> Result<Vec<u8>, String> {
+    let mut answer = answer.map_err(|e| format!("request: {e}"))?;
+    if !answer.status().is_success() {
+        return Err(format!("server {}", answer.status()));
+    }
+    let mut body = Vec::new();
+    loop {
+        let more = timeout(quiet, answer.chunk()).await;
+        match more.map_err(|_| "the server is gone")? {
+            Ok(Some(more)) if body.len() + more.len() > RESPONSE_CAP => {
+                return Err("response size limit exceeded".into());
+            }
+            Ok(Some(more)) => body.extend_from_slice(&more),
+            Ok(None) => return Ok(body),
+            Err(e) => return Err(format!("read body: {e}")),
         }
-        whole_text(&capped_text(answer, "transcription")?).ok_or_else(|| "no text came".to_string())
     }
 }
 
 /// The last event has the whole text.
-fn whole_text(events: &str) -> Option<String> {
-    events
+fn whole_text(events: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(events)
         .lines()
         .filter_map(|line| serde_json::from_str(line.strip_prefix("data:")?.trim()).ok())
         .find(|event: &serde_json::Value| event["type"] == "transcript.text.done")
         .and_then(|event| Some(event["text"].as_str()?.trim().to_string()))
 }
 
-/// A WAV file that grows with the recording. The HTTP client reads 8 KB at a
-/// time, a quarter of a second.
-struct WavInTheMaking {
-    heard: Receiver<Option<Vec<i16>>>,
-    /// Bytes to hand out, from `at` on.
-    bytes: Vec<u8>,
-    at: usize,
-}
-
-impl WavInTheMaking {
-    fn new(rate: u32, heard: Receiver<Option<Vec<i16>>>) -> Self {
-        let mut head = crate::audio::wav_bytes_16k(&[]);
-        head[24..28].copy_from_slice(&rate.to_le_bytes());
-        head[28..32].copy_from_slice(&(rate * 2).to_le_bytes());
-        // Nobody knows the size yet.
-        head[4..8].fill(0xff);
-        head[40..44].fill(0xff);
-        Self {
-            heard,
-            bytes: head,
-            at: 0,
-        }
-    }
-}
-
-impl Read for WavInTheMaking {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        while self.at == self.bytes.len() {
-            let given_up = |_| std::io::Error::other("the recording was given up");
-            let Some(samples) = self.heard.recv().map_err(given_up)? else {
-                return Ok(0);
-            };
-            self.bytes = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-            self.at = 0;
-        }
-        let n = out.len().min(self.bytes.len() - self.at);
-        out[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
-        self.at += n;
-        Ok(n)
-    }
+/// A WAV file that grows with the recording.
+fn wav(
+    sound: Sound,
+    all_sent: oneshot::Sender<()>,
+) -> impl futures_util::Stream<Item = Result<Vec<u8>, Infallible>> {
+    let mut head = crate::audio::wav_bytes_16k(&[]);
+    // Nobody knows the size yet.
+    head[4..8].fill(0xff);
+    head[40..44].fill(0xff);
+    let state = (Some(head), sound, all_sent);
+    futures_util::stream::unfold(state, |(head, mut sound, all_sent)| async move {
+        let bytes = match head {
+            Some(head) => head,
+            None => match sound.next().await {
+                Some(samples) => f32_to_i16(&samples)
+                    .iter()
+                    .flat_map(|sample| sample.to_le_bytes())
+                    .collect(),
+                None => {
+                    let _ = all_sent.send(());
+                    return None;
+                }
+            },
+        };
+        Some((Ok(bytes), (None, sound, all_sent)))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{TcpListener, TcpStream};
 
     fn settings(url: &str) -> SttSettings {
@@ -339,6 +391,12 @@ mod tests {
         (url, told)
     }
 
+    /// A moment of sound as it is sent.
+    fn wire(sample: i16) -> Vec<u8> {
+        let sent = f32_to_i16(&[f32::from(sample) / 32768.0])[0];
+        sent.to_le_bytes().repeat(480)
+    }
+
     /// Everything until `wanted` arrived.
     fn receive(told: &Receiver<Result<Vec<u8>, bool>>, wanted: &[u8]) -> Vec<u8> {
         let mut all = Vec::new();
@@ -354,7 +412,7 @@ mod tests {
         let stt = settings(&url);
         let live = start(&stt);
         live.push(&[0x1111; 8192]);
-        let form = receive(&told, &[0x11; 960]);
+        let form = receive(&told, &wire(0x1111));
         let text = String::from_utf8_lossy(&form);
         let place = |what: &str| {
             text.find(what)
@@ -364,11 +422,14 @@ mod tests {
         assert!(place("name=\"language\"\r\n\r\nes") < place("name=\"file\""));
         assert!(place("name=\"prompt\"\r\n\r\nAarón") < place("name=\"file\""));
         let wav = form.windows(4).position(|w| w == b"RIFF").unwrap();
-        assert_eq!(form[wav + 24..wav + 28], 48_000u32.to_le_bytes());
+        assert_eq!(form[wav + 24..wav + 28], 16_000u32.to_le_bytes());
         assert_eq!(form[wav + 40..wav + 44], [0xff; 4]);
         live.push(&[0x2222; 8192]);
-        receive(&told, &[0x22; 960]);
-        let text = live.finish(&stt, ChainPart::All, || false).unwrap();
+        receive(&told, &wire(0x2222));
+        let text = live
+            .finish(&stt, ChainPart::All, || false)
+            .unwrap()
+            .unwrap();
         assert_eq!(text.text, "Hola, mundo.");
         assert_eq!(text.engine, format!("self-hosted {url}"));
         while told.recv_timeout(Duration::from_secs(10)).unwrap() != Err(true) {}
@@ -376,9 +437,58 @@ mod tests {
         // Cancelled: the computer sees no end.
         let live = start(&stt);
         live.push(&[0x3333; 8192]);
-        receive(&told, &[0x33; 960]);
+        receive(&told, &wire(0x3333));
         drop(live);
         while told.recv_timeout(Duration::from_secs(10)).unwrap() != Err(false) {}
+    }
+
+    #[test]
+    fn a_cancelled_recording_stays_on_the_phone() {
+        for scheme in ["http", "ws"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let stt = settings(&format!("{scheme}://{}", listener.local_addr().unwrap()));
+            let live = start(&stt);
+            live.push(&[0x4444; 160_000]);
+            let mut socket = listener.accept().unwrap().0;
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            head(&mut reader);
+            drop(live);
+            // The connection is cut at once, though it still waited.
+            let limit = Some(Duration::from_secs(2));
+            socket.set_read_timeout(limit).unwrap();
+            let mut rest = Vec::new();
+            reader.read_to_end(&mut rest).unwrap();
+            assert!(rest.is_empty());
+            let _ = write!(socket, "HTTP/1.1 200 OK\r\n\r\n");
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err());
+        }
+    }
+
+    #[test]
+    fn a_dead_connection_is_noticed_soon() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stt = settings(&format!("http://{}", listener.local_addr().unwrap()));
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                head(&mut reader);
+                answer(&mut socket, r#"{"data":[{"id":"mywhisper"}]}"#);
+                head(&mut reader);
+                // It begins to answer, and then nothing more comes.
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n:\n\n").unwrap();
+                open.push((socket, reader));
+            }
+        });
+        let live = start(&stt);
+        live.push(&[1; 4800]);
+        wait_until_ready(&live);
+        let begun = Instant::now();
+        assert!(live.finish(&stt, ChainPart::All, || false).is_none());
+        assert!(begun.elapsed() < 3 * QUIET);
     }
 
     #[test]
@@ -432,7 +542,7 @@ mod tests {
         let stt = settings(&format!("ws://{}", listener.local_addr().unwrap()));
         let (tell, told) = mpsc::channel();
         std::thread::spawn(move || {
-            use tungstenite::Message;
+            use tokio_tungstenite::tungstenite::{self, Message};
             let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
             let mut samples = 0;
             loop {
@@ -460,7 +570,10 @@ mod tests {
         // 16 kHz, before the end.
         let heard = told.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!((1590..=1600).contains(&heard), "{heard}");
-        let text = live.finish(&stt, ChainPart::All, || false).unwrap();
+        let text = live
+            .finish(&stt, ChainPart::All, || false)
+            .unwrap()
+            .unwrap();
         assert_eq!(text.text, "Hola. ¿Qué tal?");
     }
 }

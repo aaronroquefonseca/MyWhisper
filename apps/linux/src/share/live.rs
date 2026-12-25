@@ -32,6 +32,9 @@ pub(super) type Listen = Arc<dyn Fn(Wish) -> Result<Live, String> + Send + Sync>
 
 /// A device that sends nothing for this long is gone.
 const IDLE: Duration = Duration::from_secs(30);
+/// How often a device hears that this computer is still there. The phone
+/// apps give up after 6 s without a word.
+const BEAT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2000 });
 /// Longest piece that is transcribed before the text so far is sent.
 const PIECE: usize = 30 * ENGINE_RATE as usize;
 const LOST: &str = "the audio did not arrive";
@@ -52,6 +55,11 @@ struct Heard {
     text: Text,
 }
 
+enum News {
+    Text(String),
+    None,
+}
+
 struct Text {
     so_far: watch::Receiver<String>,
     /// `None`: the recording was given up.
@@ -59,10 +67,16 @@ struct Text {
 }
 
 impl Text {
-    /// The next text so far; `None` when the whole text is there.
-    async fn next(&mut self) -> Option<String> {
-        self.so_far.changed().await.ok()?;
-        Some(self.so_far.borrow_and_update().clone())
+    /// The next text so far, or no news for a while; `None` when the whole
+    /// text is there.
+    async fn next(&mut self) -> Option<News> {
+        match tokio::time::timeout(BEAT, self.so_far.changed()).await {
+            Err(_) => Some(News::None),
+            Ok(changed) => {
+                changed.ok()?;
+                Some(News::Text(self.so_far.borrow_and_update().clone()))
+            }
+        }
     }
 
     async fn whole(self) -> Option<Result<String, String>> {
@@ -309,9 +323,14 @@ fn events(text: Text) -> Reply {
     let events =
         futures_util::stream::unfold(Some((text, Steady::default())), move |state| async move {
             let (mut text, mut steady) = state?;
-            while let Some(so_far) = text.next().await {
-                if let Some(news) = steady.more(&so_far, false) {
-                    return Some((delta(news), Some((text, steady))));
+            while let Some(news) = text.next().await {
+                let event = match news {
+                    News::Text(so_far) => steady.more(&so_far, false).map(delta),
+                    // A comment: apps skip it.
+                    News::None => Some(":\n\n".to_string()),
+                };
+                if let Some(event) = event {
+                    return Some((event, Some((text, steady))));
                 }
             }
             let last = match text.whole().await? {
@@ -488,8 +507,13 @@ async fn talk(socket: Socket, shared: &Shared) {
         let say = |text: &str, last: bool| {
             Message::text(serde_json::json!({"text": text, "is_final": last}).to_string())
         };
-        while let Some(so_far) = text.next().await {
-            if !at_once.load(Ordering::SeqCst) && send.send(say(&so_far, false)).await.is_err() {
+        while let Some(news) = text.next().await {
+            let message = match news {
+                News::Text(_) if at_once.load(Ordering::SeqCst) => continue,
+                News::Text(so_far) => say(&so_far, false),
+                News::None => Message::Ping(Bytes::new()),
+            };
+            if send.send(message).await.is_err() {
                 return;
             }
         }
