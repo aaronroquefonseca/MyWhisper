@@ -290,15 +290,17 @@ impl Drop for Job<'_> {
     }
 }
 
+fn is_processor(device: &str) -> bool {
+    device.eq_ignore_ascii_case("cpu")
+}
+
 impl State {
     fn is_current(&self, worker: &Arc<Worker>) -> bool {
         self.worker.as_ref().is_some_and(|w| Arc::ptr_eq(w, worker))
     }
 
     fn on_processor(&self) -> bool {
-        self.device
-            .as_deref()
-            .is_some_and(|device| device.eq_ignore_ascii_case("cpu"))
+        self.device.as_deref().is_some_and(is_processor)
     }
 
     /// Fell back to the processor, the card had time to recover, and

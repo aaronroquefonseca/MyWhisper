@@ -140,8 +140,18 @@ pub fn main() -> ! {
     // else in this process uses it.
     let socket = unsafe { UnixStream::from_raw_fd(0) };
     let load: Load = |library, model| {
-        super::library::Library::load(library, model)
-            .map(|(model, device)| (Box::new(model) as Box<dyn Model>, device))
+        let (model, device) = super::library::Library::load(library, model)?;
+        if !super::is_processor(&device) {
+            // Its first work ever makes the card's programs, which takes
+            // seconds: now, instead of in the first dictation. They depend
+            // on the length, so this is as long as a usual recording. Real
+            // work reports what fails.
+            let silence = vec![0.0; 12 * 16_000];
+            let _ = model
+                .session()
+                .and_then(|mut session| session.run(&silence, "en", &[]));
+        }
+        Ok((Box::new(model) as Box<dyn Model>, device))
     };
     serve(socket, load, HANGS)
 }
