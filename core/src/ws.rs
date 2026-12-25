@@ -107,15 +107,21 @@ pub(crate) async fn online(
     let hearing = async {
         let mut sentences = Sentences::default();
         let mut last_word = Instant::now();
+        let mut heard = Instant::now();
         loop {
-            // Answers to pings come all the time, so this is seen soon.
             let sent = all_sent.get().filter(|_| sentences.may_be_all());
             if sent.is_some_and(|sent| last_word.max(sent).elapsed() >= LAST_WORD) {
                 break;
             }
-            let Ok(message) = timeout(quiet, arriving.next()).await else {
+            // Often enough to see that the last word was said.
+            let look = quiet.min(LAST_WORD) / 3;
+            let Ok(message) = timeout(look, arriving.next()).await else {
+                if heard.elapsed() < quiet {
+                    continue;
+                }
                 return Err("ws read: the server is gone".to_string());
             };
+            heard = Instant::now();
             let all_sent = all_sent.get().is_some();
             match message {
                 Some(Ok(Message::Text(t))) if t.as_str() == "Done!" => break,
@@ -278,6 +284,16 @@ mod tests {
         answers: &'static [&str],
         code: Option<u16>,
     ) -> Result<String, String> {
+        told_within(messages, answers, code, Duration::from_secs(5))
+    }
+
+    /// With more than a minute of `quiet`, the server never answers a ping.
+    fn told_within(
+        messages: usize,
+        answers: &'static [&str],
+        code: Option<u16>,
+        quiet: Duration,
+    ) -> Result<String, String> {
         use tokio_tungstenite::tungstenite::{accept, protocol::CloseFrame};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -300,6 +316,9 @@ mod tests {
                     reason,
                 }));
             }
+            if quiet > Duration::from_secs(60) {
+                std::thread::sleep(quiet);
+            }
             while socket.read().is_ok() {}
         });
         block_on(async {
@@ -311,7 +330,7 @@ mod tests {
                 left -= 1;
                 (left >= 0).then(|| vec![0.5; 160])
             };
-            online(socket, sound, Duration::from_secs(5)).await
+            online(socket, sound, quiet).await
         })
     }
 
@@ -330,6 +349,11 @@ mod tests {
         assert_eq!(told(4, LAST, None).unwrap(), "all of it");
         // Not even when the speaker had been silent before the end.
         assert_eq!(told(1, LAST, None).unwrap(), "all of it");
+        // Nor when the whole recording is sent at once, with a long limit.
+        let begun = Instant::now();
+        let text = told_within(4, LAST, None, Duration::from_secs(180));
+        assert_eq!(text.unwrap(), "all of it");
+        assert!(begun.elapsed() < 4 * LAST_WORD);
         // A slow server says its sentences one by one.
         const SLOW: &[&str] = &[
             r#"{"text":"One.","is_final":true}"#,
