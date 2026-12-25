@@ -814,7 +814,8 @@ impl LanguageModelSettings {
     /// One-time seed for pre-list configs: convert legacy fields, or
     /// fall back to the default entry. Idempotent.
     pub fn ensure_seed(&mut self) {
-        // The default of earlier versions, which nobody chose or used.
+        // The default of earlier versions, with cleanup turned off. While it
+        // is on, somebody may use it.
         let old = LlmEntry::ollama("http://127.0.0.1:11434", "gemma4:e4b");
         if !self.cleanup_enabled && self.entries == [old] {
             self.entries.clear();

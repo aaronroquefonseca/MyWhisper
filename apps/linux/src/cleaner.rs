@@ -13,7 +13,8 @@
 //!
 //! Like in [`crate::engine`], a graphics card that fails is followed by the
 //! processor, Stop voids the tickets of earlier work, and a model that was
-//! turned off on purpose stays off until a recording needs it.
+//! turned off on purpose stays off until a recording needs it. That can be
+//! the one being made during the Stop: its text is still cleaned up.
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::io::Read;
@@ -92,6 +93,10 @@ impl Server {
             std::process::id(),
             STARTED.fetch_add(1, Ordering::SeqCst)
         ));
+        // The limit of the system, with the final NUL.
+        if socket.as_os_str().len() >= 108 {
+            return Err(failed(&"the path of its socket is too long"));
+        }
         let _ = std::fs::remove_file(&socket);
         // Settings for other llama.cpp programs of this user.
         for (name, _) in std::env::vars_os() {
@@ -119,6 +124,9 @@ impl Server {
         let client = reqwest::blocking::Client::builder()
             .unix_socket(socket.clone())
             .no_proxy()
+            // The server closes idle connections; a request that meets that
+            // moment would look like a dead process.
+            .pool_max_idle_per_host(0)
             .build()
             .map_err(|e| failed(&e))?;
         let mut child = command
@@ -165,7 +173,12 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        self.ask(system, "", 1).map(drop)
+        match self.ask(system, "", 1) {
+            // Instructions that are too long fail with the transcript too,
+            // and no other way to run the model would change that.
+            Ok(_) | Err(Fault::Refused(_)) => Ok(()),
+            Err(lost) => Err(lost),
+        }
     }
 
     fn ask(&self, system: &str, user: &str, limit: usize) -> Result<serde_json::Value, Fault> {
@@ -247,8 +260,13 @@ impl Cleaner {
         }
     }
 
-    /// Mirror every status change to `path`, for the settings window.
+    /// Mirror every status change to `path`, for the settings window. For
+    /// the start of the service: sockets of one that crashed are removed.
     pub fn publish_to(&self, path: PathBuf) {
+        let left = socket_dir().and_then(std::fs::read_dir);
+        for socket in left.into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(socket.path());
+        }
         let _ = self.status_file.set(path);
         let mut state = lock(&self.state);
         let phase = state.phase.clone();

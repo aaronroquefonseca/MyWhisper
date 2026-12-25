@@ -31,7 +31,8 @@ fn pretend_server() {
         quit(1);
     }
     let socket = UnixListener::bind(after("--host").unwrap()).unwrap();
-    let mut asked = 0;
+    // Too long instructions are refused like a too long transcript.
+    let mut asked = usize::from(model == "small");
     for stream in socket.incoming() {
         let mut stream = stream.unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -164,6 +165,9 @@ fn a_card_that_fails_is_followed_by_the_processor() {
 #[test]
 fn what_the_server_refuses_is_not_tried_again() {
     let cleaner = pretend();
+    let ticket = cleaner.ticket();
+    cleaner.prepare(&spec("small"), ticket, "fix").unwrap();
+    assert!(!lock(&cleaner.state).fell_back);
     assert!(clean(&cleaner, "small").unwrap_err().contains("400"));
     assert_eq!(phase(&cleaner), Phase::Ready);
 }

@@ -3256,8 +3256,13 @@ pub fn cleanup_target(
     })
 }
 
-/// Load the model that will clean up while the user speaks.
-pub fn prepare_cleanup(settings: &crate::settings::AppSettings, data_dir: &Path) {
+/// Load the model that will clean up while the user speaks. After the
+/// speech model, so that one gets the graphics card if both don't fit.
+pub fn prepare_cleanup(
+    settings: &crate::settings::AppSettings,
+    data_dir: &Path,
+    press: PressTicket,
+) {
     let lm = &settings.language_models;
     let Some((spec, true)) = cleanup_target(lm, data_dir) else {
         return;
@@ -3267,8 +3272,12 @@ pub fn prepare_cleanup(settings: &crate::settings::AppSettings, data_dir: &Path)
         cleanup_system(lm, &settings.dictionary.words),
         cleaner.ticket(),
     );
-    // It reports its own errors, and the transcript loads it too.
+    let (stt, data_dir) = (settings.stt.clone(), data_dir.to_path_buf());
+    // Both report their own errors, and the transcript loads them too.
     let _ = crate::runtime::submit("cleanup-warmup", move || {
+        if let Some((speech, true)) = engine_target(&stt, &data_dir) {
+            let _ = engine().start(&speech, press.engine);
+        }
         let _ = cleaner.prepare(&spec, ticket, &system);
     });
 }

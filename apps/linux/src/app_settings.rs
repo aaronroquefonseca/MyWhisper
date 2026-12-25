@@ -2411,13 +2411,23 @@ fn engine_status(state: &AppState) -> Option<crate::engine::Status> {
 /// Like [`engine_line`], for the text cleanup engine.
 fn cleaner_line(status: Option<&crate::engine::Status>) -> String {
     use crate::engine::Phase;
-    let Some(crate::engine::Status { phase, model, .. }) = status else {
+    let Some(crate::engine::Status {
+        phase,
+        model,
+        device,
+    }) = status
+    else {
         return tr("home.svc.off").to_string();
     };
     let id = model.as_deref().unwrap_or_default();
     let name = crate::stt::find_cleanup_model(id).map_or("", |m| m.name);
     let model = [("model", name)];
     match phase {
+        // Only named after the graphics card failed.
+        Phase::Ready if device.is_some() => {
+            let args = [("model", name), ("device", tr("engine.on.cpu"))];
+            trf("engine.ready", &args)
+        }
         Phase::Ready => trf("cleaner.ready", &model),
         Phase::Busy => trf("cleaner.busy", &model),
         _ => engine_line(status),

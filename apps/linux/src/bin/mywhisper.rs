@@ -292,7 +292,7 @@ fn run_headless(
                                         Ok((data_dir, store)) => {
                                             let settings = store.load_settings();
                                             mywhisper::transcribe::prepare_cleanup(
-                                                &settings, &data_dir,
+                                                &settings, &data_dir, ticket,
                                             );
                                             mywhisper::transcribe::begin_utterance_for(
                                                 ticket,
