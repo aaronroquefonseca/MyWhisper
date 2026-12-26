@@ -1280,7 +1280,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "backend.caption.0" => ("Fastest, lower quality", "Máxima velocidad, menor calidad"),
         "backend.caption.1" => ("Good balance", "Buen equilibrio"),
-        "backend.caption.2" => ("Fast, lower quality", "Rápido, menor calidad"),
+        "backend.caption.2" => (
+            "Fast, but makes more mistakes than Small",
+            "Rápido, pero comete más errores que Small",
+        ),
         "backend.caption.3" => ("High quality", "Alta calidad"),
         "backend.caption.4" => ("Best quality, slowest", "Máxima calidad, más lento"),
         "backend.caption.5" => ("Fast with good quality", "Rápido y de buena calidad"),
