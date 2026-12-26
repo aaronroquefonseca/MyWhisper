@@ -64,30 +64,35 @@ Release notes use dated, release-linked headings and the categories in [the rele
   window as the last resort.
 - **App** (`mywhisper`): desktop window with Activity, Providers, Dictionary,
   and Settings. Open Devices from Dictionary or Settings.
-- **Speech to Text**: chained options, top-down fallback. Local models
-  run in the speech engine, a process of the app that holds one model
-  and opens no port (Whisper, Parakeet, Nemotron, Orukeet, Cohere,
-  Qwen); Whistle CLI; self-hosted (OpenAI-compat http or sherpa-protocol
-  ws/wss, optional bearer token); cloud
-  (OpenAI/Groq/Mistral/Gemini/Deepgram).
-  Dictionary words accompany HTTP transcription requests as provider-specific
-  spelling hints (subject to provider budgets; Mistral/Deepgram: up to 100
-  terms, with an additional conservative byte budget for Deepgram Nova-3).
-  Sherpa ws/wss uses server-configured hotwords; its wire protocol has no
-  per-request dictionary field. Snippet replacements stay on this device.
-- **Sharing**: off by default. Lets other devices transcribe with this
-  computer's local model over one HTTP port you pick, for this computer
-  only or for the network with a password (sent as the API key). It
-  answers OpenAI's `POST /v1/audio/transcriptions` and whisper-server's
-  `POST /inference`. Several recordings can be transcribed at once (two by
-  default): they share the loaded model and take turns, so a short one does
-  not wait for a long one.
-  Text can come while somebody still speaks, with any local model: over HTTP
-  with OpenAI's `stream=true` (sent before a WAV file that is uploaded as it
-  is recorded, transcription starts at once), or over a WebSocket at the same
-  port with sherpa's streaming protocol. HTTP is not encrypted: outside a
-  network you trust, put an HTTPS proxy in front, and let it pass WebSockets
-  on.
+- **Speech to Text** tries providers from top to bottom until one succeeds.
+  - **Local:** The app's speech engine runs Whisper, Parakeet, Nemotron,
+    Orukeet, Cohere and Qwen. It runs in a separate process, keeps one model
+    in memory and opens no network port. Whistle uses its own CLI.
+  - **Self-hosted:** OpenAI-compatible HTTP or sherpa's WebSocket protocol
+    (`ws` or `wss`), with an optional bearer token.
+  - **Cloud:** OpenAI, Groq, Mistral, Gemini and Deepgram.
+  - **Dictionary:** HTTP transcription requests include spelling hints in
+    each provider's format and within its limits. Mistral and Deepgram accept
+    up to 100 terms. MyWhisper also applies a conservative byte limit for
+    Deepgram Nova-3. With sherpa over `ws` or `wss`, configure hotwords on
+    the server. The protocol has no per-request dictionary field.
+  - **Snippets:** Replacements happen on this device.
+- **Sharing** is off by default. It lets other devices send audio to this
+  computer and receive transcriptions from its local model. Choose one HTTP
+  port and allow connections from this computer only or from the network.
+  Network access requires a password. Enter it as the API key on each
+  connecting device.
+  - **HTTP:** Supports OpenAI's `POST /v1/audio/transcriptions` and
+    whisper-server's `POST /inference`.
+  - **Live transcription:** All local models can return text while you speak.
+    Over HTTP, send OpenAI's `stream=true` before the WAV file and upload
+    the audio as you record it. Transcription starts immediately. WebSocket
+    clients can use sherpa's streaming protocol on the same port.
+  - **Simultaneous transcriptions:** The default is two recordings at a time.
+    They share the loaded model and take turns, so a short recording can
+    finish before a long one.
+  - **Security:** HTTP traffic is unencrypted. Outside a trusted network,
+    use an HTTPS proxy configured to forward WebSocket connections.
 - **Sync**: serverless device-to-device over encrypted TCP
   (Noise_XX, ed25519 session proofs), mDNS discovery, LWW merge.
 - **State**: single encrypted `state.db` (`~/.local/share/mywhisper/`),
