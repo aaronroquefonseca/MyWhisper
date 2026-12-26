@@ -413,8 +413,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
         "group.spec" => ("Whisper on this computer", "Whisper en este ordenador"),
         "spec.note" => (
-            "Experimental. Not recommended. Whisper transcribes parts of the recording as you speak, so there's less to do when you stop.",
-            "Función experimental. No se recomienda activarla. Whisper transcribe partes de la grabación mientras hablas para que quede menos por hacer al terminar.",
+            "Experimental. Not recommended. Whisper uses speculative passes to transcribe parts of the recording as you speak, so there's less to do when you stop.",
+            "Función experimental. No se recomienda activarla. Whisper hace pasadas especulativas para transcribir partes de la grabación mientras hablas y reducir la espera al terminar.",
         ),
         "row.specenable" => ("Early transcription", "Transcripción anticipada"),
         "row.specupdate" => ("Update every (s)", "Actualizar cada (s)"),
@@ -548,8 +548,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Si el otro ordenador comparte su modelo con MyWhisper, introduce la contraseña que usa para compartirlo. MyWhisper envía la clave con cada solicitud. Deja el campo en blanco si el servidor no la pide.",
         ),
         "stt.selfhost.stream.note" => (
-            "Turn this on for addresses starting with ws:// or wss:// to receive text as you speak. For http:// or https://, leave it off. You'll get the text when you stop.",
-            "Activa esta opción si la dirección empieza por ws:// o wss:// para recibir el texto mientras hablas. Si empieza por http:// o https://, déjala desactivada. Recibirás el texto al terminar.",
+            "Turn on streaming for addresses starting with ws:// or wss://. The server transcribes as you speak, so you usually get the final text sooner after you stop. Leave it off for http:// or https://.",
+            "Activa el streaming si la dirección empieza por ws:// o wss://. El servidor transcribe mientras hablas, así que al terminar sueles recibir antes el texto definitivo. Déjalo desactivado para http:// y https://.",
         ),
         "sync.svc.switch" => ("Enable device sync", "Activar sincronización"),
         "sync.svc.advertise" => (
