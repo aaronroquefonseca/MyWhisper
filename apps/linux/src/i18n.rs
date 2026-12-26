@@ -179,7 +179,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Elige la apariencia, el micrófono y el indicador de grabación.",
         ),
         "settings.hotkeys" => ("Shortcuts", "Atajos"),
-        "settings.clipboard" => ("Text delivery", "Entrega de texto"),
+        "settings.clipboard" => ("Copy and paste", "Copiar y pegar"),
         "settings.clipboard.sub" => (
             "Choose how finished dictations reach your apps and clipboard.",
             "Elige cómo llegan los dictados terminados a tus aplicaciones y al portapapeles.",
@@ -234,7 +234,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         // Rows
         "row.theme" => ("Theme", "Tema"),
         "row.dictsounds" => ("Dictation sounds", "Sonidos de dictado"),
-        "row.pausemedia" => ("Pause media while dictating", "Pausar multimedia al dictar"),
+        "row.pausemedia" => (
+            "Pause media while dictating",
+            "Pausar la reproducción al dictar",
+        ),
         "row.autopaste" => (
             "Auto-paste transcription",
             "Pegar transcripción automáticamente",
@@ -254,7 +257,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "opt.hotkeyevdev" => ("Keyboard devices", "Dispositivos de teclado"),
         "opt.hotkeyportal" => ("Desktop portal", "Portal del escritorio"),
         "opt.hotkeyx11" => ("X11 (XInput2)", "X11 (XInput2)"),
-        "opt.hotkeycommand" => ("Compositor keybinds only", "Solo atajos del compositor"),
+        "opt.hotkeycommand" => ("Desktop shortcuts only", "Solo atajos del escritorio"),
         "note.hotkeyauto" => (
             "MyWhisper tries the desktop portal first, then X11, then reads the keyboard directly.",
             "MyWhisper prueba primero el portal del escritorio, después X11 y, por último, lee el teclado directamente.",
@@ -306,14 +309,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
         "stt.models.full" => ("Fully supported", "Totalmente compatible"),
         "stt.models.nostream" => (
-            "Text appears when you finish speaking.",
-            "El texto aparece cuando terminas de hablar.",
+            "The final text appears when you finish speaking.",
+            "El texto definitivo aparece cuando terminas de hablar.",
         ),
         "stt.models.neither" => (
-            "Text appears when you finish speaking. This model doesn't use the dictionary.",
-            "El texto aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
+            "The final text appears when you finish speaking. This model doesn't use the dictionary.",
+            "El texto definitivo aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
         ),
-        "stt.models.nodict" => ("No dictionary hinting", "Sin sugerencias del diccionario"),
+        "stt.models.nodict" => ("No dictionary support", "No usa el diccionario"),
         "group.speechengine" => ("Speech engine", "Motor de voz"),
         "engine.pack" => ("Speech engine", "Motor de voz"),
         "engine.pack.about" => (
@@ -408,21 +411,18 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.language" => ("Language", "Idioma"),
         "row.vad" => ("Voice activity detection", "Detección de actividad de voz"),
         "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
-        "group.spec" => (
-            "Speculative streaming for whisper",
-            "Streaming especulativo para whisper",
-        ),
+        "group.spec" => ("Whisper on this computer", "Whisper en este ordenador"),
         "spec.note" => (
-            "Experimental, not recommended. Decodes while you speak to reduce latency on long holds.",
-            "Experimental, no recomendado. Decodifica mientras hablas para reducir la latencia en dictados largos.",
+            "Experimental. Not recommended. Whisper transcribes parts of the recording as you speak, so there's less to do when you stop.",
+            "Función experimental. No se recomienda activarla. Whisper transcribe partes de la grabación mientras hablas para que quede menos por hacer al terminar.",
         ),
-        "row.specenable" => ("Speculative passes", "Pasadas especulativas"),
+        "row.specenable" => ("Early transcription", "Transcripción anticipada"),
         "row.specupdate" => ("Update every (s)", "Actualizar cada (s)"),
         "row.specoverlap" => ("Overlap (s)", "Solapamiento (s)"),
-        "row.livepreview" => ("Live transcription preview", "Vista previa en vivo"),
+        "row.livepreview" => ("Live transcription preview", "Vista previa en directo"),
         "stt.live.note" => (
-            "Text appears in the recording indicator as you speak. Works with all models on this computer and with your own server if it supports live transcription. Turn off “Speculative passes” to use it.",
-            "El texto aparece en el indicador de grabación mientras hablas. Funciona con todos los modelos de este ordenador y con tu propio servidor si admite la transcripción en directo. Para usarlo, desactiva «Pasadas especulativas».",
+            "Text appears in the recording indicator as you speak. Works with all models on this computer and with your own server if it supports live transcription. For Whisper, turn off “Early transcription” to use it.",
+            "El texto aparece en el indicador de grabación mientras hablas. Funciona con todos los modelos de este ordenador y con tu propio servidor si admite la transcripción en directo. Si usas Whisper, desactiva «Transcripción anticipada».",
         ),
         "row.ollamaurl" => ("Ollama URL", "URL de Ollama"),
         "row.ollamamodel" => ("Ollama model", "Modelo Ollama"),
@@ -452,8 +452,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.managelm" => ("Manage language models", "Gestionar modelos de lenguaje"),
         "action.cleanupsettings" => ("Text cleanup settings", "Ajustes de limpieza de texto"),
         "lm.apikey.note" => (
-            "Sent as a Bearer token (reverse-proxy setups). Empty means no token.",
-            "Se envía como token Bearer (proxies inversos). Vacío significa sin token.",
+            "MyWhisper sends this key with each request to the server. Leave it blank if the server doesn't require one.",
+            "MyWhisper envía esta clave al servidor con cada solicitud. Deja el campo en blanco si el servidor no la pide.",
         ),
         "cleaner.pack" => ("Text cleanup engine", "Motor de limpieza de texto"),
         "cleaner.pack.about" => (
@@ -474,16 +474,16 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "No hay modelos de lenguaje configurados. Añade uno para empezar.",
         ),
         "row.keeploaded" => ("Keep model loaded", "Mantener el modelo cargado"),
-        "row.customprompt" => ("Custom prompt", "Prompt personalizado"),
-        "action.editprompt" => ("Edit prompt", "Editar prompt"),
-        "prompt.edit.title" => ("Edit cleanup prompt", "Editar prompt de limpieza"),
-        "prompt.default" => ("Default prompt", "Prompt predeterminado"),
-        "prompt.custom" => ("Custom prompt", "Prompt personalizado"),
+        "row.customprompt" => ("Custom prompt", "Instrucciones personalizadas"),
+        "action.editprompt" => ("Edit prompt", "Editar instrucciones"),
+        "prompt.edit.title" => ("Edit cleanup prompt", "Editar instrucciones de limpieza"),
+        "prompt.default" => ("Default prompt", "Instrucciones predeterminadas"),
+        "prompt.custom" => ("Custom prompt", "Instrucciones personalizadas"),
         "prompt.default.summary" => (
             "Fix grammar without changing meaning.",
             "Corrige la gramática sin cambiar el sentido.",
         ),
-        "action.usedefault" => ("Use default", "Usar predeterminado"),
+        "action.usedefault" => ("Use default", "Usar predeterminadas"),
         "action.fullscreen" => ("Full screen", "Pantalla completa"),
         "action.exitfullscreen" => ("Exit full screen", "Salir de pantalla completa"),
         "row.cleanup" => ("Text cleanup", "Limpieza de texto"),
@@ -502,8 +502,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "No se han podido transcribir {n} dictados",
         ),
         "home.failed.body" => (
-            "The recording stays in this computer's memory until you retry the transcription, delete the recording or restart.",
-            "La grabación se conserva en la memoria del ordenador hasta que reintentes la transcripción, borres la grabación o reinicies.",
+            "Recordings are kept temporarily in memory. Retry before you log out or restart. If space runs out, the oldest recordings are deleted first.",
+            "Las grabaciones se guardan temporalmente en memoria. Reintenta la transcripción antes de cerrar sesión o reiniciar. Si falta espacio, se borran primero las más antiguas.",
         ),
         "home.failed.retry" => ("Retry", "Reintentar"),
         "home.failed.retrying" => ("Retrying…", "Reintentando…"),
@@ -511,18 +511,21 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Transcription failed again. Check your speech provider and try again.",
             "La transcripción ha vuelto a fallar. Revisa el proveedor de voz y vuelve a intentarlo.",
         ),
-        "home.failed.confirm.title" => ("Delete the recording?", "¿Eliminar la grabación?"),
+        "home.failed.confirm.title" => (
+            "Delete all untranscribed recordings?",
+            "¿Eliminar todas las grabaciones sin transcribir?",
+        ),
         "home.failed.confirm.body" => (
-            "The recording hasn't been transcribed. If you delete it, you'll lose what you dictated.",
-            "La grabación aún no se ha transcrito. Si la eliminas, perderás lo que dictaste.",
+            "You'll lose everything you dictated in these recordings. This cannot be undone.",
+            "Perderás todo lo que dictaste en estas grabaciones. Esta acción no se puede deshacer.",
         ),
         "home.update" => (
             "Version {version} is available.",
             "Ya está disponible la versión {version}.",
         ),
         "stt.lang.locked.tip" => (
-            "Single-language model: fixed.",
-            "Modelo de un solo idioma: fijo.",
+            "This model only supports one language.",
+            "Este modelo solo admite un idioma.",
         ),
         "row.appupdate" => ("Updates", "Actualizaciones"),
         "sys.update.new" => (
@@ -536,21 +539,21 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "sys.update.unknown" => ("Not checked yet.", "Aún no comprobado."),
         "sys.update.checking" => ("Checking…", "Comprobando…"),
         "sys.update.failed" => (
-            "Couldn't reach releases (offline?).",
-            "No se pudo contactar (¿sin conexión?).",
+            "Couldn't check for updates. Check your connection.",
+            "No se han podido buscar actualizaciones. Comprueba tu conexión.",
         ),
-        "row.streaming" => ("Streaming", "Streaming"),
+        "row.streaming" => ("Live text", "En directo"),
         "stt.selfhost.key.note" => (
-            "Bearer token for reverse-proxy setups. Empty means no token.",
-            "Token Bearer para proxies inversos. Vacío significa sin token.",
+            "For a computer sharing its model through MyWhisper, enter its sharing password. MyWhisper sends the key with each request. Leave it blank if the server doesn't require one.",
+            "Si el otro ordenador comparte su modelo con MyWhisper, introduce la contraseña que usa para compartirlo. MyWhisper envía la clave con cada solicitud. Deja el campo en blanco si el servidor no la pide.",
         ),
         "stt.selfhost.stream.note" => (
-            "On for ws:// or wss:// servers (sherpa protocol, e.g. our sherpa-online). Off for http(s), which always uses request/response.",
-            "Activado para servidores ws:// o wss:// (protocolo sherpa, p. ej. nuestro sherpa-online). Apagado para http(s), que siempre usa petición/respuesta.",
+            "Turn this on for addresses starting with ws:// or wss:// to receive text as you speak. For http:// or https://, leave it off. You'll get the text when you stop.",
+            "Activa esta opción si la dirección empieza por ws:// o wss:// para recibir el texto mientras hablas. Si empieza por http:// o https://, déjala desactivada. Recibirás el texto al terminar.",
         ),
         "sync.svc.switch" => ("Enable device sync", "Activar sincronización"),
         "sync.svc.advertise" => (
-            "Discover this device on the local network",
+            "Show this device on the local network",
             "Mostrar este dispositivo en la red local",
         ),
         "sync.svc.note" => (
@@ -574,8 +577,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.hotkeys" => ("Enable shortcuts", "Activar atajos"),
         "row.autodeleteaudio" => ("Auto-delete audio", "Borrado de audio"),
         "row.savediscarded" => (
-            "Keep canceled recording entries",
-            "Guardar entradas de grabaciones canceladas",
+            "Keep canceled dictations in history",
+            "Guardar en el historial los dictados cancelados",
         ),
         "row.appversion" => ("Application version", "Versión de la aplicación"),
         "row.cachepath" => ("Downloaded models folder", "Carpeta de modelos descargados"),
@@ -682,7 +685,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "home.discarded" => ("Recording canceled", "Grabación cancelada"),
         // Insights
         "insights.usage" => ("Usage", "Uso"),
-        "insights.activity" => ("Speaking activity", "Actividad de habla"),
+        "insights.activity" => ("Dictation activity", "Actividad de dictado"),
         "insights.less" => ("Less", "Menos"),
         "insights.more" => ("More", "Más"),
         "insights.heat.tooltip" => ("{date}: {words} {unit}", "{date}: {words} {unit}"),
@@ -754,28 +757,31 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "sync.declined" => ("Request declined.", "Solicitud rechazada."),
         "sync.listener.off" => (
-            "Sync listener is off.",
-            "El receptor de sincronización está apagado.",
+            "Incoming sync is off.",
+            "No se aceptan conexiones de sincronización.",
         ),
         "sync.listener.on" => (
-            "Listening for sync on port {port}.",
-            "Escuchando sincronización en el puerto {port}.",
+            "Accepting sync requests on port {port}.",
+            "Se aceptan solicitudes de sincronización en el puerto {port}.",
         ),
-        "sync.reach.unknown" => ("Reachability unknown.", "Alcance desconocido."),
+        "sync.reach.unknown" => ("Connection not checked yet.", "Conexión aún sin comprobar."),
         "sync.reach.checking" => ("Checking…", "Comprobando…"),
         "sync.reach.off" => (
             "Enable device sync and start the dictation service to connect.",
             "Activa la sincronización e inicia el servicio de dictado para conectar.",
         ),
         "sync.reach.down" => (
-            "Sync listener is not answering on port {port}.",
-            "El receptor no responde en el puerto {port}.",
+            "No response on port {port}.",
+            "El puerto {port} no responde.",
         ),
         "sync.reach.up" => (
-            "Answering on {port}. LAN peers also need {port}/tcp allowed.",
-            "Responde en {port}. Los equipos de la red también necesitan {port}/tcp permitido.",
+            "Port {port} responds on this computer. Other devices also need the firewall to allow {port}/tcp.",
+            "El puerto {port} responde en este ordenador. Para que otros dispositivos se conecten, el cortafuegos debe permitir {port}/tcp.",
         ),
-        "sync.reach.hint" => ("Allow it with: {cmd}", "Permítelo con: {cmd}"),
+        "sync.reach.hint" => (
+            "To allow access, run {cmd}",
+            "Para permitir el acceso, ejecuta {cmd}",
+        ),
         "sync.svc.title" => ("Device sync", "Sincronización de dispositivos"),
         "sync.svc.on" => (
             "Running: hotkeys, sync and pill are live.",
@@ -795,8 +801,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "sync.add.title" => ("Add device", "Añadir dispositivo"),
         "sync.add.hint" => (
-            "Copy the Device ID from MyWhisper on your other device. Send a pairing request, then accept it there. Both devices must be reachable.",
-            "Copia el ID de MyWhisper en tu otro dispositivo. Envía una solicitud y acéptala allí. Ambos dispositivos deben ser accesibles.",
+            "Copy the Device ID from MyWhisper on your other device. Send a pairing request from here and accept it there. Both devices must be able to connect to each other.",
+            "Copia el ID del dispositivo que aparece en MyWhisper en el otro dispositivo. Envía la solicitud de emparejamiento desde aquí y acéptala allí. Ambos dispositivos deben poder conectarse entre sí.",
         ),
         "sync.add.idhint" => (
             "Other device’s ID (64 hexadecimal characters)",
@@ -829,14 +835,14 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "No hay dispositivos emparejados. Envía una solicitud o acepta una de tu otro dispositivo.",
         ),
         "sync.request.sent" => (
-            "Request recorded for {id}. They accept on their side, then sync starts.",
-            "Solicitud registrada para {id}. La aceptarán en su lado y empezará la sincronización.",
+            "Request sent to {id}. Accept it on the other device to start syncing.",
+            "Solicitud enviada a {id}. Acéptala en el otro dispositivo para iniciar la sincronización.",
         ),
         "sync.request.noaddr" => (
             "Request queued for {id}. Waiting for the device to appear on the network.",
             "Solicitud en cola para {id}. Esperando a que el dispositivo aparezca en la red.",
         ),
-        "sync.request.reaching" => ("Reaching {id}…", "Contactando {id}…"),
+        "sync.request.reaching" => ("Connecting to {id}…", "Conectando con {id}…"),
         "sync.request.delivered" => ("Synced with {id}.", "Sincronizado con {id}."),
         "sync.request.unreachable" => (
             "Request queued. Could not reach the device ({err}).",
@@ -863,8 +869,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Aún no hay fragmentos. Guarda un texto y di su frase de activación al dictar para insertarlo.",
         ),
         "dict.snippets.trigger" => (
-            "For example, my email signature",
-            "Por ejemplo, mi firma de correo",
+            "For example, email signature",
+            "Por ejemplo, firma de correo",
         ),
         "dict.snippets.create" => ("Create snippet", "Crear fragmento"),
         "feedback.saved" => ("Saved", "Guardado"),
@@ -938,8 +944,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Introduce una clave API para probar.",
         ),
         "provider_test.needs_streaming" => (
-            "Turn on Streaming to use a WebSocket server.",
-            "Activa Streaming para usar un servidor WebSocket.",
+            "Turn on “Live text” for addresses starting with ws:// or wss://.",
+            "Activa «En directo» si la dirección empieza por ws:// o wss://.",
         ),
         "provider_test.unsupported" => (
             "Dictation doesn't support this provider.",
@@ -990,8 +996,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Respuesta inesperada del servidor.",
         ),
         "feedback.copyfailed" => (
-            "Could not copy. Check your clipboard tool in Text delivery.",
-            "No se pudo copiar. Comprueba la herramienta en Entrega de texto.",
+            "Couldn't copy. Check the clipboard tool in Copy and paste.",
+            "No se ha podido copiar. Revisa la herramienta del portapapeles en Copiar y pegar.",
         ),
         "feedback.savefailed" => (
             "Could not save changes. Try again.",
@@ -1200,8 +1206,8 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "¿Restablecer los datos de MyWhisper?",
         ),
         "confirm.reset.body" => (
-            "Deletes history, words, snippets, recordings, downloads, and settings on this device. Paired devices and device identity are kept, and sync is turned off: turning it back on brings back what paired devices still have. This cannot be undone.",
-            "Elimina historial, palabras, fragmentos, grabaciones, descargas y ajustes de este dispositivo. Se conservan los dispositivos emparejados y la identidad, y la sincronización se desactiva: al reactivarla vuelve lo que aún tengan los dispositivos emparejados. No se puede deshacer.",
+            "Deletes this device’s history, words, snippets, recordings, downloads and settings. This device keeps its ID and paired devices. Sync turns off. If you turn it back on, data still on paired devices will return. This cannot be undone.",
+            "Se borrarán el historial, las palabras, los fragmentos, las grabaciones, las descargas y los ajustes de este dispositivo. Se conservarán su ID y los emparejamientos. La sincronización se desactivará. Si vuelves a activarla, se recuperarán los datos que sigan en los dispositivos emparejados. Esta acción no se puede deshacer.",
         ),
         "confirm.finish_reset.title" => ("Finish reset?", "¿Completar el restablecimiento?"),
         "confirm.finish_reset.body" => (
@@ -1322,7 +1328,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "lm.residency.default" => ("Ollama default", "Predeterminado de Ollama"),
         "lm.residency.forever" => ("Until server restarts", "Hasta reiniciar el servidor"),
-        "lm.residency.unload" => ("Unload immediately", "Descargar de memoria al terminar"),
+        "lm.residency.unload" => ("Unload immediately", "Liberar memoria al terminar"),
         "hotkeys.duplicate" => (
             "This shortcut already exists. Change it in the list above.",
             "Este atajo ya existe. Cámbialo en la lista de arriba.",

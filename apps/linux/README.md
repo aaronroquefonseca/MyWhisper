@@ -111,7 +111,7 @@ sessions, or keyboard devices (`/dev/input`, needs the `input` group).
 Automatic tries them in that order.
 
 Compositor keybinds also work with any source (or alone, with
-"Compositor keybinds only"): bind a key to `mywhisper --dictate ACTION`. F13 below is only
+"Desktop shortcuts only"): bind a key to `mywhisper --dictate ACTION`. F13 below is only
 an example key (handy on macro keyboards).
 
 ```kdl

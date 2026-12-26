@@ -34,7 +34,7 @@
     <string name="action_using">En uso</string>
     <string name="action_sync">Sincronizar</string>
     <string name="action_sync_now">Sincronizar ahora</string>
-    <string name="action_save_prompt">Guardar prompt</string>
+    <string name="action_save_prompt">Guardar instrucciones</string>
 
     <!-- Setup -->
     <string name="setup_status">Estado</string>
