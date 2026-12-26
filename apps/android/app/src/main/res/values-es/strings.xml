@@ -34,7 +34,7 @@
     <string name="action_using">En uso</string>
     <string name="action_sync">Sincronizar</string>
     <string name="action_sync_now">Sincronizar ahora</string>
-    <string name="action_save_prompt">Guardar prompt</string>
+    <string name="action_save_prompt">Guardar instrucciones</string>
 
     <!-- Setup -->
     <string name="setup_status">Estado</string>
@@ -202,7 +202,7 @@
     <string name="stt_apikey_show">Mostrar clave de API</string>
     <string name="stt_apikey_hide">Ocultar clave de API</string>
     <string name="stt_streaming">Enviar audio mientras hablas</string>
-    <string name="stt_streaming_note">Funciona con un ordenador con MyWhisper y con direcciones que empiecen por ws:// o wss://.</string>
+    <string name="stt_streaming_note">Funciona con ordenadores que tengan MyWhisper en marcha y con direcciones que empiecen por ws:// o wss://.</string>
 
     <!-- Cleanup -->
     <string name="cleanup_enable">Limpiar los dictados</string>
