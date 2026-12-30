@@ -1,6 +1,7 @@
 // Fills every [data-scene] with a live app scene and plays them in turn while they are on screen.
 // The Android scene is also a demo: pressing its button takes over from the animation.
 (function () {
+  document.addEventListener('touchstart', function () {}, { passive: true }); // Safari on iPhone needs a touch listener to apply :active
   var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   var STILL = [.05, .15, .35, .6, .85, 1, .85, .6, .35, .15, .05];
   var COMBOS = [['Ctrl', 'Super'], ['F9'], ['Alt', 'Space'], ['Ctrl', 'Shift', 'D']];
