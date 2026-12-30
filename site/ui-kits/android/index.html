@@ -57,6 +57,10 @@
   .behind { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
   .behind button { color: var(--fg); background: var(--card); border-color: var(--border); }
   .behind button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  figcaption button:active, .controls button:active { background: #363d49; }
+  .behind button:active { background: var(--border); }
+  .behind button[aria-pressed="true"]:active { background: color-mix(in srgb, var(--accent), #000 20%); }
+  figcaption button, .controls button, .behind button { -webkit-tap-highlight-color: transparent; }
   .note { font-size: 12.5px; color: #8b93a1; padding: 0 14px 12px; margin: 0; }
   .sizes .stage { height: auto; min-height: 150px; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 20px 28px; }
   .sizes .stage .mw-float { --mw-dp: 1.2px; }
@@ -100,6 +104,7 @@
 </main>
 <script src="mw-float.js"></script>
 <script>
+  document.addEventListener('touchstart', function () {}, { passive: true }); // Safari on iPhone needs a touch listener to apply :active
   function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function talk(f) { f.playLevels(MwFloat.SPEECH, 30); return delay(MwFloat.SPEECH.length * 33); }
   // Smooth finger motion for the drag demos (eased like a real swipe).
