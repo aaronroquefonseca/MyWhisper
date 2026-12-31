@@ -56,16 +56,25 @@
 window.mywhisper-app { background: @app_bg; color: @app_fg; }
 label { color: @app_fg; }
 headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46px; }
-.sidebar { padding: 6px 0 16px; border: none; }
+.sidebar { padding: 8px 0 16px; border: none; }
+.sidebar.vertical { border-right: 1px solid @app_borders; }
+.wide { font-size: 1.08rem; }
+.wide .sidebar { padding: 8px 16px 16px; }
+.wide .sidebar button { font-size: 1em; padding: 0 14px; min-height: 48px; }
+.wide .sidebar button.active { background: @app_selection; font-weight: 650; }
+.wide .sidebar button label { margin-bottom: 1px; }
+.wordmark { font-weight: 750; font-size: 1.38rem; letter-spacing: -0.035em; }
 .sidebar.horizontal { border-top: 1px solid @app_borders; padding: 4px 8px; }
-.sidebar button { background: transparent; border-color: transparent; border-radius: 12px; padding: 0; min-width: 52px; min-height: 46px; color: @app_muted; font-weight: 500; font-size: 0.85em; }
+.sidebar button { background: transparent; border-color: transparent; border-radius: 12px; padding: 0; min-width: 54px; min-height: 48px; color: @app_muted; font-weight: 500; font-size: 0.85em; }
 .sidebar.horizontal button { min-height: 50px; }
 .sidebar button label { color: @app_muted; }
 .sidebar button:hover { background: @app_button; }
 .sidebar button.active { background: @app_button; color: @app_accent; }
 .sidebar button.active label { color: @app_accent; }
-.sidebar button image { -gtk-icon-size: 20px; }
-.sidebar-brand { margin: 8px 0 20px; }
+.sidebar.vertical button image { -gtk-icon-size: 22px; }
+.sidebar.horizontal button image { -gtk-icon-size: 20px; }
+.sidebar-brand { color: @app_accent; }
+.sidebar.vertical > box:first-child { margin-bottom: 20px; }
 .page { padding: 14px 28px 32px 36px; }
 .compact .page { padding: 4px 20px 24px; }
 .page-title, .page-title label { color: @app_fg; font-size: 1.95rem; font-weight: 650; letter-spacing: -0.02em; }
@@ -85,7 +94,8 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .compact .activity { padding-left: 20px; }
 .status-dot { min-width: 9px; min-height: 9px; border-radius: 5px; background: @app_muted; }
 .status-dot.ready { background: @app_success; }
-.history-day { padding: 0 0 22px; }
+.history-day { padding: 0 0 18px; }
+.history-day + .history-day { border-top: 1px solid @app_borders; padding-top: 12px; }
 .day-heading { padding: 11px 12px 0 0; }
 .day-name { margin-top: 0.3em; }
 .day-name { font-weight: 650; }
@@ -111,7 +121,7 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 /* Column on the right of Activity and Providers */
 .rail > viewport > * { padding: 22px 28px 28px 10px; }
 .rail-section { margin-bottom: 38px; }
-.rail-title { color: @app_muted; font-weight: 600; }
+.rail-title { color: @app_muted; font-size: 1.04em; font-weight: 650; }
 .rail-text { font-size: 1.45em; line-height: 1.15; letter-spacing: -0.01em; }
 .calendar-month { font-size: 0.86em; }
 .calendar-legend label { font-size: 0.9em; }

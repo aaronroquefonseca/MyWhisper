@@ -5804,7 +5804,8 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
 fn scrolled_section(content: &GtkBox) -> gtk4::ScrolledWindow {
     let scrolled = gtk4::ScrolledWindow::new();
     scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scrolled.set_child(Some(&super::app::start_clamp(content)));
+    scrolled.set_child(Some(content));
+    scrolled.set_hexpand(true);
     scrolled.set_vexpand(true);
     scrolled
 }
@@ -5825,7 +5826,10 @@ pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
         ("Text Cleanup", text_cleanup_page(state)),
         ("Language Models", language_models_page(state)),
     ] {
-        stack.add_named(&scrolled_section(&widget), Some(id));
+        stack.add_named(
+            &scrolled_section(&super::app::start_clamp(&widget)),
+            Some(id),
+        );
     }
 
     // The titles of the two pages are the tabs.
@@ -5930,7 +5934,10 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
         group.append(&list);
         overview.append(&group);
     }
-    stack.add_named(&scrolled_section(&overview), Some("overview"));
+    stack.add_named(
+        &scrolled_section(&super::app::start_clamp(&overview)),
+        Some("overview"),
+    );
 
     let on_theme: Rc<dyn Fn(Theme)> = Rc::new({
         let state = state.clone();
@@ -5949,7 +5956,10 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
         ("Privacy & Data", privacy_page(state)),
         ("System", system_page(state)),
     ] {
-        stack.add_named(&scrolled_section(&widget), Some(id));
+        stack.add_named(
+            &scrolled_section(&super::app::start_clamp(&widget)),
+            Some(id),
+        );
     }
     root
 }

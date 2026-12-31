@@ -279,7 +279,7 @@ fn nav_button(label: &str, icon: &str) -> Button {
     let image = gtk4::Image::from_icon_name(icon);
     image.set_halign(gtk4::Align::Center);
     content.append(&image);
-    // Shown when the buttons are a bar at the bottom.
+    // Shown beside the icon on wide windows and below it in the bottom bar.
     let text = Label::new(Some(label));
     text.set_wrap(true);
     text.set_justify(gtk4::Justification::Center);
@@ -495,8 +495,7 @@ pub fn update_button() -> Button {
     button
 }
 
-/// Pages of settings are this wide at most. They start where the history
-/// does, so nothing moves sideways when you switch pages.
+/// Limit line length in standalone forms and history entries.
 pub const COLUMN_WIDTH: i32 = 840;
 
 /// Width-capped content column at the start of the page. Returns the inner
@@ -584,7 +583,7 @@ pub fn rail() -> gtk4::ScrolledWindow {
     rail
 }
 
-const RAIL_WIDTH: i32 = 344;
+const RAIL_WIDTH: i32 = 354;
 
 /// How much fits beside the content of a page.
 #[derive(Clone, Copy, PartialEq)]
@@ -602,7 +601,7 @@ pub fn connect_room(root: &libadwaita::BreakpointBin, arrange: Rc<dyn Fn(Room)>)
     use libadwaita::prelude::BreakpointBinExt;
     root.set_size_request(340, 160);
     arrange(Room::Wide);
-    for (width, room) in [(980, Room::Folded), (700, Room::Compact)] {
+    for (width, room) in [(1060, Room::Folded), (700, Room::Compact)] {
         let narrow = libadwaita::Breakpoint::new(
             libadwaita::BreakpointCondition::parse(&format!("max-width: {width}sp")).unwrap(),
         );
@@ -694,7 +693,7 @@ fn build_window(
     root.set_vexpand(true);
     let sidebar = GtkBox::new(Orientation::Vertical, 6);
     sidebar.add_css_class("sidebar");
-    sidebar.set_size_request(76, -1);
+    sidebar.set_size_request(84, -1);
     root.append(&sidebar);
 
     // Embed the installed app mark so source builds show it too.
@@ -704,9 +703,16 @@ fn build_window(
     mark.set_features(mark.features() | gtk4::SvgFeatures::TRADITIONAL_SYMBOLIC);
     mark.load_from_bytes(&bytes);
     let logo = gtk4::Image::from_paintable(Some(&mark));
-    logo.set_pixel_size(26);
+    logo.set_pixel_size(44);
     logo.add_css_class("sidebar-brand");
-    sidebar.append(&logo);
+    let brand = GtkBox::new(Orientation::Horizontal, 6);
+    brand.set_halign(gtk4::Align::Center);
+    brand.append(&logo);
+    let name = Label::new(Some(tr("app.name")));
+    name.add_css_class("wordmark");
+    name.set_visible(false);
+    brand.append(&name);
+    sidebar.append(&brand);
 
     let stack = Stack::new();
     stack.set_widget_name("main-pages");
@@ -764,6 +770,25 @@ fn build_window(
     }
     sidebar.append(&nav);
 
+    // Keep room for the journal and calendar before expanding the navigation.
+    let wide = libadwaita::Breakpoint::new(
+        libadwaita::BreakpointCondition::parse("min-width: 1400sp").unwrap(),
+    );
+    wide.add_setter(&sidebar, "width-request", Some(&224i32.to_value()));
+    wide.add_setter(&name, "visible", Some(&true.to_value()));
+    wide.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
+    wide.connect_apply(glib::clone!(
+        #[weak]
+        root,
+        move |_| root.add_css_class("wide")
+    ));
+    wide.connect_unapply(glib::clone!(
+        #[weak]
+        root,
+        move |_| root.remove_css_class("wide")
+    ));
+    window.add_breakpoint(wide.clone());
+
     let compact = libadwaita::Breakpoint::new(
         libadwaita::BreakpointCondition::parse("max-width: 660sp").unwrap(),
     );
@@ -783,14 +808,21 @@ fn build_window(
         Some(&Orientation::Horizontal.to_value()),
     );
     compact.add_setter(&sidebar, "width-request", Some(&(-1i32).to_value()));
-    compact.add_setter(&logo, "visible", Some(&false.to_value()));
+    compact.add_setter(&brand, "visible", Some(&false.to_value()));
     compact.add_setter(&nav, "hexpand", Some(&true.to_value()));
     compact.add_setter(&nav, "homogeneous", Some(&true.to_value()));
     compact.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
     for (button, _) in &buttons {
-        if let Some(label) = button.child().and_then(|content| content.last_child()) {
-            compact.add_setter(&label, "visible", Some(&true.to_value()));
-        }
+        let content = button.child().unwrap();
+        let label = content.last_child().unwrap();
+        wide.add_setter(
+            &content,
+            "orientation",
+            Some(&Orientation::Horizontal.to_value()),
+        );
+        wide.add_setter(&content, "spacing", Some(&14i32.to_value()));
+        wide.add_setter(&label, "visible", Some(&true.to_value()));
+        compact.add_setter(&label, "visible", Some(&true.to_value()));
     }
     compact.connect_apply(gtk4::glib::clone!(
         #[weak]
@@ -829,7 +861,13 @@ fn build_window(
     back.update_property(&[gtk4::accessible::Property::Label(tr("nav.back"))]);
     header.pack_start(&back);
     layout.append(&header);
-    layout.append(&root);
+    // Bound the entire workspace so the timeline, page controls and side
+    // columns stay together even on ultrawide displays.
+    let workspace = libadwaita::Clamp::new();
+    workspace.set_maximum_size(1584);
+    workspace.set_tightening_threshold(1500);
+    workspace.set_child(Some(&root));
+    layout.append(&workspace);
     feedback.set_child(Some(&layout));
     window.set_content(Some(&feedback));
 
