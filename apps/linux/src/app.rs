@@ -507,7 +507,7 @@ pub fn update_button() -> Button {
 }
 
 /// Limit line length in standalone forms and history entries.
-pub const COLUMN_WIDTH: i32 = 840;
+pub const COLUMN_WIDTH: i32 = 1000;
 
 /// Width-capped content column at the start of the page. Returns the inner
 /// column to fill.
@@ -813,7 +813,7 @@ fn build_window(
     let wide = libadwaita::Breakpoint::new(
         libadwaita::BreakpointCondition::parse("min-width: 1400sp").unwrap(),
     );
-    wide.add_setter(&sidebar, "width-request", Some(&224i32.to_value()));
+    wide.add_setter(&sidebar, "width-request", Some(&236i32.to_value()));
     wide.add_setter(&name, "visible", Some(&true.to_value()));
     wide.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
     wide.connect_apply(glib::clone!(
@@ -826,7 +826,6 @@ fn build_window(
         root,
         move |_| root.remove_css_class("wide")
     ));
-    window.add_breakpoint(wide.clone());
 
     let compact = libadwaita::Breakpoint::new(
         libadwaita::BreakpointCondition::parse("max-width: 660sp").unwrap(),
@@ -885,6 +884,7 @@ fn build_window(
             root.reorder_child_after(&sidebar, gtk4::Widget::NONE);
         }
     ));
+    window.add_breakpoint(wide);
     window.add_breakpoint(compact);
 
     let feedback = libadwaita::ToastOverlay::new();
@@ -903,7 +903,7 @@ fn build_window(
     // Bound the entire workspace so the timeline, page controls and side
     // columns stay together even on ultrawide displays.
     let workspace = libadwaita::Clamp::new();
-    workspace.set_maximum_size(1584);
+    workspace.set_maximum_size(1680);
     workspace.set_tightening_threshold(1500);
     workspace.set_child(Some(&root));
     layout.append(&workspace);

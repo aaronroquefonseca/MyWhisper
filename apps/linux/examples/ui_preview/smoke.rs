@@ -601,7 +601,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
             }
             // GTK caps default sizes under Xvfb. Force the wide sidebar before
             // folding to the bottom bar with the same draft still open.
-            3 => window.set_size_request(1720, 800),
+            3 => window.set_size_request(1850, 800),
             4 => {
                 let words: gtk4::Widget = named(&root, "words-pane");
                 let snippets: gtk4::Widget = named(&root, "snippets-pane");
@@ -610,8 +610,8 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     snippets.compute_bounds(&root).unwrap().x()
                         > words.compute_bounds(&root).unwrap().x()
                 );
-                assert!(root.width() > 1650, "wide window: {}", root.width());
-                assert!(main.width() < 1400, "bounded workspace: {}", main.width());
+                assert!(root.width() > 1800, "wide window: {}", root.width());
+                assert!(main.width() < 1470, "bounded workspace: {}", main.width());
                 assert!(!named::<gtk4::ToggleButton>(&root, "snippets-tab").is_mapped());
                 window.set_size_request(396, 440);
                 window.set_default_size(420, 700);

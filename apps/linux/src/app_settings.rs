@@ -5202,10 +5202,13 @@ fn missing_cleanup_model(state: &Rc<AppState>, hint: &Label) -> GtkBox {
     slot
 }
 
-fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
+fn text_cleanup_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let root = GtkBox::new(Orientation::Vertical, 12);
     root.add_css_class("page");
     root.add_css_class("provider-page");
+    let (page, split) = super::app::paired_page(&scrolled_section(&root));
+    let sections = super::app::stack_or_pair(&split, 12);
+    root.append(&sections);
     let (card, rows) = group("");
     // The tab above and the first row already say "Text cleanup".
     if let Some(heading) = card.first_child() {
@@ -5217,7 +5220,10 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
         description.set_wrap(true);
         description.add_css_class("dim");
         // Master switch for post-processing (wired): on = chain runs.
-        let (b, _) = row(tr("row.cleanup"));
+        let (b, label) = row(tr("row.cleanup"));
+        b.add_css_class("cleanup-heading");
+        label.remove_css_class("row-label");
+        label.add_css_class("section-title");
         let sw = Switch::new();
         sw.set_widget_name("cleanup-enabled");
         sw.update_property(&[gtk4::accessible::Property::Label(tr("row.cleanup"))]);
@@ -5275,7 +5281,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
         instructions.append(&edit);
         rows.append(&instructions);
     }
-    root.append(&card);
+    sections.append(&card);
 
     let (card, rows) = group(tr("group.lmchain"));
     let note = Label::new(Some(tr("cleanup.priority.note")));
@@ -5299,9 +5305,9 @@ fn text_cleanup_page(state: &Rc<AppState>) -> GtkBox {
         super::app::navigate(button, "providers", "Language Models");
     });
     rows.append(&manage);
-    root.append(&card);
+    sections.append(&card);
 
-    root
+    page
 }
 
 fn privacy_page(state: &Rc<AppState>) -> GtkBox {
@@ -5822,15 +5828,11 @@ pub fn providers_page(state: &Rc<AppState>) -> GtkBox {
     stack.set_vhomogeneous(false);
     stack.set_vexpand(true);
     stack.add_named(&stt_page(state), Some("Speech to Text"));
-    for (id, widget) in [
-        ("Text Cleanup", text_cleanup_page(state)),
-        ("Language Models", language_models_page(state)),
-    ] {
-        stack.add_named(
-            &scrolled_section(&super::app::start_clamp(&widget)),
-            Some(id),
-        );
-    }
+    stack.add_named(&text_cleanup_page(state), Some("Text Cleanup"));
+    stack.add_named(
+        &scrolled_section(&super::app::start_clamp(&language_models_page(state))),
+        Some("Language Models"),
+    );
 
     // The titles of the two pages are the tabs.
     let tabs = GtkBox::new(Orientation::Horizontal, 20);
@@ -5937,7 +5939,9 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
         group.append(&label);
         let pair = super::app::stack_or_pair(&split, 6);
         for row in destinations {
+            row.set_vexpand(true);
             let list = super::app::destination_list();
+            list.set_vexpand(false);
             list.append(&row);
             pair.append(&list);
         }

@@ -58,11 +58,10 @@ label { color: @app_fg; }
 headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46px; }
 .sidebar { padding: 8px 0 16px; border: none; }
 .sidebar.vertical { border-right: 1px solid @app_borders; }
-.wide { font-size: 1.08rem; }
+.wide { font-size: 1.1rem; }
 .wide .sidebar { padding: 8px 16px 16px; }
-.wide .sidebar button { font-size: 1em; padding: 0 14px; min-height: 48px; }
+.wide .sidebar button { font-size: 1em; padding: 0 18px; }
 .wide .sidebar button.active { background: @app_selection; font-weight: 650; }
-.wide .sidebar button label { margin-bottom: 1px; }
 .wordmark { font-weight: 750; font-size: 1.38rem; letter-spacing: -0.035em; }
 .sidebar.horizontal { border-top: 1px solid @app_borders; padding: 4px 8px; }
 .sidebar button { background: transparent; border-color: transparent; border-radius: 12px; padding: 0; min-width: 54px; min-height: 48px; color: @app_muted; font-weight: 500; font-size: 0.85em; }
@@ -76,7 +75,8 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .sidebar-brand { color: @app_accent; }
 .sidebar.vertical > box:first-child { margin-bottom: 20px; }
 .page { padding: 14px 28px 32px 36px; }
-.compact .page { padding: 4px 20px 24px; }
+.compact .page { padding: 4px 20px 16px; }
+.compact .settings-group { margin-top: 8px; }
 .page-title, .page-title label { color: @app_fg; font-size: 1.95rem; font-weight: 650; letter-spacing: -0.02em; }
 .compact .page-title, .compact .page-title label { font-size: 1.5rem; }
 /* A key of the keyboard. */
@@ -92,6 +92,12 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .history-search entry { min-height: 42px; border-radius: 10px; }
 .history-search checkbutton label { color: @app_muted; }
 .compact .activity { padding-left: 20px; }
+.compact .activity-top { padding: 4px 0 0; }
+.compact .activity-top button.text-link { min-height: 28px; }
+.compact .history-search { padding: 8px 0; }
+.compact .history-search entry { min-height: 36px; }
+.compact .history-text { font-size: 1.08em; }
+.compact .history-entry { padding: 8px 14px; }
 .status-dot { min-width: 9px; min-height: 9px; border-radius: 5px; background: @app_muted; }
 .status-dot.ready { background: @app_success; }
 .history-day { padding: 0 0 18px; }
@@ -137,7 +143,9 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .provider-header { padding: 14px 28px 0 36px; }
 .compact .provider-header { padding: 4px 20px 0; }
 .provider-page { padding-top: 14px; }
-.provider-tabs button { background: transparent; border: none; padding: 0; min-height: 0; }
+.provider-page .settings-rows > .cleanup-heading { padding-top: 0; min-height: 26px; }
+.provider-tabs button { background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 0 8px; min-height: 0; }
+.provider-tabs button:checked { border-bottom-color: @app_accent; }
 .provider-tabs button label { color: @app_muted; transition: color 120ms; }
 .provider-tabs button:hover label, .provider-tabs button:checked label { color: @app_fg; }
 .compact .provider-tabs button label { font-size: 1.2rem; }

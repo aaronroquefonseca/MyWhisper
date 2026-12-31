@@ -528,10 +528,11 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
             } else {
                 Orientation::Horizontal
             };
+            hero.set_spacing(if compact { 8 } else { 16 });
             title_row.set_orientation(direction);
             title_row.set_spacing(if compact { 6 } else { 13 });
             status_row.set_orientation(direction);
-            status_row.set_spacing(if compact { 12 } else { 20 });
+            status_row.set_spacing(if compact { 6 } else { 20 });
             search.set_orientation(direction);
             search.set_spacing(if compact { 8 } else { 18 });
             history.scroller().area.set_width_request(if compact {
