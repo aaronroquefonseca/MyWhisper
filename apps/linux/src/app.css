@@ -161,14 +161,15 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .link-buttons popover button label { color: @app_fg; }
 .link-buttons button.destructive-action label { color: @app_danger; }
 
-/* Rows go from side to side, with a line between them. */
-.destinations { background: transparent; border: none; box-shadow: none; border-radius: 0; }
-.destinations row > box.header { margin-left: 0; margin-right: 0; }
-.destinations row { padding: 4px 0; border: none; border-radius: 0; }
-.destinations row:not(:first-child) { border-top: 1px solid @app_borders; }
-.destinations row.activatable:hover { background: transparent; }
-.destinations row.activatable:hover .title { color: @app_accent; }
-.destinations .subtitle { color: @app_muted; opacity: 1; }
+/* Each destination is one large, keyboard-accessible target. */
+.destinations { background: transparent; box-shadow: none; }
+.destinations row { padding: 14px 18px; border-radius: 12px; background: @app_card; }
+.destinations row > box.header { margin: 0; }
+.destinations row.activatable:hover { background: @app_button; }
+.destinations .destination-icon { color: @app_accent; -gtk-icon-size: 22px; }
+.destinations .title { font-weight: 600; }
+.destinations .subtitle { font-weight: 400; color: @app_muted; opacity: 1; font-size: 0.94em; }
+.compact .destinations row { padding: 8px 12px; }
 .page-subtitle { color: @app_muted; font-size: 1em; }
 .card { background: transparent; border: none; border-radius: 0; box-shadow: none; }
 .sync-page list > row { padding: 6px 0; }
@@ -229,12 +230,12 @@ dropdown > button { background: @app_button; font-weight: 500; }
 switch { background: @app_switch_off; border: none; }
 switch:checked { background: @app_accent; }
 switch slider { background: @app_card; }
-notebook, notebook > stack, scrolledwindow, viewport { background: transparent; color: @app_fg; }
-notebook { border: none; box-shadow: none; }
-notebook > header { background: transparent; padding: 0; border-bottom: 1px solid @app_borders; }
-notebook > stack { padding: 20px 0 0; }
-notebook tab { color: @app_muted; padding: 10px 2px; margin: 0 22px 0 0; min-width: 0; }
-notebook tab:checked { color: @app_accent; border-bottom: 2px solid @app_accent; }
+scrolledwindow, viewport { background: transparent; color: @app_fg; }
+.dictionary-tabs { border-bottom: 1px solid @app_borders; }
+.dictionary-tabs button { background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 4px 2px; }
+.dictionary-tabs button label { color: @app_muted; }
+.dictionary-tabs button:checked { border-bottom-color: @app_accent; }
+.dictionary-tabs button:hover label, .dictionary-tabs button:checked label { color: @app_fg; }
 list, listview, row { background: transparent; color: @app_fg; }
 popover > contents { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 10px; padding: 6px; }
 popover listview row:hover, popover listbox row:hover { background: @app_selection; border-radius: 6px; }

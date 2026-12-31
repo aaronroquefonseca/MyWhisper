@@ -292,8 +292,8 @@ fn nav_button(label: &str, icon: &str) -> Button {
     b
 }
 
-/// Consistent left-aligned page heading and supporting copy.
-pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) {
+/// Return the supporting copy so a page can hide it at smaller sizes.
+pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) -> Label {
     let header = GtkBox::new(Orientation::Vertical, 6);
     let title = Label::new(Some(title));
     title.add_css_class("page-title");
@@ -308,6 +308,7 @@ pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) {
         header.append(&subtitle);
     }
     parent.append(&header);
+    subtitle
 }
 
 pub(crate) fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
@@ -367,6 +368,7 @@ pub fn navigate(from: &impl IsA<gtk4::Widget>, page: &str, section: &str) {
 pub fn destination(
     title: &str,
     summary: &str,
+    icon: &str,
     page: &'static str,
     section: &'static str,
 ) -> libadwaita::ActionRow {
@@ -377,6 +379,9 @@ pub fn destination(
         .use_markup(false)
         .activatable(true)
         .build();
+    let prefix = gtk4::Image::from_icon_name(icon);
+    prefix.add_css_class("destination-icon");
+    row.add_prefix(&prefix);
     row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
     row.connect_activated(move |row| navigate(row, page, section));
     row
@@ -391,7 +396,13 @@ pub fn destination_list() -> gtk4::ListBox {
 }
 
 pub fn devices_destination() -> libadwaita::ActionRow {
-    destination(tr("nav.devices"), tr("devices.subtitle"), "sync", "")
+    destination(
+        tr("nav.devices"),
+        tr("devices.subtitle"),
+        "preferences-system-devices-symbolic",
+        "sync",
+        "",
+    )
 }
 
 /// Brief feedback stays attached to the window where the action occurred.
@@ -594,6 +605,34 @@ pub enum Room {
     Folded,
     /// Rows stack too.
     Compact,
+}
+
+/// A pair of independently usable columns in Dictionary and Settings.
+/// Measure the page itself, since navigation takes a different share at each size.
+pub(crate) fn paired_page(
+    content: &impl IsA<gtk4::Widget>,
+) -> (libadwaita::BreakpointBin, libadwaita::Breakpoint) {
+    use libadwaita::prelude::BreakpointBinExt;
+    let page = libadwaita::BreakpointBin::new();
+    page.set_size_request(340, 160);
+    page.set_child(Some(content));
+    let split = libadwaita::Breakpoint::new(
+        libadwaita::BreakpointCondition::parse("min-width: 1000sp").unwrap(),
+    );
+    page.add_breakpoint(split.clone());
+    (page, split)
+}
+
+pub(crate) fn stack_or_pair(split: &libadwaita::Breakpoint, spacing: i32) -> GtkBox {
+    let pair = GtkBox::new(Orientation::Vertical, spacing);
+    split.add_setter(
+        &pair,
+        "orientation",
+        Some(&Orientation::Horizontal.to_value()),
+    );
+    split.add_setter(&pair, "homogeneous", Some(&true.to_value()));
+    split.add_setter(&pair, "spacing", Some(&32i32.to_value()));
+    pair
 }
 
 /// Run `arrange` now and whenever the room of a page changes.
@@ -977,13 +1016,13 @@ fn build_window(
                 }
             }
             let dictionary_tab = |window: &gtk4::Widget| {
-                find_named(window, "dictionary-tabs").and_downcast::<gtk4::Notebook>()
+                find_named(window, "snippets-tab").and_downcast::<gtk4::ToggleButton>()
             };
             if let (Some(old), Some(new)) = (
                 dictionary_tab(window.upcast_ref()),
                 dictionary_tab(fresh.upcast_ref()),
             ) {
-                new.set_current_page(old.current_page());
+                new.set_active(old.is_active());
             }
             fresh.set_default_size(window.width(), window.height());
             fresh.present();

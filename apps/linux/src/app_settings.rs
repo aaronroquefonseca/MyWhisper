@@ -5877,67 +5877,74 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     root.append(&stack);
 
     let overview = section_box(tr("settings.title"), "");
-    for (title, links, devices) in [
+    let (page, split) = super::app::paired_page(&scrolled_section(&overview));
+    let link = |title, summary, icon, section| {
+        super::app::destination(tr(title), tr(summary), icon, "settings", section)
+    };
+    for (title, destinations) in [
         (
             tr("settings.group.dictation"),
-            &[
-                (
-                    tr("settings.hotkeys"),
-                    tr("settings.hotkeys.summary"),
+            [
+                link(
+                    "settings.hotkeys",
+                    "settings.hotkeys.summary",
+                    "input-keyboard-symbolic",
                     "Hotkeys",
                 ),
-                (
-                    tr("settings.clipboard"),
-                    tr("settings.clipboard.sub"),
+                link(
+                    "settings.clipboard",
+                    "settings.clipboard.sub",
+                    "edit-paste-symbolic",
                     "Clipboard",
                 ),
-            ][..],
-            false,
+            ],
         ),
         (
             tr("settings.group.data"),
-            &[(
-                tr("settings.privacy"),
-                tr("settings.privacy.sub"),
-                "Privacy & Data",
-            )][..],
-            true,
+            [
+                link(
+                    "settings.privacy",
+                    "settings.privacy.sub",
+                    "preferences-system-privacy-symbolic",
+                    "Privacy & Data",
+                ),
+                super::app::devices_destination(),
+            ],
         ),
         (
             tr("settings.group.app"),
-            &[
-                (
-                    tr("settings.preferences"),
-                    tr("settings.preferences.sub"),
+            [
+                link(
+                    "settings.preferences",
+                    "settings.preferences.sub",
+                    "preferences-desktop-appearance-symbolic",
                     "Preferences",
                 ),
-                (tr("settings.system"), tr("settings.system.sub"), "System"),
-            ][..],
-            false,
+                link(
+                    "settings.system",
+                    "settings.system.sub",
+                    "computer-symbolic",
+                    "System",
+                ),
+            ],
         ),
     ] {
-        let group = GtkBox::new(Orientation::Vertical, 8);
+        let group = GtkBox::new(Orientation::Vertical, 12);
         group.add_css_class("settings-group");
         let label = Label::new(Some(title));
         label.add_css_class("section-title");
         label.set_xalign(0.0);
         group.append(&label);
-        let list = super::app::destination_list();
-        for &(label, summary, section) in links {
-            list.append(&super::app::destination(
-                label, summary, "settings", section,
-            ));
+        let pair = super::app::stack_or_pair(&split, 6);
+        for row in destinations {
+            let list = super::app::destination_list();
+            list.append(&row);
+            pair.append(&list);
         }
-        if devices {
-            list.append(&super::app::devices_destination());
-        }
-        group.append(&list);
+        group.append(&pair);
         overview.append(&group);
     }
-    stack.add_named(
-        &scrolled_section(&super::app::start_clamp(&overview)),
-        Some("overview"),
-    );
+    stack.add_named(&page, Some("overview"));
 
     let on_theme: Rc<dyn Fn(Theme)> = Rc::new({
         let state = state.clone();

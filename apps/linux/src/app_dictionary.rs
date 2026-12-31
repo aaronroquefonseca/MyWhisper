@@ -3,7 +3,7 @@
 use crate::app::{AppState, page_heading, toast, undo_toast};
 use crate::i18n::{tr, trf};
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, Entry, Label, Notebook, Orientation, TextView};
+use gtk4::{Box as GtkBox, Button, Entry, Label, Orientation, TextView, ToggleButton, glib};
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -234,6 +234,7 @@ fn word_card(state: &Rc<AppState>, card: &GtkBox, word: &str, editing: bool) {
         label.set_xalign(0.0);
         label.set_hexpand(true);
         label.set_wrap(true);
+        label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         label.set_selectable(true);
         card.append(&label);
         let edit = action(tr("action.edit"), false);
@@ -421,6 +422,7 @@ fn snippet_card(
         label.set_xalign(0.0);
         label.set_hexpand(true);
         label.set_wrap(true);
+        label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         row.append(&label);
         let edit = action(tr("action.edit"), false);
         {
@@ -468,6 +470,7 @@ fn snippet_card(
         let body = Label::new(Some(replacement));
         body.set_xalign(0.0);
         body.set_wrap(true);
+        body.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         body.set_selectable(true);
         body.add_css_class("dim");
         card.append(&body);
@@ -613,35 +616,78 @@ fn editing(list: &GtkBox) -> bool {
     false
 }
 
-fn scrolled_tab(content: &GtkBox) -> gtk4::ScrolledWindow {
-    let scroll = gtk4::ScrolledWindow::new();
-    scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scroll.set_child(Some(content));
-    scroll
-}
-
-pub fn page(state: &Rc<AppState>) -> GtkBox {
-    let root = GtkBox::new(Orientation::Vertical, 16);
-    let col = super::app::page_column(&root);
+pub fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
+    let col = GtkBox::new(Orientation::Vertical, 18);
     col.add_css_class("page");
-    page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
+    let (root, split) = super::app::paired_page(&col);
+
+    let header = super::app::stack_or_pair(&split, 12);
+    let subtitle = page_heading(&header, tr("dict.title"), tr("dict.subtitle"));
+    subtitle.set_visible(false);
+    split.add_setter(&subtitle, "visible", Some(&true.to_value()));
     let devices = super::app::destination_list();
-    devices.append(&super::app::devices_destination());
-    col.append(&devices);
-    let tabs = Notebook::new();
-    tabs.set_widget_name("dictionary-tabs");
+    let sync = super::app::devices_destination();
+    sync.set_property("subtitle", "");
+    split.add_setter(&sync, "subtitle", Some(&tr("devices.subtitle").to_value()));
+    devices.append(&sync);
+    header.append(&devices);
+    col.append(&header);
+
+    // Keep both editors in place. In a narrow window show just the one
+    // selected by the tabs, following focus when the columns fold together.
+    let tabs = GtkBox::new(Orientation::Horizontal, 22);
+    tabs.add_css_class("dictionary-tabs");
+    split.add_setter(&tabs, "visible", Some(&false.to_value()));
+    col.append(&tabs);
+    let columns = GtkBox::new(Orientation::Horizontal, 32);
+    columns.set_homogeneous(true);
+    columns.set_vexpand(true);
+    col.append(&columns);
     let (words_root, words_list) = words_tab(state);
     let (snippets_root, snippets_list) = snippets_tab(state);
-    tabs.append_page(
-        &scrolled_tab(&words_root),
-        Some(&Label::new(Some(tr("dict.tab.words")))),
-    );
-    tabs.append_page(
-        &scrolled_tab(&snippets_root),
-        Some(&Label::new(Some(tr("dict.tab.snippets")))),
-    );
-    tabs.set_vexpand(true);
-    col.append(&tabs);
+    let words = ToggleButton::with_label(tr("dict.tab.words"));
+    let snippets = ToggleButton::with_label(tr("dict.tab.snippets"));
+    snippets.set_widget_name("snippets-tab");
+    snippets.set_group(Some(&words));
+    words.set_active(true);
+    for (tab, editor, name) in [
+        (words, words_root, "words-pane"),
+        (snippets, snippets_root, "snippets-pane"),
+    ] {
+        tabs.append(&tab);
+        let pane = GtkBox::new(Orientation::Vertical, 12);
+        pane.set_widget_name(name);
+        let heading = Label::new(tab.label().as_deref());
+        heading.add_css_class("section-title");
+        heading.set_xalign(0.0);
+        tabs.bind_property("visible", &heading, "visible")
+            .invert_boolean()
+            .sync_create()
+            .build();
+        pane.append(&heading);
+        let scroll = gtk4::ScrolledWindow::new();
+        scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        scroll.set_vexpand(true);
+        scroll.set_child(Some(&editor));
+        pane.append(&scroll);
+        columns.append(&pane);
+        gtk4::ClosureExpression::new::<bool>(
+            [
+                tab.property_expression("active"),
+                tabs.property_expression("visible"),
+            ],
+            glib::closure_local!(|_: GtkBox, selected: bool, tabbed: bool| selected || !tabbed),
+        )
+        .bind(&pane, "visible", Some(&pane));
+        let focus = gtk4::EventControllerFocus::new();
+        let selected = tab.downgrade();
+        focus.connect_enter(move |_| {
+            if let Some(tab) = selected.upgrade() {
+                tab.set_active(true);
+            }
+        });
+        pane.add_controller(focus);
+    }
     {
         let state = state.clone();
         let seen = Cell::new((

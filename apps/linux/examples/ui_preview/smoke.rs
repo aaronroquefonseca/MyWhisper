@@ -19,9 +19,9 @@ pub fn expand(window: &gtk4::ApplicationWindow, snippets: bool) {
         if let Some(expander) = widget.downcast_ref::<gtk4::Expander>() {
             expander.set_expanded(true);
         }
-        if snippets && let Some(notebook) = widget.downcast_ref::<gtk4::Notebook>() {
-            notebook.set_current_page(Some(1));
-        }
+    }
+    if snippets {
+        named::<gtk4::ToggleButton>(window.upcast_ref(), "snippets-tab").set_active(true);
     }
 }
 
@@ -49,11 +49,15 @@ fn button(root: &gtk4::Widget, tag: &str) -> gtk4::Button {
             .unwrap();
     }
     if main.visible_child_name().as_deref() == Some("dictionary") {
-        let tabs = descendants(&page)
-            .into_iter()
-            .find_map(|widget| widget.downcast::<gtk4::Notebook>().ok())
-            .unwrap();
-        page = tabs.nth_page(tabs.current_page()).unwrap();
+        let snippets: gtk4::ToggleButton = named(&page, "snippets-tab");
+        page = named(
+            &page,
+            if snippets.is_active() {
+                "snippets-pane"
+            } else {
+                "words-pane"
+            },
+        );
     }
     let button = descendants(&page)
         .into_iter()
@@ -595,7 +599,28 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     .upsert_word("RemoteTerm", "other-device")
                     .unwrap();
             }
-            3..=5 => {}
+            // GTK caps default sizes under Xvfb. Force the wide sidebar before
+            // folding to the bottom bar with the same draft still open.
+            3 => window.set_size_request(1720, 800),
+            4 => {
+                let words: gtk4::Widget = named(&root, "words-pane");
+                let snippets: gtk4::Widget = named(&root, "snippets-pane");
+                assert!(words.is_mapped() && snippets.is_mapped());
+                assert!(
+                    snippets.compute_bounds(&root).unwrap().x()
+                        > words.compute_bounds(&root).unwrap().x()
+                );
+                assert!(root.width() > 1650, "wide window: {}", root.width());
+                assert!(main.width() < 1400, "bounded workspace: {}", main.width());
+                assert!(!named::<gtk4::ToggleButton>(&root, "snippets-tab").is_mapped());
+                window.set_size_request(396, 440);
+                window.set_default_size(420, 700);
+            }
+            5 => {
+                assert!(named::<gtk4::Widget>(&root, "words-pane").is_mapped());
+                assert!(!named::<gtk4::Widget>(&root, "snippets-pane").is_mapped());
+                assert!(named::<gtk4::ToggleButton>(&root, "snippets-tab").is_mapped());
+            }
             6 => {
                 assert!(
                     descendants(&root).iter().any(|widget| {
@@ -624,13 +649,12 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
             8 => button(&root, "action.delete").emit_clicked(),
             9 => assert_eq!(state.store.load_words().unwrap().len(), original_words + 1),
             10 => {
-                let notebook = descendants(&root)
-                    .into_iter()
-                    .find_map(|widget| widget.downcast::<gtk4::Notebook>().ok())
-                    .unwrap();
-                notebook.set_current_page(Some(1));
+                named::<gtk4::ToggleButton>(&root, "snippets-tab").set_active(true);
             }
             11 => {
+                assert!(!named::<gtk4::Widget>(&root, "words-pane").is_mapped());
+                assert!(named::<gtk4::Widget>(&root, "snippets-pane").is_mapped());
+                window.set_default_size(1280, 800);
                 let trigger: gtk4::Entry = named(&root, "snippet-trigger");
                 let text: gtk4::TextView = named(&root, "snippet-expansion");
                 trigger.set_text("test signature, test sign off");
@@ -1097,7 +1121,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     assert_eq!(main.visible_child_name().as_deref(), Some(page));
                 }
                 println!(
-                    "Native UI smoke passed: validation, draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices routes and Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
+                    "Native UI smoke passed: validation, dictionary resize and draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices routes and Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
                 );
                 app.quit();
                 return gtk4::glib::ControlFlow::Break;
