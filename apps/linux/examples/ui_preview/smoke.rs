@@ -637,6 +637,11 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 window.set_default_size(420, 700);
             }
             5 => {
+                // The labels of the bottom bar set how narrow a window can be.
+                let nav = named::<gtk4::Button>(&root, "nav-home").parent().unwrap();
+                let bar = nav.parent().unwrap();
+                let needs = bar.measure(gtk4::Orientation::Horizontal, -1).0;
+                assert!(needs <= 410, "the bottom bar needs {needs}px");
                 assert!(named::<gtk4::Widget>(&root, "words-pane").is_mapped());
                 assert!(!named::<gtk4::Widget>(&root, "snippets-pane").is_mapped());
                 assert!(named::<gtk4::ToggleButton>(&root, "snippets-tab").is_mapped());

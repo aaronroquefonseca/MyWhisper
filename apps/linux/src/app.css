@@ -255,6 +255,8 @@ popover listview row:hover, popover listbox row:hover { background: @app_selecti
 popover button { border-color: transparent; }
 tooltip { background: @app_fg; color: @app_bg; }
 tooltip label { color: @app_bg; }
+/* At the library's own size, GTK's GPU renderers cut the top off the digits. */
+progressbar > text { font-size: 0.94em; color: @app_muted; opacity: 1; }
 progressbar trough { background: @app_borders; border-radius: 4px; }
 progressbar progress { background: @app_accent; border-radius: 4px; }
 /* Feedback belongs to the active palette. Its close control must not inherit

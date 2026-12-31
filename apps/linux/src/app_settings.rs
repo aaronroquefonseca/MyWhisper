@@ -63,6 +63,7 @@ fn group(title: &str) -> (GtkBox, GtkBox) {
     let t = Label::new(Some(title));
     t.add_css_class("section-title");
     t.set_xalign(0.0);
+    t.set_wrap(true);
     card.append(&t);
     let rows = GtkBox::new(Orientation::Vertical, 0);
     rows.add_css_class("card");
@@ -2186,7 +2187,7 @@ fn fill_cleanup_models(
             state,
             m,
             None,
-            false,
+            true,
             &columns,
             (!in_use).then_some(use_it),
             CLEANUP_PACK,
@@ -4385,15 +4386,11 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
         title.set_xalign(0.0);
         title.set_wrap(true);
         text.append(&title);
-        let ollama =
-            |entry: &crate::settings::LlmEntry| entry.kind == crate::settings::LlmKind::Ollama;
-        text.append(&dim_label(tr(if entries.is_empty() {
-            "cleanup.ownhint"
-        } else if entries.iter().any(ollama) {
-            "cleanup.own.ollama"
-        } else {
-            "cleanup.own.cloud"
-        })));
+        let mut about = tr("cleanup.own.why").to_string();
+        if !entries.is_empty() {
+            about = format!("{about} {}", tr("cleanup.own.backup"));
+        }
+        text.append(&dim_label(&about));
         tip.append(&text);
         let choose = Button::with_label(tr("cleanup.own.choose"));
         choose.set_valign(gtk4::Align::Center);
@@ -4543,6 +4540,10 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
 fn own_cleanup_models(state: &Rc<AppState>, chosen: Rc<dyn Fn()>) -> GtkBox {
     let (card, rows) = group(tr("cleaner.models"));
     card.set_widget_name("own-cleanup-models");
+    card.insert_child_after(
+        &dim_label(tr("cleanup.own.why")),
+        card.first_child().as_ref(),
+    );
     let models = row_list();
     rows.append(&models);
     append_pack_row(

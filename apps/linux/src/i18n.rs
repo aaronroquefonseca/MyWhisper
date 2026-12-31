@@ -1084,13 +1084,13 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Recommended: a model run by MyWhisper",
             "Recomendado: un modelo gestionado por MyWhisper",
         ),
-        "cleanup.own.ollama" => (
-            "Your text is ready sooner than with Ollama, and you don't need a separate app. Your current models stay as a backup.",
-            "Tu texto está listo antes que con Ollama y no necesitas otra aplicación. Tus modelos actuales quedan como alternativa.",
+        "cleanup.own.why" => (
+            "Faster than external runners, and everything runs on this computer.",
+            "Más rápido que los programas externos, y todo funciona en este ordenador.",
         ),
-        "cleanup.own.cloud" => (
-            "Your text stays on this computer. Your current models stay as a backup.",
-            "Tu texto no sale de este ordenador. Tus modelos actuales quedan como alternativa.",
+        "cleanup.own.backup" => (
+            "Your current models stay as a backup.",
+            "Tus modelos actuales quedan como alternativa.",
         ),
         // Dictated as people speak: a filler, a mistake and a correction.
         "cleanup.sample" => (

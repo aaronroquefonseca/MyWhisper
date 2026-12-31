@@ -850,6 +850,8 @@ fn build_window(
     compact.add_setter(&brand, "visible", Some(&false.to_value()));
     compact.add_setter(&nav, "hexpand", Some(&true.to_value()));
     compact.add_setter(&nav, "homogeneous", Some(&true.to_value()));
+    // Five long labels have to fit a 420px window.
+    compact.add_setter(&nav, "spacing", Some(&0i32.to_value()));
     compact.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
     for (button, _) in &buttons {
         let content = button.child().unwrap();
