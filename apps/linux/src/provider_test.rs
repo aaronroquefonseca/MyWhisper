@@ -2,7 +2,8 @@
 //! models. UI-free: the settings page maps [`Blocker`] and [`Outcome`]
 //! to translated copy.
 //!
-//! Probes never transcribe or generate. They follow the same routing
+//! Probes never transcribe or generate, except [`test_cleanup`], which
+//! cleans up a sample sentence. They follow the same routing
 //! dictation uses ([`crate::transcribe::entry_plan`] for STT, the
 //! entry's kind/provider for LLMs), so Test can only reach the
 //! destination a real dictation would:
@@ -31,7 +32,8 @@ use reqwest::Url;
 use reqwest::blocking::Client;
 
 use crate::settings::{
-    CloudLlm, LlmEntry, LlmKind, LocalSttProvider, SttChainEntry, SttEntryKind, SttSettings,
+    CloudLlm, LanguageModelSettings, LlmEntry, LlmKind, LocalSttProvider, SttChainEntry,
+    SttEntryKind, SttSettings,
 };
 use crate::transcribe::Plan;
 
@@ -52,7 +54,7 @@ pub enum Blocker {
 }
 
 /// What a finished probe found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// Local model and engine files are present.
     Installed,
@@ -64,6 +66,10 @@ pub enum Outcome {
     ServerAnswered,
     /// TCP connect only (streaming servers have no HTTP surface).
     Reachable,
+    /// The model cleaned up the sample sentence into this.
+    Cleaned(String),
+    /// The model is there, but gave no usable text back.
+    CleanupFailed,
     NotInstalled,
     ModelMissing,
     KeyRejected,
@@ -78,7 +84,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn passed(self) -> bool {
+    pub fn passed(&self) -> bool {
         matches!(
             self,
             Outcome::Installed
@@ -86,6 +92,7 @@ impl Outcome {
                 | Outcome::KeyAccepted
                 | Outcome::ServerAnswered
                 | Outcome::Reachable
+                | Outcome::Cleaned(_)
         )
     }
 }
@@ -339,6 +346,39 @@ pub fn probe_llm(entry: &LlmEntry, data_dir: &Path) -> TestResult {
         });
     }
     probe_llm_at(entry, entry.provider.base_url())
+}
+
+/// Clean up `text` for real, once the quick checks that explain most
+/// problems have passed.
+pub fn test_cleanup(
+    entry: &LlmEntry,
+    lm: &LanguageModelSettings,
+    words: &[String],
+    data_dir: &Path,
+    text: &str,
+) -> TestResult {
+    let check = probe_llm(entry, data_dir);
+    if !check.outcome.passed() {
+        return check;
+    }
+    let clean = || crate::transcribe::try_cleanup(entry, lm, words, text);
+    // Dictations find the model loaded, so loading it isn't timed.
+    if entry.kind != LlmKind::Cloud {
+        let _ = clean();
+    }
+    let result = timed(check.model, || match clean() {
+        Ok(cleaned) if !cleaned.trim().is_empty() => Outcome::Cleaned(cleaned.trim().to_string()),
+        Ok(_) => Outcome::CleanupFailed,
+        Err(e) => {
+            eprintln!("[llm] test of {} failed ({e})", entry.name);
+            Outcome::CleanupFailed
+        }
+    });
+    // This process ran its own copy; the service has another.
+    if entry.kind == LlmKind::Local {
+        crate::cleaner::cleaner().stop();
+    }
+    result
 }
 
 fn probe_llm_at(entry: &LlmEntry, cloud_base: &str) -> TestResult {
@@ -648,6 +688,15 @@ mod tests {
                     }
                 }
                 let head = String::from_utf8_lossy(&buf).to_string();
+                // Closing with an unread body would reset the connection.
+                let (start, rest) = head.split_once("\r\n\r\n").unwrap_or((&head, ""));
+                let body = start
+                    .to_ascii_lowercase()
+                    .split_once("content-length: ")
+                    .and_then(|(_, n)| n.lines().next()?.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut left = vec![0; body.saturating_sub(rest.len())];
+                stream.read_exact(&mut left).ok();
                 let reply = respond(&head);
                 log.lock().unwrap().push(head);
                 let _ = stream.write_all(reply.as_bytes());
@@ -964,6 +1013,31 @@ mod tests {
         assert_eq!(ollama_has_model("not json", "x"), None);
         let reg = r#"{"models":[{"name":"reg.local:5000/ns/tiny:latest"}]}"#;
         assert_eq!(ollama_has_model(reg, "reg.local:5000/ns/tiny"), Some(true));
+    }
+
+    #[test]
+    fn cleanup_test_shows_what_the_model_made_of_the_sentence() {
+        for (answer, outcome) in [
+            ("At six.", Outcome::Cleaned("At six.".into())),
+            ("", Outcome::CleanupFailed),
+        ] {
+            let server = serve(3, move |head| {
+                if head.starts_with("GET /api/tags") {
+                    json("200 OK", r#"{"models":[{"name":"m:latest"}]}"#)
+                } else {
+                    json(
+                        "200 OK",
+                        &serde_json::json!({"done": true, "done_reason": "stop", "message": {"content": answer}}).to_string(),
+                    )
+                }
+            });
+            let entry = LlmEntry::ollama(&server.base, "m");
+            let lm = LanguageModelSettings::default();
+            let result = test_cleanup(&entry, &lm, &[], Path::new(""), "at five no at six");
+            assert_eq!(result.outcome, outcome);
+            // The first run only loads the model.
+            assert_eq!(server.seen.lock().unwrap().len(), 3);
+        }
     }
 
     #[test]

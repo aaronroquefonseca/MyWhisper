@@ -948,6 +948,11 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "{model} is installed and ready.",
             "{model} está instalado y listo.",
         ),
+        "provider_test.cleaned" => ("“{before}” → “{after}”", "«{before}» → «{after}»"),
+        "provider_test.cleanup_failed" => (
+            "The model is available, but it didn't clean up the test sentence.",
+            "El modelo está disponible, pero no ha corregido la frase de prueba.",
+        ),
         "provider_test.not_installed" => (
             "{model} isn't ready. Download it below or check its engine files.",
             "{model} no está listo. Descárgalo abajo o revisa los archivos del motor.",
@@ -1079,9 +1084,18 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Recommended: a model run by MyWhisper",
             "Recomendado: un modelo gestionado por MyWhisper",
         ),
-        "cleanup.own.about" => (
-            "Runs on this computer without a separate app. Your current models stay as a backup.",
-            "Funciona en este ordenador sin otra aplicación. Tus modelos actuales quedan como alternativa.",
+        "cleanup.own.ollama" => (
+            "Your text is ready sooner than with Ollama, and you don't need a separate app. Your current models stay as a backup.",
+            "Tu texto está listo antes que con Ollama y no necesitas otra aplicación. Tus modelos actuales quedan como alternativa.",
+        ),
+        "cleanup.own.cloud" => (
+            "Your text stays on this computer. Your current models stay as a backup.",
+            "Tu texto no sale de este ordenador. Tus modelos actuales quedan como alternativa.",
+        ),
+        // Dictated as people speak: a filler, a mistake and a correction.
+        "cleanup.sample" => (
+            "um so i think we should of left at five no wait at six",
+            "eh pues creo que quedamos a las cinco no perdona a las seis en la oficina",
         ),
         "cleanup.own.choose" => ("Choose model", "Elegir modelo"),
         "cleaner.models" => (

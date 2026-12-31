@@ -834,6 +834,8 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     vec![ollama],
                 );
                 back(&root, "providers-pages");
+                let chain = named::<gtk4::Box>(&root, "cleanup-models");
+                assert!(button_in(&chain, "action.test").is_sensitive());
                 let tip = named::<gtk4::Box>(&root, "own-cleanup-tip");
                 button_in(&tip, "cleanup.own.choose").emit_clicked();
                 assert_eq!(

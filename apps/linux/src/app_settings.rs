@@ -369,7 +369,7 @@ fn blocker_text(blocker: crate::provider_test::Blocker) -> &'static str {
 fn outcome_text(r: &crate::provider_test::TestResult) -> String {
     use crate::provider_test::Outcome;
     let model = [("model", r.model.as_str())];
-    match r.outcome {
+    match &r.outcome {
         Outcome::Installed => trf("provider_test.installed", &model),
         Outcome::ModelAvailable => trf("provider_test.model_ok", &model),
         Outcome::KeyAccepted => trf("provider_test.key_ok", &model),
@@ -384,7 +384,12 @@ fn outcome_text(r: &crate::provider_test::TestResult) -> String {
         Outcome::Unreachable => tr("provider_test.unreachable").to_string(),
         Outcome::Network => tr("provider_test.network").to_string(),
         Outcome::BadReply => tr("provider_test.bad_reply").to_string(),
-        Outcome::Blocked(blocker) => blocker_text(blocker).to_string(),
+        Outcome::Blocked(blocker) => blocker_text(*blocker).to_string(),
+        Outcome::Cleaned(text) => trf(
+            "provider_test.cleaned",
+            &[("before", tr("cleanup.sample")), ("after", text)],
+        ),
+        Outcome::CleanupFailed => tr("provider_test.cleanup_failed").to_string(),
     }
 }
 
@@ -4250,6 +4255,24 @@ fn lm_model_row(entry: &crate::settings::LlmEntry) -> GtkBox {
     card
 }
 
+/// Cleans up a sample sentence with `entry`, with the prompt and dictionary
+/// of the moment, and shows the result.
+fn cleanup_test(state: &Rc<AppState>, entry: &crate::settings::LlmEntry) -> (Label, Button) {
+    let (status, button, row) = TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
+    row.reset(crate::provider_test::llm_blocker(entry));
+    let (state, entry) = (state.clone(), entry.clone());
+    button.connect_clicked(move |_| {
+        let settings = state.settings.borrow();
+        let (lm, words) = (
+            settings.language_models.clone(),
+            settings.dictionary.words.clone(),
+        );
+        let (entry, dir, sample) = (entry.clone(), data_dir(&state), tr("cleanup.sample"));
+        row.start(move || crate::provider_test::test_cleanup(&entry, &lm, &words, &dir, sample));
+    });
+    (status, button)
+}
+
 /// Cleanup selection and fallback order use the existing persisted entries.
 fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
     while let Some(child) = list.first_child() {
@@ -4265,11 +4288,14 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
     }
     for (pos, entry) in entries.iter().enumerate() {
         let card = lm_model_row(entry);
+        card.remove_css_class("setting-row");
         card.set_spacing(16);
         card.prepend(&chain_number(pos));
         let actions = GtkBox::new(Orientation::Horizontal, 6);
         actions.add_css_class("link-buttons");
         card.append(&actions);
+        let (test_status, test) = cleanup_test(state, entry);
+        actions.append(&test);
         // Enabled toggle.
         let sw = Switch::new();
         sw.set_active(entry.enabled);
@@ -4338,7 +4364,12 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
             }
             actions.append(&btn);
         }
-        list.append(&card);
+        test_status.set_margin_start(CHAIN_NUMBER_WIDTH + 16);
+        let line = GtkBox::new(Orientation::Vertical, 6);
+        line.add_css_class("setting-row");
+        line.append(&card);
+        line.append(&test_status);
+        list.append(&line);
     }
     if !entries
         .iter()
@@ -4354,10 +4385,14 @@ fn fill_cleanup_chain(list: &GtkBox, state: &Rc<AppState>) {
         title.set_xalign(0.0);
         title.set_wrap(true);
         text.append(&title);
+        let ollama =
+            |entry: &crate::settings::LlmEntry| entry.kind == crate::settings::LlmKind::Ollama;
         text.append(&dim_label(tr(if entries.is_empty() {
             "cleanup.ownhint"
+        } else if entries.iter().any(ollama) {
+            "cleanup.own.ollama"
         } else {
-            "cleanup.own.about"
+            "cleanup.own.cloud"
         })));
         tip.append(&text);
         let choose = Button::with_label(tr("cleanup.own.choose"));
@@ -4400,9 +4435,8 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
         actions.add_css_class("link-buttons");
         actions.add_css_class("under-text");
         row.append(&actions);
-        let (test_status, test_btn, test_row) =
-            TestRow::new(&format!("{} — {}", tr("action.test"), entry.name));
-        actions.append(&test_btn);
+        let (test_status, test) = cleanup_test(state, entry);
+        actions.append(&test);
         // (refills below use the outer form handle)
         let edit = Button::with_label(tr("action.edit"));
         // Our own model is chosen in the list below instead.
@@ -4500,15 +4534,6 @@ fn fill_lm_models(list: &GtkBox, state: &Rc<AppState>, form: &LmForm) {
             );
         }
         actions.append(&del);
-        test_row.reset(crate::provider_test::llm_blocker(entry));
-        {
-            let entry = entry.clone();
-            let dir = data_dir(state);
-            test_btn.connect_clicked(move |_| {
-                let (entry, dir) = (entry.clone(), dir.clone());
-                test_row.start(move || crate::provider_test::probe_llm(&entry, &dir));
-            });
-        }
         row.append(&test_status);
         list.append(&row);
     }
