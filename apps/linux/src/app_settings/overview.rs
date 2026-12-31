@@ -1,9 +1,11 @@
 //! Settings directory and search. Only index static labels, never user values.
-use crate::app::{self, find_named};
+use crate::app::{self, AppState, find_named};
 use crate::i18n::{tr, try_lookup};
+use crate::settings::MicSelection;
 use crate::textnorm::norm_string;
 use gtk4::{Box as GtkBox, Label, Orientation, SearchEntry};
 use libadwaita::prelude::*;
+use std::rc::Rc;
 
 struct Link {
     title: &'static str,
@@ -99,64 +101,6 @@ const GROUPS: &[(&str, &[Link])] = &[
         ],
     ),
     (
-        "settings.stt",
-        &[
-            Link {
-                title: "providers.speech",
-                subtitle: "settings.speech.sub",
-                icon: "audio-x-generic-symbolic",
-                section: "Speech to Text",
-                anchor: "",
-                terms: "nav.providers settings.stt stt",
-            },
-            Link {
-                title: "settings.cleanup",
-                subtitle: "settings.cleanup.summary",
-                icon: "document-edit-symbolic",
-                section: "Text Cleanup",
-                anchor: "",
-                terms: "settings.cleanup.sub grammar punctuation",
-            },
-            Link {
-                title: "group.speechengine",
-                subtitle: "settings.engine.sub",
-                icon: "audio-card-symbolic",
-                section: "Speech to Text",
-                anchor: "speech-engines",
-                terms: "speech engine motor de voz engine.device engine.autostart engine.keepwarm engine.old gpu cpu cuda vulkan vram",
-            },
-            Link {
-                title: "group.sharing",
-                subtitle: "share.enable.about",
-                icon: "network-server-symbolic",
-                section: "Speech to Text",
-                anchor: "sharing",
-                terms: "devices dispositivos share.enable share.who share.port share.password share.at_once share.address sharing server servidor network red",
-            },
-        ],
-    ),
-    (
-        "settings.group.data",
-        &[
-            Link {
-                title: "settings.privacy",
-                subtitle: "settings.privacy.summary",
-                icon: "preferences-system-privacy-symbolic",
-                section: "Privacy & Data",
-                anchor: "",
-                terms: "group.audioret row.keepaudio row.autodeleteaudio row.storedaudio retention retencion",
-            },
-            Link {
-                title: "nav.devices",
-                subtitle: "devices.subtitle",
-                icon: "preferences-system-devices-symbolic",
-                section: "Devices",
-                anchor: "",
-                terms: "sync.svc.switch sync.svc.advertise sync.add.title sync.nearby.title sync.requests.title pair emparejar",
-            },
-        ],
-    ),
-    (
         "settings.group.app",
         &[
             Link {
@@ -168,18 +112,60 @@ const GROUPS: &[(&str, &[Link])] = &[
                 terms: "row.theme opt.light opt.dark general",
             },
             Link {
-                title: "settings.system",
-                subtitle: "settings.system.sub",
-                icon: "computer-symbolic",
-                section: "System",
+                title: "settings.privacy",
+                subtitle: "settings.privacy.summary",
+                icon: "preferences-system-privacy-symbolic",
+                section: "Privacy & Data",
                 anchor: "",
-                terms: "row.appversion row.appupdate",
+                terms: "group.audioret row.keepaudio row.autodeleteaudio row.storedaudio retention retencion",
             },
         ],
     ),
 ];
 
+// Found by searching. Pages with their own place in the sidebar are not
+// repeated in the directory.
 const SHORTCUTS: &[Link] = &[
+    Link {
+        title: "providers.speech",
+        subtitle: "settings.speech.sub",
+        icon: "audio-x-generic-symbolic",
+        section: "Speech to Text",
+        anchor: "",
+        terms: "nav.providers settings.stt stt",
+    },
+    Link {
+        title: "settings.cleanup",
+        subtitle: "settings.cleanup.summary",
+        icon: "document-edit-symbolic",
+        section: "Text Cleanup",
+        anchor: "",
+        terms: "settings.cleanup.sub grammar punctuation",
+    },
+    Link {
+        title: "group.speechengine",
+        subtitle: "settings.engine.sub",
+        icon: "audio-card-symbolic",
+        section: "Speech to Text",
+        anchor: "speech-engines",
+        terms: "speech engine motor de voz engine.autostart engine.keepwarm engine.old",
+    },
+    Link {
+        title: "group.sharing",
+        subtitle: "share.enable.about",
+        icon: "network-server-symbolic",
+        section: "Speech to Text",
+        anchor: "sharing",
+        terms: "devices dispositivos share.enable share.who share.port share.password share.at_once share.address sharing server servidor network red",
+    },
+    Link {
+        title: "nav.devices",
+        subtitle: "sync.subtitle",
+        icon: "preferences-system-devices-symbolic",
+        section: "Devices",
+        anchor: "",
+        terms: "sync.svc.switch sync.svc.advertise sync.add.title sync.nearby.title sync.requests.title pair emparejar",
+    },
     Link {
         title: "row.hotkeysource",
         subtitle: "settings.hotkeys",
@@ -211,6 +197,14 @@ const SHORTCUTS: &[Link] = &[
         section: "Preferences",
         anchor: "language-picker",
         terms: "app ui",
+    },
+    Link {
+        title: "engine.device",
+        subtitle: "providers.speech",
+        icon: "audio-card-symbolic",
+        section: "Speech to Text",
+        anchor: "speech-device",
+        terms: "gpu cpu cuda vulkan vram",
     },
     Link {
         title: "row.sttlang",
@@ -274,7 +268,7 @@ const SHORTCUTS: &[Link] = &[
         icon: "accessories-text-editor-symbolic",
         section: "Language Models",
         anchor: "",
-        terms: "group.lmmodels cleaner.pack llm gemma engine.device gpu cpu",
+        terms: "group.lmmodels cleaner.pack cleaner.models llm gemma",
     },
     Link {
         title: "group.lmadd",
@@ -302,17 +296,17 @@ const SHORTCUTS: &[Link] = &[
     },
     Link {
         title: "group.modelcache",
-        subtitle: "settings.system",
+        subtitle: "settings.privacy",
         icon: "folder-symbolic",
-        section: "System",
+        section: "Privacy & Data",
         anchor: "model-cache",
         terms: "row.cachepath row.cacheactions action.clearcache",
     },
     Link {
         title: "row.resetall",
-        subtitle: "settings.system",
+        subtitle: "settings.privacy",
         icon: "edit-clear-all-symbolic",
-        section: "System",
+        section: "Privacy & Data",
         anchor: "reset-data",
         terms: "group.danger reset",
     },
@@ -350,7 +344,34 @@ fn results(query: &str) -> Vec<&'static Link> {
     links
 }
 
-fn directory(split: &libadwaita::Breakpoint) -> GtkBox {
+/// The current choice, for the two settings dictation depends on.
+fn current(state: &AppState, section: &str) -> Option<String> {
+    let settings = state.settings.borrow();
+    match section {
+        "Hotkeys" => {
+            let bindings = settings.hotkeys.effective_hotkeys();
+            let combos: Vec<_> = bindings.iter().map(|b| b.combo.as_str()).collect();
+            (!combos.is_empty()).then(|| combos.join(", "))
+        }
+        "Audio" => Some(match settings.preferences.mic_selection {
+            MicSelection::System => tr("opt.sysdefault").to_string(),
+            MicSelection::BuiltIn => tr("opt.builtin").to_string(),
+            MicSelection::Specific => {
+                let id = &settings.preferences.mic_device_id;
+                crate::mic::input_sources()
+                    .into_iter()
+                    .find(|source| source.name == *id)
+                    .map_or_else(
+                        || tr("row.micunlisted").to_string() + id,
+                        |source| source.description,
+                    )
+            }
+        }),
+        _ => None,
+    }
+}
+
+fn directory(state: &Rc<AppState>, split: &libadwaita::Breakpoint) -> GtkBox {
     let groups = GtkBox::new(Orientation::Vertical, 24);
     for &(key, links) in GROUPS {
         let group = GtkBox::new(Orientation::Vertical, 8);
@@ -363,6 +384,12 @@ fn directory(split: &libadwaita::Breakpoint) -> GtkBox {
             for link in links {
                 let row = link.row();
                 row.set_vexpand(true);
+                let (state, section) = (state.clone(), link.section);
+                row.connect_map(move |row| {
+                    if let Some(value) = current(&state, section) {
+                        row.set_subtitle(&value);
+                    }
+                });
                 let list = app::destination_list();
                 list.set_vexpand(false);
                 list.append(&row);
@@ -372,10 +399,15 @@ fn directory(split: &libadwaita::Breakpoint) -> GtkBox {
         }
         groups.append(&group);
     }
+    let version = Label::new(Some(&format!("MyWhisper {}", crate::APP_VERSION)));
+    version.add_css_class("dim");
+    version.set_xalign(0.0);
+    version.set_selectable(true);
+    groups.append(&version);
     groups
 }
 
-pub(super) fn page() -> libadwaita::BreakpointBin {
+pub(super) fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let root = super::section_box(tr("settings.title"), "");
     let (page, split) = app::paired_page(&root);
     let search = SearchEntry::new();
@@ -385,7 +417,7 @@ pub(super) fn page() -> libadwaita::BreakpointBin {
     root.append(&search);
 
     let body = GtkBox::new(Orientation::Vertical, 0);
-    let groups = directory(&split);
+    let groups = directory(state, &split);
     let matches = app::destination_list();
     matches.add_css_class("search-results");
     matches.set_visible(false);
@@ -454,7 +486,7 @@ mod tests {
             ("interface language", "row.uilang"),
             ("sharing password", "group.sharing"),
             ("contrasena", "group.sharing"),
-            ("gpu", "group.speechengine"),
+            ("gpu", "engine.device"),
             ("Ollama", "group.lmadd"),
             ("live preview", "row.livepreview"),
             ("preview live", "row.livepreview"),

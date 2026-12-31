@@ -311,6 +311,28 @@ pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) -> Label {
     subtitle
 }
 
+/// A page opened from another one, with the way back always in sight above it.
+pub(crate) fn with_back(
+    content: &impl IsA<gtk4::Widget>,
+    parent: &'static str,
+    page: &'static str,
+    section: &'static str,
+) -> GtkBox {
+    let back = Button::new();
+    let label = libadwaita::ButtonContent::new();
+    label.set_icon_name("go-previous-symbolic");
+    label.set_label(parent);
+    back.set_child(Some(&label));
+    back.set_widget_name("page-back");
+    back.add_css_class("flat");
+    back.set_halign(gtk4::Align::Start);
+    back.connect_clicked(move |button| navigate(button, page, section));
+    let root = GtkBox::new(Orientation::Vertical, 0);
+    root.append(&back);
+    root.append(content);
+    root
+}
+
 pub(crate) fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
     if widget.widget_name() == name {
         return Some(widget.clone());
@@ -394,16 +416,6 @@ pub fn destination_list() -> gtk4::ListBox {
     list
 }
 
-pub fn devices_destination() -> libadwaita::ActionRow {
-    destination(
-        tr("nav.devices"),
-        tr("devices.subtitle"),
-        "preferences-system-devices-symbolic",
-        "sync",
-        "",
-    )
-}
-
 /// Brief feedback stays attached to the window where the action occurred.
 pub fn toast(from: &impl IsA<gtk4::Widget>, message: &str) {
     show_toast(from, libadwaita::Toast::new(message));
@@ -484,25 +496,6 @@ pub fn notify(message: &str) {
             overlay.add_toast(libadwaita::Toast::new(message));
         }
     });
-}
-
-/// Opens the page of the newest release.
-pub fn update_button() -> Button {
-    let button = Button::with_label(tr("home.update.open"));
-    button.set_valign(gtk4::Align::Center);
-    button.connect_clicked(|button| {
-        let window = button.root().and_downcast::<gtk4::Window>();
-        gtk4::UriLauncher::new(crate::update::DOWNLOAD_URL).launch(
-            window.as_ref(),
-            gtk4::gio::Cancellable::NONE,
-            |result| {
-                if let Err(e) = result {
-                    eprintln!("[update] open release page: {e}");
-                }
-            },
-        );
-    });
-    button
 }
 
 /// Limit line length in standalone forms and history entries.
@@ -786,6 +779,11 @@ fn build_window(
             "accessories-dictionary-symbolic",
         ),
         (
+            "sync",
+            tr("sync.title"),
+            "preferences-system-devices-symbolic",
+        ),
+        (
             "settings",
             tr("nav.settings"),
             "preferences-system-symbolic",
@@ -896,12 +894,6 @@ fn build_window(
     let header = libadwaita::HeaderBar::new();
     // Every page starts with its own title.
     header.set_title_widget(Some(&GtkBox::new(Orientation::Horizontal, 0)));
-    let back = Button::from_icon_name("go-previous-symbolic");
-    back.add_css_class("flat");
-    back.set_widget_name("nav-back");
-    back.set_tooltip_text(Some(tr("nav.back")));
-    back.update_property(&[gtk4::accessible::Property::Label(tr("nav.back"))]);
-    header.pack_start(&back);
     layout.append(&header);
     // Bound the entire workspace so the timeline, page controls and side
     // columns stay together even on ultrawide displays.
@@ -913,77 +905,19 @@ fn build_window(
     feedback.set_child(Some(&layout));
     window.set_content(Some(&feedback));
 
-    // Devices is shared by Dictionary and Settings, so Back returns to
-    // the originating root without recreating its controls.
-    let last_root = Rc::new(std::cell::Cell::new(match initial_page {
-        "dictionary" => "dictionary",
-        "sync" | "devices" => "settings",
-        _ => "home",
-    }));
-    // A settings result can open either a provider tab or its nested model
-    // manager. Back retraces that path without discarding the search.
-    #[derive(Clone, Copy, PartialEq)]
-    enum ProviderOrigin {
-        Sidebar,
-        Settings,
-        DirectModelSearch,
-    }
-    let provider_origin = Rc::new(std::cell::Cell::new(ProviderOrigin::Sidebar));
-    let settings = subpages(&stack, "settings").expect("settings stack");
-    let providers = subpages(&stack, "providers").expect("providers stack");
     let update_navigation = Rc::new({
-        let back = back.downgrade();
         let stack = stack.downgrade();
-        let settings = settings.downgrade();
-        let providers = providers.downgrade();
-        let last_root = last_root.clone();
-        let provider_origin = provider_origin.clone();
         let buttons: Vec<_> = buttons
             .into_iter()
             .map(|(button, id)| (button.downgrade(), id))
             .collect();
         move || {
-            let (Some(back), Some(stack), Some(settings), Some(providers)) = (
-                back.upgrade(),
-                stack.upgrade(),
-                settings.upgrade(),
-                providers.upgrade(),
-            ) else {
+            let Some(page) = stack.upgrade().and_then(|s| s.visible_child_name()) else {
                 return;
             };
-            let page = stack.visible_child_name();
-            let selected = if page.as_deref() == Some("sync") {
-                last_root.get()
-            } else {
-                buttons
-                    .iter()
-                    .find(|(_, id)| Some(*id) == page.as_deref())
-                    .map_or("home", |(_, id)| *id)
-            };
-            let previous = last_root.replace(selected);
-            let models = providers.visible_child_name().as_deref() == Some("Language Models");
-            if selected != "providers" {
-                provider_origin.set(ProviderOrigin::Sidebar);
-            } else if previous == "settings"
-                && settings.visible_child_name().as_deref() == Some("overview")
-            {
-                provider_origin.set(if models {
-                    ProviderOrigin::DirectModelSearch
-                } else {
-                    ProviderOrigin::Settings
-                });
-            } else if !models && provider_origin.get() == ProviderOrigin::DirectModelSearch {
-                provider_origin.set(ProviderOrigin::Settings);
-            }
-            back.set_visible(match page.as_deref() {
-                Some("sync") => true,
-                Some("settings") => settings.visible_child_name().as_deref() != Some("overview"),
-                Some("providers") => models || provider_origin.get() != ProviderOrigin::Sidebar,
-                _ => false,
-            });
             for (button, id) in &buttons {
                 if let Some(button) = button.upgrade() {
-                    if *id == selected {
+                    if *id == page {
                         button.add_css_class("active");
                     } else {
                         button.remove_css_class("active");
@@ -992,31 +926,9 @@ fn build_window(
             }
         }
     });
-    for pages in [&stack, &settings, &providers] {
-        let update = update_navigation.clone();
-        pages.connect_visible_child_name_notify(move |_| update());
-    }
     {
-        let stack = stack.downgrade();
-        let providers = providers.downgrade();
-        back.connect_clicked(move |button| {
-            let Some(stack) = stack.upgrade() else { return };
-            match stack.visible_child_name().as_deref() {
-                Some("sync") => stack.set_visible_child_name(last_root.get()),
-                Some("settings") => navigate(button, "settings", ""),
-                Some("providers") => {
-                    let models = providers.upgrade().and_then(|p| p.visible_child_name());
-                    if models.as_deref() == Some("Language Models")
-                        && provider_origin.get() != ProviderOrigin::DirectModelSearch
-                    {
-                        navigate(button, "providers", "Text Cleanup");
-                    } else {
-                        navigate(button, "settings", "");
-                    }
-                }
-                _ => {}
-            }
-        });
+        let update = update_navigation.clone();
+        stack.connect_visible_child_name_notify(move |_| update());
     }
     let keys = gtk4::EventControllerKey::new();
     keys.connect_key_pressed(|controller, key, _, mods| {

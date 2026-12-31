@@ -76,10 +76,16 @@ fn named<T: IsA<gtk4::Widget> + gtk4::glib::object::IsClass>(root: &gtk4::Widget
     descendants(root)
         .into_iter()
         .find(|widget| widget.widget_name() == name)
-        .unwrap()
+        .unwrap_or_else(|| panic!("no widget {name}"))
         .downcast::<T>()
         .ok()
         .unwrap()
+}
+
+/// Leaves a page through the Back button above its title.
+fn back(root: &gtk4::Widget, stack: &str) {
+    let page = named::<gtk4::Stack>(root, stack).visible_child().unwrap();
+    named::<gtk4::Button>(&page, "page-back").emit_clicked();
 }
 
 fn prompt_editor(app: &gtk4::Application) -> gtk4::Window {
@@ -142,7 +148,7 @@ pub fn run_reset(
             .unwrap();
         named::<gtk4::Stack>(window.upcast_ref(), "main-pages").set_visible_child_name("settings");
         named::<gtk4::Stack>(window.upcast_ref(), "settings-pages")
-            .set_visible_child_name("System");
+            .set_visible_child_name("Privacy & Data");
         named::<gtk4::Button>(window.upcast_ref(), "reset-all").emit_clicked();
         gtk4::glib::timeout_future(Duration::from_millis(50)).await;
         let start = Instant::now();
@@ -821,7 +827,28 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 assert_eq!(entries[0].model, models[0].id);
             }
             15 => {
-                button(&root, "action.cleanupsettings").emit_clicked();
+                // With only Ollama set up, our own models are recommended.
+                let ollama = mywhisper::settings::LlmEntry::ollama("http://localhost", "m");
+                let ours = std::mem::replace(
+                    &mut state.settings.borrow_mut().language_models.entries,
+                    vec![ollama],
+                );
+                back(&root, "providers-pages");
+                let tip = named::<gtk4::Box>(&root, "own-cleanup-tip");
+                button_in(&tip, "cleanup.own.choose").emit_clicked();
+                assert_eq!(
+                    named::<gtk4::Stack>(&root, "providers-pages")
+                        .visible_child_name()
+                        .as_deref(),
+                    Some("Language Models")
+                );
+                state.settings.borrow_mut().language_models.entries = ours;
+                back(&root, "providers-pages");
+                assert!(
+                    descendants(&root)
+                        .iter()
+                        .all(|widget| widget.widget_name() != "own-cleanup-tip")
+                );
             }
             16 => {
                 assert_eq!(
@@ -963,7 +990,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 named::<gtk4::Entry>(&root, "lm-ollama-model").set_text("cleanup-smoke");
                 button(&root, "action.add").emit_clicked();
                 assert_eq!(state.store.load_settings().language_models.entries.len(), 2);
-                button(&root, "action.cleanupsettings").emit_clicked();
+                back(&root, "providers-pages");
             }
             25 => {
                 let list: gtk4::Box = named(&root, "cleanup-models");
@@ -998,7 +1025,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 );
                 named::<gtk4::Entry>(&root, "lm-ollama-model").set_text("cleanup-smoke-edited");
                 button(&root, "action.save").emit_clicked();
-                button(&root, "action.cleanupsettings").emit_clicked();
+                back(&root, "providers-pages");
             }
             27 => {
                 let list: gtk4::Box = named(&root, "cleanup-models");
@@ -1018,7 +1045,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
             28 => button(&root, "action.remove").emit_clicked(),
             29 => {
                 respond(&window, "confirm");
-                button(&root, "action.cleanupsettings").emit_clicked();
+                back(&root, "providers-pages");
             }
             30 => {
                 let list: gtk4::Box = named(&root, "cleanup-models");
@@ -1113,29 +1140,10 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     Some("Speech to Text")
                 );
                 let main = named::<gtk4::Stack>(root, "main-pages");
-                for (nav, page) in [
-                    ("nav-dictionary", "dictionary"),
-                    ("nav-settings", "settings"),
-                ] {
-                    named::<gtk4::Button>(root, nav).emit_clicked();
-                    let current = main.visible_child().unwrap();
-                    assert_eq!(main.visible_child_name().as_deref(), Some(page));
-                    let devices = descendants(&current)
-                        .into_iter()
-                        .find_map(|widget| {
-                            widget
-                                .downcast::<libadwaita::ActionRow>()
-                                .ok()
-                                .filter(|row| row.title() == tr("nav.devices"))
-                        })
-                        .expect("Devices destination");
-                    libadwaita::prelude::ActionRowExt::activate(&devices);
-                    assert_eq!(main.visible_child_name().as_deref(), Some("sync"));
-                    named::<gtk4::Button>(root, "nav-back").emit_clicked();
-                    assert_eq!(main.visible_child_name().as_deref(), Some(page));
-                }
+                named::<gtk4::Button>(root, "nav-sync").emit_clicked();
+                assert_eq!(main.visible_child_name().as_deref(), Some("sync"));
+                assert!(named::<gtk4::Button>(root, "nav-sync").has_css_class("active"));
                 let search = named::<gtk4::SearchEntry>(root, "settings-search");
-                let back = named::<gtk4::Button>(root, "nav-back");
                 for (query, page, stack, section, expander) in [
                     ("microfono", "settings", "settings-pages", "Audio", None),
                     ("indicador", "settings", "settings-pages", "Indicator", None),
@@ -1166,8 +1174,12 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     if let Some(target) = expander {
                         assert!(named::<gtk4::Expander>(root, target).is_expanded());
                     }
-                    assert!(back.is_visible());
-                    back.emit_clicked();
+                    // Back leads to the same search; Providers has its own tab.
+                    if page == "settings" {
+                        back(root, stack);
+                    } else {
+                        named::<gtk4::Button>(root, "nav-settings").emit_clicked();
+                    }
                     assert_eq!(main.visible_child_name().as_deref(), Some("settings"));
                     assert_eq!(
                         named::<gtk4::Stack>(root, "settings-pages")
@@ -1179,7 +1191,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 }
                 search.set_text("unknownsetting");
                 search.emit_activate();
-                assert!(!back.is_visible());
+                assert_eq!(main.visible_child_name().as_deref(), Some("settings"));
                 search.set_text("contrasena");
                 search.emit_activate();
             }
@@ -1198,7 +1210,7 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     "sharing at {top}"
                 );
                 println!(
-                    "Native UI smoke passed: sidebar alignment, bilingual settings search, validation, dictionary resize and draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices routes and Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
+                    "Native UI smoke passed: sidebar alignment, bilingual settings search, validation, dictionary resize and draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices, Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
                 );
                 app.quit();
                 return gtk4::glib::ControlFlow::Break;

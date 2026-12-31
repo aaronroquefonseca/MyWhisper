@@ -621,17 +621,9 @@ pub fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     col.add_css_class("page");
     let (root, split) = super::app::paired_page(&col);
 
-    let header = super::app::stack_or_pair(&split, 12);
-    let subtitle = page_heading(&header, tr("dict.title"), tr("dict.subtitle"));
+    let subtitle = page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
     subtitle.set_visible(false);
     split.add_setter(&subtitle, "visible", Some(&true.to_value()));
-    let devices = super::app::destination_list();
-    let sync = super::app::devices_destination();
-    sync.set_property("subtitle", "");
-    split.add_setter(&sync, "subtitle", Some(&tr("devices.subtitle").to_value()));
-    devices.append(&sync);
-    header.append(&devices);
-    col.append(&header);
 
     // Keep both editors in place. In a narrow window show just the one
     // selected by the tabs, following focus when the columns fold together.
