@@ -121,14 +121,7 @@ impl Server {
         if cpu_only {
             command.args(["--device", "none"]);
         }
-        let client = reqwest::blocking::Client::builder()
-            .unix_socket(socket.clone())
-            .no_proxy()
-            // The server closes idle connections; a request that meets that
-            // moment would look like a dead process.
-            .pool_max_idle_per_host(0)
-            .build()
-            .map_err(|e| failed(&e))?;
+        let client = connect(socket.clone()).map_err(|e| failed(&e))?;
         let mut child = command
             .env_remove("MYWHISPER_DB_KEY")
             .stdin(Stdio::piped())
@@ -182,38 +175,84 @@ impl Server {
     }
 
     fn ask(&self, system: &str, user: &str, limit: usize) -> Result<serde_json::Value, Fault> {
-        let body = serde_json::json!({
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "temperature": 0,
-            "cache_prompt": true,
-            "max_tokens": limit,
-        });
-        let lost = |e: reqwest::Error| {
-            Fault::Lost(if e.is_timeout() { STUCK } else { CLOSED }.to_string())
-        };
-        let answer = self
-            .client
-            .post("http://cleanup/v1/chat/completions")
-            .timeout(WORK_TIMEOUT)
-            .header("Content-Type", "application/json")
-            .body(body.to_string())
-            .send()
-            .map_err(lost)?;
-        let status = answer.status();
-        let text = answer.text().map_err(lost)?;
-        if status.is_server_error() {
-            // A card that failed at work; the process may live on.
-            return Err(Fault::Lost(format!("the engine answered {status}")));
-        }
-        if !status.is_success() {
-            return Err(Fault::Refused(format!("the engine answered {status}")));
-        }
-        serde_json::from_str(&text)
-            .map_err(|e| Fault::Refused(format!("answer: {}", crate::diagnostics::json(&e))))
+        ask(&self.client, system, user, limit)
     }
+}
+
+fn connect(socket: PathBuf) -> reqwest::Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .unix_socket(socket)
+        .no_proxy()
+        // The server closes idle connections; a request that meets that
+        // moment would look like a dead process.
+        .pool_max_idle_per_host(0)
+        .build()
+}
+
+fn ask(
+    client: &reqwest::blocking::Client,
+    system: &str,
+    user: &str,
+    limit: usize,
+) -> Result<serde_json::Value, Fault> {
+    let body = serde_json::json!({
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0,
+        "cache_prompt": true,
+        "max_tokens": limit,
+    });
+    let lost =
+        |e: reqwest::Error| Fault::Lost(if e.is_timeout() { STUCK } else { CLOSED }.to_string());
+    let answer = client
+        .post("http://cleanup/v1/chat/completions")
+        .timeout(WORK_TIMEOUT)
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .send()
+        .map_err(lost)?;
+    let status = answer.status();
+    let text = answer.text().map_err(lost)?;
+    if status.is_server_error() {
+        // A card that failed at work; the process may live on.
+        return Err(Fault::Lost(format!("the engine answered {status}")));
+    }
+    if !status.is_success() {
+        return Err(Fault::Refused(format!("the engine answered {status}")));
+    }
+    serde_json::from_str(&text)
+        .map_err(|e| Fault::Refused(format!("answer: {}", crate::diagnostics::json(&e))))
+}
+
+/// An answer much longer than the transcript is not a correction.
+fn longest_answer(text: &str) -> usize {
+    text.len() / 2 + 256
+}
+
+/// `text` corrected by the engine the service has running, asked from the
+/// settings window. `None` when there is no such engine.
+pub fn ask_service(system: &str, text: &str) -> Option<Result<String, String>> {
+    let own = std::process::id().to_string();
+    let newest = std::fs::read_dir(socket_dir().ok()?)
+        .ok()?
+        .flatten()
+        .filter(|socket| {
+            // Named after the process it belongs to.
+            let name = socket.file_name();
+            let owner = name.to_str().and_then(|name| name.split_once('-'));
+            owner.is_some_and(|(pid, _)| pid != own && Path::new("/proc").join(pid).exists())
+        })
+        .max_by_key(|socket| socket.metadata().and_then(|m| m.modified()).ok())?;
+    let answer = connect(newest.path())
+        .map_err(|e| e.to_string())
+        .and_then(|client| {
+            ask(&client, system, text, longest_answer(text)).map_err(|fault| match fault {
+                Fault::Refused(e) | Fault::Lost(e) => e,
+            })
+        });
+    Some(answer.and_then(|answer| crate::provider_contract::chat_answer(&answer)))
 }
 
 impl Drop for Server {
@@ -451,8 +490,7 @@ impl Cleaner {
         system: &str,
         text: &str,
     ) -> Result<String, String> {
-        // An answer much longer than the transcript is not a correction.
-        let limit = text.len() / 2 + 256;
+        let limit = longest_answer(text);
         let _work = lock(&self.work);
         let mut processor = spec.cpu_only;
         loop {

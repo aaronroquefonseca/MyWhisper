@@ -40,6 +40,9 @@ use crate::transcribe::Plan;
 /// Whole-probe budget (DNS, connect, and reply).
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// As long as the engine itself gets: big models from a slow disk.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// Why a configuration cannot be tested yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blocker {
@@ -66,8 +69,12 @@ pub enum Outcome {
     ServerAnswered,
     /// TCP connect only (streaming servers have no HTTP surface).
     Reachable,
-    /// The model cleaned up the sample sentence into this.
-    Cleaned(String),
+    /// The model cleaned up the sample sentence into `text`, after
+    /// `loading` until it was ready.
+    Cleaned {
+        text: String,
+        loading: Duration,
+    },
     /// The model is there, but gave no usable text back.
     CleanupFailed,
     NotInstalled,
@@ -92,7 +99,7 @@ impl Outcome {
                 | Outcome::KeyAccepted
                 | Outcome::ServerAnswered
                 | Outcome::Reachable
-                | Outcome::Cleaned(_)
+                | Outcome::Cleaned { .. }
         )
     }
 }
@@ -361,24 +368,78 @@ pub fn test_cleanup(
     if !check.outcome.passed() {
         return check;
     }
-    let clean = || crate::transcribe::try_cleanup(entry, lm, words, text);
-    // Dictations find the model loaded, so loading it isn't timed.
-    if entry.kind != LlmKind::Cloud {
+    let start = Instant::now();
+    let in_service = entry.kind == LlmKind::Local && service_loads(entry, lm, data_dir);
+    let clean = || {
+        if in_service {
+            crate::transcribe::try_cleanup_in_service(lm, words, text)
+                .unwrap_or_else(|| Err("the service has no engine running".to_string()))
+        } else {
+            crate::transcribe::try_cleanup(entry, lm, words, text)
+        }
+    };
+    // Dictations find the model loaded, so loading is told apart.
+    if entry.kind != LlmKind::Cloud && !in_service {
         let _ = clean();
     }
+    let loading = start.elapsed();
     let result = timed(check.model, || match clean() {
-        Ok(cleaned) if !cleaned.trim().is_empty() => Outcome::Cleaned(cleaned.trim().to_string()),
+        Ok(cleaned) if !cleaned.trim().is_empty() => Outcome::Cleaned {
+            text: cleaned.trim().to_string(),
+            loading,
+        },
         Ok(_) => Outcome::CleanupFailed,
         Err(e) => {
             eprintln!("[llm] test of {} failed ({e})", entry.name);
             Outcome::CleanupFailed
         }
     });
-    // This process ran its own copy; the service has another.
-    if entry.kind == LlmKind::Local {
+    // Loaded here only for the test: the service doesn't use this model now.
+    if entry.kind == LlmKind::Local && !in_service {
         crate::cleaner::cleaner().stop();
     }
     result
+}
+
+/// Whether the service has the model of `entry` loaded for dictations. Waits
+/// while it loads, and asks for it if the service would use this model.
+fn service_loads(entry: &LlmEntry, lm: &LanguageModelSettings, data_dir: &Path) -> bool {
+    use crate::engine::{Phase, Status};
+    let Ok(paths) = crate::paths::AppPaths::create() else {
+        return false;
+    };
+    let wanted = crate::transcribe::cleanup_target(lm, data_dir)
+        .is_some_and(|(spec, _)| spec.id == entry.model);
+    if !wanted || crate::service::read_heartbeat(&paths.state_dir).is_none() {
+        return false;
+    }
+    let status = || {
+        let file = std::fs::read(paths.state_dir.join(crate::cleaner::STATUS_FILE)).ok()?;
+        serde_json::from_slice::<Status>(&file).ok()
+    };
+    let start = Instant::now();
+    let mut asked = false;
+    while start.elapsed() < LOAD_TIMEOUT {
+        if let Some(status) = status() {
+            let ours = status.model.as_deref() == Some(entry.model.as_str());
+            match status.phase {
+                Phase::Ready | Phase::Busy if ours => return true,
+                // Give the request time to change what is reported.
+                Phase::Failed(_) if asked && start.elapsed() > Duration::from_secs(5) => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if !asked {
+            asked = true;
+            if crate::hotkey::command::send("cleanup-start").is_err() {
+                return false;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 fn probe_llm_at(entry: &LlmEntry, cloud_base: &str) -> TestResult {
@@ -1017,10 +1078,7 @@ mod tests {
 
     #[test]
     fn cleanup_test_shows_what_the_model_made_of_the_sentence() {
-        for (answer, outcome) in [
-            ("At six.", Outcome::Cleaned("At six.".into())),
-            ("", Outcome::CleanupFailed),
-        ] {
+        for (answer, cleaned) in [("At six.", true), ("", false)] {
             let server = serve(3, move |head| {
                 if head.starts_with("GET /api/tags") {
                     json("200 OK", r#"{"models":[{"name":"m:latest"}]}"#)
@@ -1034,7 +1092,11 @@ mod tests {
             let entry = LlmEntry::ollama(&server.base, "m");
             let lm = LanguageModelSettings::default();
             let result = test_cleanup(&entry, &lm, &[], Path::new(""), "at five no at six");
-            assert_eq!(result.outcome, outcome);
+            assert_eq!(result.outcome.passed(), cleaned);
+            match result.outcome {
+                Outcome::Cleaned { text, .. } => assert_eq!(text, answer),
+                other => assert_eq!(other, Outcome::CleanupFailed),
+            }
             // The first run only loads the model.
             assert_eq!(server.seen.lock().unwrap().len(), 3);
         }

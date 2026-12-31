@@ -949,6 +949,10 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "{model} está instalado y listo.",
         ),
         "provider_test.cleaned" => ("“{before}” → “{after}”", "«{before}» → «{after}»"),
+        "provider_test.loaded" => (
+            "Loading the model first took {secs} s.",
+            "Antes ha tardado {secs} s en cargar el modelo.",
+        ),
         "provider_test.cleanup_failed" => (
             "The model is available, but it didn't clean up the test sentence.",
             "El modelo está disponible, pero no ha corregido la frase de prueba.",

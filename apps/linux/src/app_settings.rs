@@ -386,10 +386,15 @@ fn outcome_text(r: &crate::provider_test::TestResult) -> String {
         Outcome::Network => tr("provider_test.network").to_string(),
         Outcome::BadReply => tr("provider_test.bad_reply").to_string(),
         Outcome::Blocked(blocker) => blocker_text(*blocker).to_string(),
-        Outcome::Cleaned(text) => trf(
-            "provider_test.cleaned",
-            &[("before", tr("cleanup.sample")), ("after", text)],
-        ),
+        Outcome::Cleaned { text, loading } => {
+            let args = [("before", tr("cleanup.sample")), ("after", text.as_str())];
+            let shown = trf("provider_test.cleaned", &args);
+            if loading.as_secs() == 0 {
+                return shown;
+            }
+            let secs = loading.as_secs().to_string();
+            [shown, trf("provider_test.loaded", &[("secs", &secs)])].join("\n")
+        }
         Outcome::CleanupFailed => tr("provider_test.cleanup_failed").to_string(),
     }
 }
