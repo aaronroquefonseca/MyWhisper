@@ -744,7 +744,9 @@ fn build_window(
     let logo = gtk4::Image::from_paintable(Some(&mark));
     logo.set_pixel_size(44);
     logo.add_css_class("sidebar-brand");
-    let brand = GtkBox::new(Orientation::Horizontal, 6);
+    // Nav icons start after a 1px border and 18px padding. The 44px
+    // waveform extends 11px past the 22px icons on each side.
+    let brand = GtkBox::new(Orientation::Horizontal, 3);
     brand.set_halign(gtk4::Align::Center);
     brand.append(&logo);
     let name = Label::new(Some(tr("app.name")));
@@ -814,6 +816,8 @@ fn build_window(
         libadwaita::BreakpointCondition::parse("min-width: 1400sp").unwrap(),
     );
     wide.add_setter(&sidebar, "width-request", Some(&236i32.to_value()));
+    wide.add_setter(&brand, "halign", Some(&gtk4::Align::Start.to_value()));
+    wide.add_setter(&brand, "margin-start", Some(&8i32.to_value()));
     wide.add_setter(&name, "visible", Some(&true.to_value()));
     wide.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
     wide.connect_apply(glib::clone!(
