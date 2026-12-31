@@ -234,16 +234,16 @@
     <string name="dict_no_match">Sin resultados.</string>
     <string name="confirm_delete_title">¿Eliminar esta entrada?</string>
     <string name="confirm_delete_body">Esto no se puede deshacer. La eliminación también se aplica a los dispositivos con los que se sincroniza.</string>
-    <string name="dict_snippets_title">Fragmentos (%1$d)</string>
+    <string name="dict_snippets_title">Snippets (%1$d)</string>
     <string name="dict_snippets_sub">Di una frase corta y MyWhisper escribe el texto largo por ti.</string>
-    <string name="dict_search_snippets">Buscar fragmentos</string>
-    <string name="dict_no_snippets">Sin fragmentos.</string>
-    <string name="dict_add_snippet">Añadir fragmento</string>
-    <string name="dict_edit_snippet">Editar fragmento</string>
+    <string name="dict_search_snippets">Buscar snippets</string>
+    <string name="dict_no_snippets">Aún no hay snippets.</string>
+    <string name="dict_add_snippet">Añadir snippet</string>
+    <string name="dict_edit_snippet">Editar snippet</string>
     <string name="dict_trigger">Lo que dices</string>
     <string name="dict_replacement">Lo que se escribe</string>
     <string name="dict_tab_words">Palabras</string>
-    <string name="dict_tab_snippets">Fragmentos</string>
+    <string name="dict_tab_snippets">Snippets</string>
 
     <!-- Activity -->
     <string name="act_sub">Las estadísticas se calculan en este dispositivo a partir de los dictados guardados. Si borras dictados del historial, las estadísticas también se actualizan.</string>
@@ -473,10 +473,10 @@
     <string name="task_cleanup_description">Corregir puntuación y eliminar vacilaciones</string>
     <string name="task_cleanup_providers">Proveedores de limpieza</string>
     <string name="task_your_words">Tus palabras</string>
-    <string name="task_dictionary_description">Palabras, grafías y fragmentos reutilizables</string>
+    <string name="task_dictionary_description">Palabras, grafías y snippets reutilizables</string>
     <string name="task_history_description">Buscar y reutilizar dictados anteriores</string>
     <string name="task_library_sync">Sincroniza tu biblioteca</string>
-    <string name="task_sync_description">Comparte diccionario, fragmentos y datos guardados entre dispositivos</string>
+    <string name="task_sync_description">Comparte diccionario, snippets y datos guardados entre dispositivos</string>
     <string name="task_service_failed">No se pudo actualizar el botón flotante. Comprueba los permisos.</string>
     <string name="task_api_key_required">Este proveedor requiere una clave de API.</string>
     <string name="material_notification_title">¿Permitir notificaciones?</string>
@@ -601,7 +601,7 @@
     <string name="onb_setup_complete">¡Listo! El botón ya se puede usar.</string>
     <string name="onb_next">Siguiente</string>
     <string name="onb_finish">Personalizar</string>
-    <string name="dict_sync_hint">Mantén tus palabras y fragmentos en todos tus dispositivos</string>
+    <string name="dict_sync_hint">Mantén tus palabras y snippets en todos tus dispositivos</string>
     <string name="dict_snippet_say">Di «%1$s»</string>
     <string-array name="tutorial_samples">
         <item>Hola Sam, llego diez minutos tarde, guárdame un sitio por favor.</item>

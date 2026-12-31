@@ -74,7 +74,7 @@ struct TabStrings: Equatable {
         speechShort: "Voz",
         cleanupShort: "Limpieza",
         words: "Palabras",
-        snippets: "Fragmentos"
+        snippets: "Snippets"
     )
 
     static func current(languageCode: String?) -> TabStrings {
