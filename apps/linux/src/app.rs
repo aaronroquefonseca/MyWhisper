@@ -373,12 +373,11 @@ pub fn destination(
     section: &'static str,
 ) -> libadwaita::ActionRow {
     use libadwaita::prelude::*;
-    let row = libadwaita::ActionRow::builder()
-        .title(title)
-        .subtitle(summary)
-        .use_markup(false)
-        .activatable(true)
-        .build();
+    let row = libadwaita::ActionRow::new();
+    row.set_use_markup(false);
+    row.set_title(title);
+    row.set_subtitle(summary);
+    row.set_activatable(true);
     let prefix = gtk4::Image::from_icon_name(icon);
     prefix.add_css_class("destination-icon");
     row.add_prefix(&prefix);
@@ -916,11 +915,20 @@ fn build_window(
 
     // Devices is shared by Dictionary and Settings, so Back returns to
     // the originating root without recreating its controls.
-    let last_root = Rc::new(std::cell::Cell::new(if initial_page == "dictionary" {
-        "dictionary"
-    } else {
-        "settings"
+    let last_root = Rc::new(std::cell::Cell::new(match initial_page {
+        "dictionary" => "dictionary",
+        "sync" | "devices" => "settings",
+        _ => "home",
     }));
+    // A settings result can open either a provider tab or its nested model
+    // manager. Back retraces that path without discarding the search.
+    #[derive(Clone, Copy, PartialEq)]
+    enum ProviderOrigin {
+        Sidebar,
+        Settings,
+        DirectModelSearch,
+    }
+    let provider_origin = Rc::new(std::cell::Cell::new(ProviderOrigin::Sidebar));
     let settings = subpages(&stack, "settings").expect("settings stack");
     let providers = subpages(&stack, "providers").expect("providers stack");
     let update_navigation = Rc::new({
@@ -929,6 +937,7 @@ fn build_window(
         let settings = settings.downgrade();
         let providers = providers.downgrade();
         let last_root = last_root.clone();
+        let provider_origin = provider_origin.clone();
         let buttons: Vec<_> = buttons
             .into_iter()
             .map(|(button, id)| (button.downgrade(), id))
@@ -951,13 +960,25 @@ fn build_window(
                     .find(|(_, id)| Some(*id) == page.as_deref())
                     .map_or("home", |(_, id)| *id)
             };
-            last_root.set(selected);
+            let previous = last_root.replace(selected);
+            let models = providers.visible_child_name().as_deref() == Some("Language Models");
+            if selected != "providers" {
+                provider_origin.set(ProviderOrigin::Sidebar);
+            } else if previous == "settings"
+                && settings.visible_child_name().as_deref() == Some("overview")
+            {
+                provider_origin.set(if models {
+                    ProviderOrigin::DirectModelSearch
+                } else {
+                    ProviderOrigin::Settings
+                });
+            } else if !models && provider_origin.get() == ProviderOrigin::DirectModelSearch {
+                provider_origin.set(ProviderOrigin::Settings);
+            }
             back.set_visible(match page.as_deref() {
                 Some("sync") => true,
                 Some("settings") => settings.visible_child_name().as_deref() != Some("overview"),
-                Some("providers") => {
-                    providers.visible_child_name().as_deref() == Some("Language Models")
-                }
+                Some("providers") => models || provider_origin.get() != ProviderOrigin::Sidebar,
                 _ => false,
             });
             for (button, id) in &buttons {
@@ -977,16 +998,43 @@ fn build_window(
     }
     {
         let stack = stack.downgrade();
+        let providers = providers.downgrade();
         back.connect_clicked(move |button| {
             let Some(stack) = stack.upgrade() else { return };
             match stack.visible_child_name().as_deref() {
                 Some("sync") => stack.set_visible_child_name(last_root.get()),
                 Some("settings") => navigate(button, "settings", ""),
-                Some("providers") => navigate(button, "providers", "Text Cleanup"),
+                Some("providers") => {
+                    let models = providers.upgrade().and_then(|p| p.visible_child_name());
+                    if models.as_deref() == Some("Language Models")
+                        && provider_origin.get() != ProviderOrigin::DirectModelSearch
+                    {
+                        navigate(button, "providers", "Text Cleanup");
+                    } else {
+                        navigate(button, "settings", "");
+                    }
+                }
                 _ => {}
             }
         });
     }
+    let keys = gtk4::EventControllerKey::new();
+    keys.connect_key_pressed(|controller, key, _, mods| {
+        if key == gtk4::gdk::Key::comma
+            && mods & gtk4::accelerator_get_default_mod_mask()
+                == gtk4::gdk::ModifierType::CONTROL_MASK
+            && let Some(root) = controller.widget()
+            && let Some(search) =
+                find_named(&root, "settings-search").and_downcast::<gtk4::SearchEntry>()
+        {
+            navigate(&root, "settings", "");
+            search.grab_focus();
+            search.select_region(0, -1);
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(keys);
     navigate(&window, initial_page, initial_section);
     update_navigation();
 

@@ -610,6 +610,20 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     snippets.compute_bounds(&root).unwrap().x()
                         > words.compute_bounds(&root).unwrap().x()
                 );
+                let logo = descendants(&root)
+                    .into_iter()
+                    .find(|widget| widget.has_css_class("sidebar-brand"))
+                    .unwrap();
+                let nav = named::<gtk4::Button>(&root, "nav-home").child().unwrap();
+                let bounds = |w: &gtk4::Widget| w.compute_bounds(&root).unwrap();
+                let center = |w: &gtk4::Widget| bounds(w).x() + bounds(w).width() / 2.0;
+                assert!((center(&logo) - center(&nav.first_child().unwrap())).abs() <= 1.0);
+                assert!(
+                    (bounds(&logo.next_sibling().unwrap()).x()
+                        - bounds(&nav.last_child().unwrap()).x())
+                    .abs()
+                        <= 1.0
+                );
                 assert!(root.width() > 1800, "wide window: {}", root.width());
                 assert!(main.width() < 1470, "bounded workspace: {}", main.width());
                 assert!(!named::<gtk4::ToggleButton>(&root, "snippets-tab").is_mapped());
@@ -1120,8 +1134,71 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                     named::<gtk4::Button>(root, "nav-back").emit_clicked();
                     assert_eq!(main.visible_child_name().as_deref(), Some(page));
                 }
+                let search = named::<gtk4::SearchEntry>(root, "settings-search");
+                let back = named::<gtk4::Button>(root, "nav-back");
+                for (query, page, stack, section, expander) in [
+                    ("microfono", "settings", "settings-pages", "Audio", None),
+                    ("indicador", "settings", "settings-pages", "Indicator", None),
+                    (
+                        "Ollama",
+                        "providers",
+                        "providers-pages",
+                        "Language Models",
+                        Some("add-language-model"),
+                    ),
+                    (
+                        "contrasena",
+                        "providers",
+                        "providers-pages",
+                        "Speech to Text",
+                        Some("sharing"),
+                    ),
+                ] {
+                    search.set_text(query);
+                    search.emit_activate();
+                    assert_eq!(main.visible_child_name().as_deref(), Some(page));
+                    assert_eq!(
+                        named::<gtk4::Stack>(root, stack)
+                            .visible_child_name()
+                            .as_deref(),
+                        Some(section)
+                    );
+                    if let Some(target) = expander {
+                        assert!(named::<gtk4::Expander>(root, target).is_expanded());
+                    }
+                    assert!(back.is_visible());
+                    back.emit_clicked();
+                    assert_eq!(main.visible_child_name().as_deref(), Some("settings"));
+                    assert_eq!(
+                        named::<gtk4::Stack>(root, "settings-pages")
+                            .visible_child_name()
+                            .as_deref(),
+                        Some("overview")
+                    );
+                    assert_eq!(search.text(), query);
+                }
+                search.set_text("unknownsetting");
+                search.emit_activate();
+                assert!(!back.is_visible());
+                search.set_text("contrasena");
+                search.emit_activate();
+            }
+            37 => {
+                // The match sits far down the page, so it must scroll into view.
+                let fresh = app.active_window().unwrap();
+                let sharing = named::<gtk4::Expander>(fresh.upcast_ref(), "sharing");
+                let viewport = sharing
+                    .ancestor(gtk4::Viewport::static_type())
+                    .and_downcast::<gtk4::Viewport>()
+                    .unwrap();
+                let top = f64::from(sharing.compute_bounds(&viewport).unwrap().y());
+                assert!(viewport.vadjustment().unwrap().value() > 0.0);
+                assert!(
+                    (0.0..viewport.height() as f64).contains(&top),
+                    "sharing at {top}"
+                );
                 println!(
-                    "Native UI smoke passed: validation, dictionary resize and draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices routes and Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
+                    "Native UI smoke passed: sidebar alignment, bilingual settings search, validation, dictionary resize and draft retention, delete cancel/confirm, multiline snippet creation/editing, alias conflicts, search and original text, discarded entries, Devices routes and Back, deep links, separate model/cleanup settings, cleanup persistence, prompt draft cancel/close, explicit save, summary refresh, default restoration, model add/edit/remove, priority and selection across pages, bulk history clear, theme persistence, language rebuild."
                 );
                 app.quit();
                 return gtk4::glib::ControlFlow::Break;

@@ -16,6 +16,8 @@ use crate::i18n::{tr, trf};
 use crate::provider_test::valid_server_url;
 use crate::settings::{CopyBackend, PasteBackend, PasteCombo, Theme};
 
+mod overview;
+
 // ---------------------------------------------------------------- helpers
 
 fn report_download_delete_error(error: &std::io::Error) {
@@ -73,10 +75,29 @@ fn group(title: &str) -> (GtkBox, GtkBox) {
 pub(crate) fn open_section(section: &gtk4::Widget) {
     if let Some(expander) = section.downcast_ref::<gtk4::Expander>() {
         expander.set_expanded(true);
-        expander.grab_focus();
-    } else {
-        section.child_focus(gtk4::DirectionType::TabForward);
     }
+    // Let GTK lay out the newly selected page and expanded content before
+    // scrolling. A tick runs before layout, so wait for the following one.
+    let first = std::cell::Cell::new(true);
+    section.add_tick_callback(move |section, _| {
+        if first.replace(false) {
+            return gtk4::glib::ControlFlow::Continue;
+        }
+        // Leave context above the match and room for its explanation below.
+        if let Some(viewport) = section
+            .ancestor(gtk4::Viewport::static_type())
+            .and_downcast::<gtk4::Viewport>()
+            && let Some(content) = viewport.child()
+            && let Some(bounds) = section.compute_bounds(&content)
+            && let Some(scroll) = viewport.vadjustment()
+        {
+            scroll.set_value(f64::from(bounds.y()) - scroll.page_size() * 0.18);
+        }
+        if !section.grab_focus() {
+            section.child_focus(gtk4::DirectionType::TabForward);
+        }
+        gtk4::glib::ControlFlow::Break
+    });
 }
 
 fn append_collapsible(root: &GtkBox, card: &GtkBox, title: &str) -> gtk4::Expander {
@@ -569,46 +590,6 @@ fn preferences_page(state: &Rc<AppState>, on_theme: &Rc<dyn Fn(Theme)>) -> GtkBo
     rows.append(&b);
     root.append(&card);
 
-    let (card, rows) = group(tr("group.sound"));
-    {
-        let (b, _) = row(tr("row.dictsounds"));
-        let sw = Switch::new();
-        sw.set_active(p.dictation_sounds);
-        sw.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            sw.connect_state_set(move |_, active| {
-                state.settings.borrow_mut().preferences.dictation_sounds = active;
-                persist_prefs(state.clone())();
-                gtk4::glib::Propagation::Proceed
-            });
-        }
-        b.append(&sw);
-        rows.append(&b);
-    }
-    // Wired: the service watcher picks the preference up live.
-    {
-        let (b, _) = row(tr("row.pausemedia"));
-        let sw = Switch::new();
-        sw.set_active(p.pause_media_on_dictation);
-        sw.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            sw.connect_state_set(move |_, active| {
-                state
-                    .settings
-                    .borrow_mut()
-                    .preferences
-                    .pause_media_on_dictation = active;
-                persist_prefs(state.clone())();
-                gtk4::glib::Propagation::Proceed
-            });
-        }
-        b.append(&sw);
-        rows.append(&b);
-    }
-    root.append(&card);
-
     let (card, rows) = group(tr("group.language"));
     {
         let (b, _) = row(tr("row.uilang"));
@@ -641,6 +622,12 @@ fn preferences_page(state: &Rc<AppState>, on_theme: &Rc<dyn Fn(Theme)>) -> GtkBo
     }
     root.append(&card);
 
+    root
+}
+
+fn audio_page(state: &Rc<AppState>) -> GtkBox {
+    let root = section_box(tr("settings.audio"), "");
+    let p = state.settings.borrow().preferences.clone();
     let (card, rows) = group(tr("group.microphone"));
     // One picker: System default / Built-in / each live source by
     // its server description (Bluetooth included; ALSA plugins and
@@ -771,7 +758,55 @@ fn preferences_page(state: &Rc<AppState>, on_theme: &Rc<dyn Fn(Theme)>) -> GtkBo
     }
     root.append(&card);
 
-    let (card, rows) = group(tr("group.floating"));
+    let (card, rows) = group(tr("group.sound"));
+    card.set_widget_name("dictation-sound");
+    {
+        let (b, _) = row(tr("row.dictsounds"));
+        let sw = Switch::new();
+        sw.set_active(p.dictation_sounds);
+        sw.set_valign(gtk4::Align::Center);
+        {
+            let state = state.clone();
+            sw.connect_state_set(move |_, active| {
+                state.settings.borrow_mut().preferences.dictation_sounds = active;
+                persist_prefs(state.clone())();
+                gtk4::glib::Propagation::Proceed
+            });
+        }
+        b.append(&sw);
+        rows.append(&b);
+    }
+    // Wired: the service watcher picks the preference up live.
+    {
+        let (b, _) = row(tr("row.pausemedia"));
+        let sw = Switch::new();
+        sw.set_active(p.pause_media_on_dictation);
+        sw.set_valign(gtk4::Align::Center);
+        {
+            let state = state.clone();
+            sw.connect_state_set(move |_, active| {
+                state
+                    .settings
+                    .borrow_mut()
+                    .preferences
+                    .pause_media_on_dictation = active;
+                persist_prefs(state.clone())();
+                gtk4::glib::Propagation::Proceed
+            });
+        }
+        b.append(&sw);
+        rows.append(&b);
+    }
+    root.append(&card);
+
+    root
+}
+
+fn indicator_page(state: &Rc<AppState>) -> GtkBox {
+    let root = section_box(tr("group.floating"), tr("settings.indicator.sub"));
+    let p = state.settings.borrow().preferences.clone();
+    let rows = row_list();
+    root.append(&rows);
     {
         let (b, _) = row(tr("row.startpos"));
         let pos = DropDown::new(
@@ -980,7 +1015,6 @@ fn preferences_page(state: &Rc<AppState>, on_theme: &Rc<dyn Fn(Theme)>) -> GtkBo
         b.append(&idle);
         rows.append(&b);
     }
-    append_collapsible(&root, &card, tr("group.floating"));
 
     root
 }
@@ -1134,7 +1168,7 @@ fn clipboard_page(state: &Rc<AppState>) -> GtkBox {
         b.append(&dd);
         rows.append(&b);
     }
-    append_collapsible(&root, &card, tr("group.pastetools"));
+    append_collapsible(&root, &card, tr("group.pastetools")).set_widget_name("paste-tools");
 
     root
 }
@@ -1407,7 +1441,7 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
             child = c.next_sibling();
         }
     }
-    append_collapsible(&root, &card, tr("group.advanced"));
+    append_collapsible(&root, &card, tr("group.advanced")).set_widget_name("shortcut-options");
 
     root
 }
@@ -3922,8 +3956,9 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         });
     }
 
-    // ---- Voice activity (wired except live preview) ----
+    // ---- Voice activity and live preview ----
     let (card, rows) = group(tr("providers.capture"));
+    card.set_widget_name("speech-capture");
     {
         let (b, _) = row(tr("row.vad"));
         let sw = Switch::new();
@@ -3967,6 +4002,7 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     {
         let (b, _) = row(tr("row.livepreview"));
         let sw = Switch::new();
+        sw.set_widget_name("live-preview");
         sw.set_active(state.settings.borrow().stt.live_preview);
         sw.set_valign(gtk4::Align::Center);
         {
@@ -4063,7 +4099,7 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             child = row_box.next_sibling();
         }
     }
-    append_collapsible(&root, &card, tr("group.spec"));
+    append_collapsible(&root, &card, tr("group.spec")).set_widget_name("early-transcription");
 
     // ---- Local-config visibility ----
     // Engine/models/language always show: they configure the local
@@ -4722,6 +4758,7 @@ fn language_models_page(state: &Rc<AppState>) -> GtkBox {
         rows.append(&brow);
     }
     let form_expander = append_collapsible(&root, &card, tr("group.lmadd"));
+    form_expander.set_widget_name("add-language-model");
     {
         let ollama_box = ollama_box.clone();
         let cloud_box = cloud_box.clone();
@@ -5271,6 +5308,7 @@ fn text_cleanup_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         info.append(&preview);
         instructions.append(&info);
         let edit = Button::with_label(tr("action.editprompt"));
+        edit.set_widget_name("edit-prompt");
         edit.set_valign(gtk4::Align::Center);
         {
             let state = state.clone();
@@ -5425,6 +5463,7 @@ fn privacy_page(state: &Rc<AppState>) -> GtkBox {
     root.append(&card);
 
     let (card, rows) = group(tr("group.transcripts"));
+    card.set_widget_name("transcripts");
     // Auto-delete is meaningless without history: greyed out while
     // the toggle below is off.
     let autodelete_dd: Rc<RefCell<Option<DropDown>>> = Rc::new(RefCell::new(None));
@@ -5684,6 +5723,7 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
         .map(|p| p.to_path_buf())
         .unwrap_or_default();
     let (card, rows) = group(tr("group.modelcache"));
+    card.set_widget_name("model-cache");
     {
         let (b, _) = row(tr("row.cachepath"));
         let v = Label::new(Some(data_dir.to_string_lossy().as_ref()));
@@ -5758,6 +5798,7 @@ fn system_page(state: &Rc<AppState>) -> GtkBox {
     root.append(&card);
 
     let (card, rows) = group(tr("group.danger"));
+    card.set_widget_name("reset-data");
     let (b, _) = row(tr("row.resetall"));
     let reset = Button::with_label(tr("action.resetdots"));
     reset.set_widget_name("reset-all");
@@ -5878,77 +5919,7 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     stack.set_vexpand(true);
     root.append(&stack);
 
-    let overview = section_box(tr("settings.title"), "");
-    let (page, split) = super::app::paired_page(&scrolled_section(&overview));
-    let link = |title, summary, icon, section| {
-        super::app::destination(tr(title), tr(summary), icon, "settings", section)
-    };
-    for (title, destinations) in [
-        (
-            tr("settings.group.dictation"),
-            [
-                link(
-                    "settings.hotkeys",
-                    "settings.hotkeys.summary",
-                    "input-keyboard-symbolic",
-                    "Hotkeys",
-                ),
-                link(
-                    "settings.clipboard",
-                    "settings.clipboard.sub",
-                    "edit-paste-symbolic",
-                    "Clipboard",
-                ),
-            ],
-        ),
-        (
-            tr("settings.group.data"),
-            [
-                link(
-                    "settings.privacy",
-                    "settings.privacy.sub",
-                    "preferences-system-privacy-symbolic",
-                    "Privacy & Data",
-                ),
-                super::app::devices_destination(),
-            ],
-        ),
-        (
-            tr("settings.group.app"),
-            [
-                link(
-                    "settings.preferences",
-                    "settings.preferences.sub",
-                    "preferences-desktop-appearance-symbolic",
-                    "Preferences",
-                ),
-                link(
-                    "settings.system",
-                    "settings.system.sub",
-                    "computer-symbolic",
-                    "System",
-                ),
-            ],
-        ),
-    ] {
-        let group = GtkBox::new(Orientation::Vertical, 12);
-        group.add_css_class("settings-group");
-        let label = Label::new(Some(title));
-        label.add_css_class("section-title");
-        label.set_xalign(0.0);
-        group.append(&label);
-        let pair = super::app::stack_or_pair(&split, 6);
-        for row in destinations {
-            row.set_vexpand(true);
-            let list = super::app::destination_list();
-            list.set_vexpand(false);
-            list.append(&row);
-            pair.append(&list);
-        }
-        group.append(&pair);
-        overview.append(&group);
-    }
-    stack.add_named(&page, Some("overview"));
+    stack.add_named(&overview::page(), Some("overview"));
 
     let on_theme: Rc<dyn Fn(Theme)> = Rc::new({
         let state = state.clone();
@@ -5962,6 +5933,8 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
     });
     for (id, widget) in [
         ("Preferences", preferences_page(state, &on_theme)),
+        ("Audio", audio_page(state)),
+        ("Indicator", indicator_page(state)),
         ("Hotkeys", hotkeys_page(state)),
         ("Clipboard", clipboard_page(state)),
         ("Privacy & Data", privacy_page(state)),

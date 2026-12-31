@@ -56,6 +56,8 @@
 window.mywhisper-app { background: @app_bg; color: @app_fg; }
 label { color: @app_fg; }
 headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46px; }
+/* Same height as the window controls, so the page does not shift when Back appears. */
+#nav-back { min-width: 30px; min-height: 30px; padding: 0; }
 .sidebar { padding: 8px 0 16px; border: none; }
 .sidebar.vertical { border-right: 1px solid @app_borders; }
 .wide { font-size: 1.1rem; }
@@ -89,13 +91,13 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .activity { padding: 0 14px 0 36px; }
 .activity-top { padding: 14px 0 6px; }
 .history-search { background: @app_bg; padding: 14px 0 14px; }
-.history-search entry { min-height: 42px; border-radius: 10px; }
+.history-search entry, #settings-search { min-height: 42px; border-radius: 10px; }
 .history-search checkbutton label { color: @app_muted; }
 .compact .activity { padding-left: 20px; }
 .compact .activity-top { padding: 4px 0 0; }
 .compact .activity-top button.text-link { min-height: 28px; }
 .compact .history-search { padding: 8px 0; }
-.compact .history-search entry { min-height: 36px; }
+.compact .history-search entry, .compact #settings-search { min-height: 36px; }
 .compact .history-text { font-size: 1.08em; }
 .compact .history-entry { padding: 8px 14px; }
 .status-dot { min-width: 9px; min-height: 9px; border-radius: 5px; background: @app_muted; }
@@ -172,6 +174,7 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 /* Each destination is one large, keyboard-accessible target. */
 .destinations { background: transparent; box-shadow: none; }
 .destinations row { padding: 14px 18px; border-radius: 12px; background: @app_card; }
+.search-results row + row { margin-top: 6px; }
 .destinations row > box.header { margin: 0; }
 .destinations row.activatable:hover { background: @app_button; }
 .destinations .destination-icon { color: @app_accent; -gtk-icon-size: 22px; }

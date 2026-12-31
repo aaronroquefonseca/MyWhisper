@@ -147,7 +147,7 @@ pub fn rebuild_ui() {
 
 // ---------------------------------------------------------------- table
 
-fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
     Some(match tag {
         // Sidebar + app chrome
         "app.name" => ("MyWhisper", "MyWhisper"),
@@ -173,10 +173,37 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "nav.settings" => ("Settings", "Ajustes"),
 
         // Settings sections
-        "settings.preferences" => ("General", "General"),
+        "settings.search" => ("Search settings", "Buscar en los ajustes"),
+        "settings.noresults" => ("No matching settings", "No hay ajustes que coincidan"),
+        "settings.preferences" => ("Appearance & language", "Apariencia e idioma"),
         "settings.preferences.sub" => (
-            "Choose your appearance, microphone, and recording indicator.",
-            "Elige la apariencia, el micrófono y el indicador de grabación.",
+            "Choose the app’s theme and interface language.",
+            "Elige el tema y el idioma de la aplicación.",
+        ),
+        "settings.audio" => ("Microphone & sound", "Micrófono y sonido"),
+        "settings.audio.sub" => (
+            "Select a microphone, adjust timing and pause media while recording.",
+            "Elige el micrófono, ajusta los tiempos y pausa la reproducción al grabar.",
+        ),
+        "settings.indicator.sub" => (
+            "Choose where the indicator appears and how it looks as you speak.",
+            "Elige dónde aparece el indicador y cómo se ve mientras hablas.",
+        ),
+        "settings.speech.sub" => (
+            "Choose a model, language and live preview options.",
+            "Elige el modelo, el idioma y las opciones de vista previa en directo.",
+        ),
+        "settings.engine.sub" => (
+            "Choose the processor or graphics card and when to load the model.",
+            "Elige el procesador o la tarjeta gráfica y cuándo cargar el modelo.",
+        ),
+        "settings.cleanup.summary" => (
+            "Set up language models and edit the cleanup prompt.",
+            "Configura los modelos de lenguaje y edita las instrucciones de limpieza.",
+        ),
+        "settings.privacy.summary" => (
+            "Manage recordings, dictation history and automatic deletion.",
+            "Gestiona las grabaciones, el historial de dictados y el borrado automático.",
         ),
         "settings.hotkeys" => ("Shortcuts", "Atajos"),
         "settings.clipboard" => ("Copy and paste", "Copiar y pegar"),
@@ -317,7 +344,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "El texto definitivo aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
         ),
         "stt.models.nodict" => ("No dictionary support", "No usa el diccionario"),
-        "group.speechengine" => ("Speech engine", "Motor de voz"),
+        "group.speechengine" => ("Local performance", "Rendimiento local"),
         "engine.pack" => ("Speech engine", "Motor de voz"),
         "engine.pack.about" => (
             "Runs speech models on this computer · 23 MB",
@@ -351,10 +378,7 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "engine.device.cpu" => ("Processor only", "Solo el procesador"),
         "engine.autostart" => ("Load the model at startup", "Cargar el modelo al iniciar"),
         "engine.keepwarm" => ("Keep the model in memory", "Mantener el modelo en memoria"),
-        "group.sharing" => (
-            "Share with other devices",
-            "Compartir con otros dispositivos",
-        ),
+        "group.sharing" => ("Share speech model", "Compartir modelo de voz"),
         "share.enable" => (
             "Share this computer's speech model",
             "Compartir el modelo de voz de este ordenador",
@@ -1390,6 +1414,7 @@ mod tests {
             include_str!("app_dictionary.rs"),
             include_str!("app_insights.rs"),
             include_str!("app_settings.rs"),
+            include_str!("app_settings/overview.rs"),
             include_str!("app_sync.rs"),
             include_str!("overlay.rs"),
         ] {
