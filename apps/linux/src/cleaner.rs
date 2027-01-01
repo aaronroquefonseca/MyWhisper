@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::card::{self, REST as CARD_REST};
 use crate::engine::{Phase, Spec, Status, lock, write_status};
 
 /// Hidden argument that makes the app binary the cleanup process. The
@@ -41,9 +42,6 @@ const STUCK: &str = "the text cleanup engine took too long";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// A long dictation on a slow processor.
 const WORK_TIMEOUT: Duration = Duration::from_secs(180);
-/// A model that had to leave the graphics card is unloaded after this long
-/// without use, so the next recording tries the card again.
-const CARD_REST: Duration = Duration::from_secs(600);
 /// Instructions, transcript and answer, in tokens: about 40 minutes of speech.
 const CONTEXT: &str = "16384";
 /// Most words the server guesses at once, in tokens.
@@ -415,7 +413,12 @@ impl Cleaner {
             if let Some(server) = state.server.clone() {
                 let unused = state.used.elapsed();
                 let expired = idle.is_some_and(|limit| unused >= limit)
-                    || (state.fell_back && unused >= CARD_REST);
+                    || (state.fell_back
+                        && unused >= CARD_REST
+                        && state
+                            .spec
+                            .as_ref()
+                            .is_none_or(|spec| card::failures(spec.id).1.is_zero()));
                 if !server.alive() {
                     self.fail(&mut state, CLOSED);
                 } else if expired || state.spec.as_ref() != wanted {
@@ -504,7 +507,9 @@ impl Cleaner {
             state.unload();
             state.spec = Some(spec.clone());
         }
-        let attempts: &[bool] = if spec.cpu_only || processor {
+        let (failures, rest) = card::failures(spec.id);
+        let rests = !spec.cpu_only && !processor && !rest.is_zero();
+        let attempts: &[bool] = if spec.cpu_only || processor || rests {
             &[true]
         } else {
             &[false, true]
@@ -538,6 +543,9 @@ impl Cleaner {
                 Ok(()) => {
                     eprintln!("[cleanup] {} ready (processor only: {cpu_only})", spec.id);
                     state.fell_back = cpu_only && !spec.cpu_only;
+                    if state.fell_back && !rests {
+                        card::failed(spec.id, failures + 1);
+                    }
                     state.resting = None;
                     state.used = Instant::now();
                     self.enter(&mut state, Phase::Ready);
@@ -622,6 +630,9 @@ impl Cleaner {
             let error = match answer {
                 Ok(answer) => {
                     self.enter(&mut state, Phase::Ready);
+                    if !processor && !state.fell_back {
+                        card::forget(spec.id);
+                    }
                     return crate::provider_contract::chat_answer(&answer);
                 }
                 Err(Fault::Refused(error)) => {

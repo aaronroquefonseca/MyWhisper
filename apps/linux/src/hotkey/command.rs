@@ -5,6 +5,7 @@
 //! state as the key sources, so Push/Smart need the compositor's
 //! release binds (Sway `--release`, Hyprland `bindr`) and `toggle`
 //! works everywhere.
+//! `paste-last` pastes the newest dictation again.
 //! `retry` transcribes the recordings that failed before (Activity's
 //! Retry button sends it); `engine-start` and `engine-stop` are the
 //! buttons of the speech engine in Settings, `cleanup-start` and
@@ -19,11 +20,12 @@ use std::path::PathBuf;
 /// Binding index for command events: never collides with a key binding.
 pub(super) const COMMAND_BINDING: usize = usize::MAX;
 
-const ACTIONS: [&str; 10] = [
+const ACTIONS: [&str; 11] = [
     "press",
     "release",
     "toggle",
     "cancel",
+    "paste-last",
     "retry",
     "engine-start",
     "engine-stop",
@@ -127,6 +129,9 @@ fn dispatch_key(action: &str) {
     if !crate::transcribe::hotkeys_listening() {
         return;
     }
+    if action == "paste-last" {
+        return crate::transcribe::paste_last();
+    }
     let Some((sink, mode)) = COMMAND_SINK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -175,12 +180,10 @@ mod tests {
             })
         };
         super::super::start_dictation(
-            vec![crate::settings::HotkeyBinding {
-                combo: "F13".into(),
-                mode: crate::settings::ActivationMode::Push,
-            }],
-            150,
-            crate::settings::HotkeyBackend::Command,
+            &crate::settings::HotkeySettings {
+                backend: crate::settings::HotkeyBackend::Command,
+                ..Default::default()
+            },
             hook(&downs),
             hook(&ups),
             Arc::new(|| {}),

@@ -1324,6 +1324,8 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
         state: state.clone(),
         persist: persist.clone(),
         capture: Capture::new(state),
+        paste_last: Button::new(),
+        clear_paste_last: Button::with_label(tr("action.remove")),
     });
     shortcuts.refill();
     shortcuts.listen(&root);
@@ -1346,6 +1348,7 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
     }
     actions.append(&reset);
     rows.append(&actions);
+    rows.append(&shortcuts.paste_last_row());
     root.append(&card);
 
     let (card, rows) = group(tr("group.advanced"));
@@ -1486,9 +1489,62 @@ struct ShortcutList {
     state: Rc<AppState>,
     persist: Rc<dyn Fn()>,
     capture: Rc<Capture>,
+    /// Shows the keys that paste the last dictation.
+    paste_last: Button,
+    clear_paste_last: Button,
 }
 
 impl ShortcutList {
+    /// The row below the list, for the shortcut that does not dictate.
+    fn paste_last_row(self: &Rc<Self>) -> GtkBox {
+        let (row, label) = row(tr("hotkeys.pastelast"));
+        label.set_tooltip_text(Some(tr("hotkeys.pastelast.sub")));
+        self.paste_last.set_widget_name("paste-last-shortcut");
+        {
+            let this = Rc::downgrade(self);
+            self.paste_last.connect_clicked(move |button| {
+                if let Some(this) = this.upgrade() {
+                    this.record(button, None);
+                }
+            });
+        }
+        {
+            let this = Rc::downgrade(self);
+            self.clear_paste_last.connect_clicked(move |_| {
+                if let Some(this) = this.upgrade() {
+                    this.set_paste_last(String::new());
+                }
+            });
+        }
+        row.append(&self.paste_last);
+        row.append(&self.clear_paste_last);
+        center_controls(&row);
+        self.show_paste_last();
+        row
+    }
+
+    fn set_paste_last(&self, combo: String) {
+        self.state.settings.borrow_mut().hotkeys.paste_last_hotkey = combo;
+        (self.persist)();
+        self.show_paste_last();
+    }
+
+    fn show_paste_last(&self) {
+        let combo = self
+            .state
+            .settings
+            .borrow()
+            .hotkeys
+            .paste_last_hotkey
+            .clone();
+        self.clear_paste_last.set_visible(!combo.is_empty());
+        self.paste_last.set_label(if combo.is_empty() {
+            tr("hotkeys.set")
+        } else {
+            &combo
+        });
+    }
+
     fn edit<T>(&self, edit: impl FnOnce(&mut Vec<crate::settings::HotkeyBinding>) -> T) -> T {
         let result = {
             let hotkeys = &mut self.state.settings.borrow_mut().hotkeys;
@@ -1510,6 +1566,16 @@ impl ShortcutList {
     }
 
     fn save(self: &Rc<Self>, old: Option<&str>, combo: String) -> Result<(), &'static str> {
+        let paste_last = self
+            .state
+            .settings
+            .borrow()
+            .hotkeys
+            .paste_last_hotkey
+            .clone();
+        if same_shortcut(&paste_last, &combo) {
+            return Err("hotkeys.duplicate");
+        }
         self.change(|bindings| put_shortcut(bindings, old, combo))
     }
 
@@ -1519,7 +1585,17 @@ impl ShortcutList {
 
     fn captured(self: &Rc<Self>, combo: String) {
         let old = self.capture.replacing.take();
+        let paste_last = self.capture.listens_for(&self.paste_last);
         self.capture.stop();
+        if paste_last {
+            let bindings = self.state.settings.borrow().hotkeys.effective_hotkeys();
+            if bindings.iter().any(|b| same_shortcut(&b.combo, &combo)) {
+                super::app::notify(tr("hotkeys.duplicate"));
+            } else {
+                self.set_paste_last(combo);
+            }
+            return;
+        }
         if let Err(problem) = self.save(old.as_deref(), combo) {
             super::app::notify(tr(problem));
         }
@@ -1780,13 +1856,16 @@ impl Capture {
         })
     }
 
-    /// Start listening for `button`, or stop when it was already listening.
-    fn toggle(self: &Rc<Self>, button: &Button, replacing: Option<String>) {
-        let same = self
-            .button
+    fn listens_for(&self, button: &Button) -> bool {
+        self.button
             .borrow()
             .as_ref()
-            .is_some_and(|(old, _)| old.upgrade().as_ref() == Some(button));
+            .is_some_and(|(old, _)| old.upgrade().as_ref() == Some(button))
+    }
+
+    /// Start listening for `button`, or stop when it was already listening.
+    fn toggle(self: &Rc<Self>, button: &Button, replacing: Option<String>) {
+        let same = self.listens_for(button);
         self.stop();
         if same {
             return;

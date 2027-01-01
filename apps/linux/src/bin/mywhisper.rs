@@ -206,14 +206,7 @@ fn run_headless(
             let _ = tx.send(PillCmd::ShortcutCaptureReady(nonce));
         }
     });
-    mywhisper::hotkey::start_dictation(
-        initial.hotkeys.effective_hotkeys(),
-        initial.hotkeys.smart_tap_ms,
-        initial.hotkeys.backend,
-        down.clone(),
-        up.clone(),
-        cancel.clone(),
-    );
+    mywhisper::hotkey::start_dictation(&initial.hotkeys, down.clone(), up.clone(), cancel.clone());
     mywhisper::hotkey::command::serve();
     mywhisper::service::spawn_hotkey_watcher(db_path.clone(), &initial.hotkeys, down, up, cancel);
     mywhisper::service::spawn_pill_watcher(db_path.clone(), tx.clone());
@@ -225,6 +218,7 @@ fn run_headless(
         return gtk4::glib::ExitCode::FAILURE;
     }
     // Loads the chosen local model, so the first press only arms capture.
+    mywhisper::card::remember_in(paths.state_dir.join(mywhisper::card::FILE));
     mywhisper::engine::engine().publish_to(paths.state_dir.join(mywhisper::engine::STATUS_FILE));
     mywhisper::cleaner::cleaner().publish_to(paths.state_dir.join(mywhisper::cleaner::STATUS_FILE));
     mywhisper::service::spawn_engine_watcher(db_path.clone());

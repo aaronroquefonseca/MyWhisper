@@ -3391,6 +3391,51 @@ impl EarlyCleanup {
     }
 }
 
+/// The newest text while Activity keeps none, in memory only.
+static LAST: Mutex<Option<String>> = Mutex::new(None);
+
+/// Paste the newest dictation again, where the cursor is now. With sync that
+/// can be one from the phone.
+pub fn paste_last() {
+    if has_live() {
+        return;
+    }
+    let paste = || {
+        // Not in the middle of another paste.
+        let _turn = DELIVERY.lock().unwrap_or_else(|p| p.into_inner());
+        let pressed = Instant::now();
+        let paths = crate::paths::AppPaths::create().map_err(|e| e.to_string())?;
+        let store = crate::store::Store::open(&paths.db_file()).map_err(|e| e.to_string())?;
+        let settings = store.load_settings();
+        let text = newest_text(&store, &settings)?.ok_or("there is no dictation yet")?;
+        let prefs = crate::settings::Preferences {
+            // Asked for, so also when new dictations are only copied.
+            auto_paste: true,
+            ..settings.preferences
+        };
+        crate::clipboard::run_after_release(&text, &prefs, pressed, || {}).map_err(str::to_string)
+    };
+    let submitted = crate::runtime::submit("paste-last", move || {
+        if let Err(e) = paste() {
+            eprintln!("[stt] paste last: {e}");
+        }
+    });
+    if let Err(e) = submitted {
+        eprintln!("[stt] paste last: {e}");
+    }
+}
+
+fn newest_text(
+    store: &crate::store::Store,
+    settings: &crate::settings::AppSettings,
+) -> Result<Option<String>, String> {
+    if !settings.privacy.history_enabled {
+        return Ok(LAST.lock().unwrap_or_else(|p| p.into_inner()).clone());
+    }
+    let newest = store.load_history(1, false).map_err(|e| e.to_string())?;
+    Ok(newest.into_iter().next().map(|entry| entry.text))
+}
+
 /// Store the transcript, then paste it via the configured clipboard
 /// pipeline.
 fn deliver(
@@ -3486,6 +3531,8 @@ fn store_transcript(
     } else {
         eprintln!("[stt] history disabled: not stored");
     }
+    *LAST.lock().unwrap_or_else(|p| p.into_inner()) =
+        (!settings.privacy.history_enabled).then(|| text.clone());
     Some((text, settings, stored))
 }
 
@@ -3559,6 +3606,23 @@ mod tests {
             .entries
             .insert(0, LlmEntry::ollama("http://example.test", "custom"));
         assert!(!eligible("hola", &settings));
+    }
+
+    #[test]
+    fn the_newest_text_comes_from_activity_unless_that_is_off() {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(&root.path().join("state.db")).unwrap();
+        let mut settings = crate::settings::AppSettings::default();
+        let newest = |settings: &crate::settings::AppSettings| newest_text(&store, settings);
+        assert_eq!(newest(&settings), Ok(None));
+        store.add_history("hola", "Hola.", 1, 1, "here").unwrap();
+        assert_eq!(newest(&settings), Ok(Some("Hola.".into())));
+        settings.privacy.history_enabled = false;
+        assert_eq!(
+            newest(&settings),
+            Ok(None),
+            "an old entry is not the newest"
+        );
     }
 
     #[test]

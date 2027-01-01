@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::card::{self, REST as CARD_REST};
 use worker::{Reply, Request, read_frame, write_frame};
 pub use worker::{Text, main as worker_main};
 
@@ -53,8 +54,6 @@ const CLOSED: &str = "the speech engine closed unexpectedly";
 
 /// Big models from a slow disk.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// Before a failed graphics card is tried again; doubles each time.
-const CARD_REST: Duration = Duration::from_secs(600);
 
 /// What to run: replacing any part of it needs a new process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,6 +317,11 @@ impl State {
             && self.used.elapsed() >= CARD_REST
     }
 
+    /// The card failed with this model and is not to be tried yet.
+    fn card_rests(&self) -> bool {
+        self.card_failures > 0 && self.card_retry > Instant::now()
+    }
+
     fn unload(&mut self) {
         self.device = None;
         if let Some(worker) = self.worker.take() {
@@ -534,7 +538,21 @@ impl Engine {
             old.calls.replaced.store(old.alive(), Ordering::SeqCst);
             lock(&self.state).unload();
         }
-        let attempts: &[bool] = if spec.cpu_only || processor {
+        let rests = {
+            let mut state = lock(&self.state);
+            if self.ticket() != ticket {
+                return Err(STOPPED.to_string());
+            }
+            if state.spec.as_ref() != Some(spec) {
+                let (failures, rest) = card::failures(spec.id);
+                state.card_seen = false;
+                state.card_failures = failures;
+                state.card_retry = Instant::now() + rest;
+                state.spec = Some(spec.clone());
+            }
+            !spec.cpu_only && !processor && state.card_rests()
+        };
+        let attempts: &[bool] = if spec.cpu_only || processor || rests {
             &[true]
         } else {
             &[false, true]
@@ -546,11 +564,6 @@ impl Engine {
                 if self.ticket() != ticket {
                     return Err(STOPPED.to_string());
                 }
-                if state.spec.as_ref() != Some(spec) {
-                    state.card_seen = false;
-                    state.card_failures = 0;
-                }
-                state.spec = Some(spec.clone());
                 match Worker::spawn((self.command)(), cpu_only) {
                     Ok(worker) => {
                         let worker = Arc::new(worker);
@@ -606,11 +619,12 @@ impl Engine {
                     if !state.on_processor() {
                         state.card_seen = true;
                     } else if !spec.cpu_only
+                        && !rests
                         && (cpu_only || state.card_seen || state.card_failures > 0)
                     {
-                        state.card_retry =
-                            Instant::now() + CARD_REST * (1 << state.card_failures.min(6));
                         state.card_failures += 1;
+                        state.card_retry = Instant::now() + card::rest(state.card_failures);
+                        card::failed(spec.id, state.card_failures);
                     }
                     state.resting = None;
                     state.used = Instant::now();
@@ -636,7 +650,17 @@ impl Engine {
         let mut state = lock(&self.state);
         if !text.text.is_empty() && state.is_current(worker) && !state.on_processor() {
             state.card_failures = 0;
+            if let Some(spec) = &state.spec {
+                card::forget(spec.id);
+            }
         }
+    }
+
+    /// The next start of `spec` uses the graphics card, whatever happened
+    /// before.
+    pub fn try_card(&self, spec: &Spec) {
+        lock(&self.state).card_failures = 0;
+        card::forget(spec.id);
     }
 
     /// `worker` stopped answering; nothing to report if it was replaced or
