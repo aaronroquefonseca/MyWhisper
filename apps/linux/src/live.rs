@@ -145,6 +145,14 @@ impl Live {
         matches!(self, Self::Repeat(repeat) if repeat.complete())
     }
 
+    /// The beginning of `text`, its text so far, that is as good as final.
+    pub(crate) fn settled<'a>(&'a self, text: &'a str) -> &'a str {
+        match self {
+            Self::Stream(_) => text,
+            Self::Repeat(repeat) => &repeat.closed,
+        }
+    }
+
     /// Hear more sound (16 kHz). The text so far, if it may have changed.
     /// `behind`: more sound is waiting, so do nothing that is repeated later.
     pub fn hear(&mut self, audio: &[f32], behind: bool) -> Result<Option<String>, String> {

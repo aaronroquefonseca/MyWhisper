@@ -40,7 +40,7 @@ const STUCK: &str = "the text cleanup engine took too long";
 /// Big models from a slow disk.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// A long dictation on a slow processor.
-const WORK_TIMEOUT: Duration = Duration::from_secs(180);
+pub(crate) const WORK_TIMEOUT: Duration = Duration::from_secs(180);
 /// A model that had to leave the graphics card is unloaded after this long
 /// without use, so the next recording tries the card again.
 const CARD_REST: Duration = Duration::from_secs(600);
@@ -50,6 +50,9 @@ const CONTEXT: &str = "16384";
 const GUESS: usize = 16;
 const WARMUP: &str = "<transcript>One, two, three.</transcript>";
 pub(crate) const AHEAD_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// A message to the model, and its answer.
+pub(crate) type Turn = (String, String);
 
 pub struct Cleaner {
     command: fn() -> Command,
@@ -175,7 +178,7 @@ impl Server {
         }
         // Exercise decoding and the transcript-copy path as well as prompt
         // ingestion. A one-token reply never runs the next decode step.
-        match self.ask(system, WARMUP, 8) {
+        match self.ask(system, &[], WARMUP, 8) {
             // Instructions that are too long fail with the transcript too,
             // and no other way to run the model would change that.
             Ok(_) | Err(Fault::Refused(_)) => Ok(()),
@@ -197,8 +200,14 @@ impl Server {
         post(&self.client, "/completion", &body, WORK_TIMEOUT)
     }
 
-    fn ask(&self, system: &str, user: &str, limit: usize) -> Result<serde_json::Value, Fault> {
-        ask(&self.client, system, user, limit, WORK_TIMEOUT)
+    fn ask(
+        &self,
+        system: &str,
+        before: &[Turn],
+        user: &str,
+        limit: usize,
+    ) -> Result<serde_json::Value, Fault> {
+        ask(&self.client, system, before, user, limit, WORK_TIMEOUT)
     }
 }
 
@@ -215,15 +224,19 @@ fn connect(socket: PathBuf) -> reqwest::Result<reqwest::blocking::Client> {
 fn ask(
     client: &reqwest::blocking::Client,
     system: &str,
+    before: &[Turn],
     user: &str,
     limit: usize,
     timeout: Duration,
 ) -> Result<serde_json::Value, Fault> {
+    let message = |role: &str, content: &str| serde_json::json!({"role": role, "content": content});
+    let mut messages = vec![message("system", system)];
+    for (user, answer) in before {
+        messages.extend([message("user", user), message("assistant", answer)]);
+    }
+    messages.push(message("user", user));
     let body = serde_json::json!({
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+        "messages": messages,
         "temperature": 0,
         "cache_prompt": true,
         "max_tokens": limit,
@@ -281,10 +294,16 @@ pub fn ask_service(system: &str, text: &str) -> Option<Result<String, String>> {
     let answer = connect(newest.path())
         .map_err(|e| e.to_string())
         .and_then(|client| {
-            ask(&client, system, text, longest_answer(text), WORK_TIMEOUT).map_err(|fault| {
-                match fault {
-                    Fault::Refused(e) | Fault::Lost(e) => e,
-                }
+            ask(
+                &client,
+                system,
+                &[],
+                text,
+                longest_answer(text),
+                WORK_TIMEOUT,
+            )
+            .map_err(|fault| match fault {
+                Fault::Refused(e) | Fault::Lost(e) => e,
             })
         });
     Some(answer.and_then(|answer| crate::provider_contract::chat_answer(&answer)))
@@ -471,7 +490,7 @@ impl Cleaner {
                 server.guess(size)
             } else {
                 // It has to have the instructions at hand again.
-                server.ask(system, WARMUP, 1)
+                server.ask(system, &[], WARMUP, 1)
             };
             // The next transcript, or `tidy`, deals with a server that is gone.
             if done.is_err() {
@@ -562,9 +581,15 @@ impl Cleaner {
         spec: &Spec,
         ticket: u64,
         system: &str,
+        before: &[Turn],
         user: &str,
+        limit: Duration,
     ) -> Option<String> {
-        let _work = self.work.try_lock().ok()?;
+        // A short try is of no use after a wait.
+        let _work = match limit {
+            AHEAD_TIMEOUT => self.work.try_lock().ok()?,
+            _ => lock(&self.work),
+        };
         let server = {
             let state = lock(&self.state);
             if self.ticket() != ticket
@@ -580,9 +605,10 @@ impl Cleaner {
         let answer = ask(
             &server.client,
             system,
+            before,
             user,
             longest_answer(user),
-            AHEAD_TIMEOUT,
+            limit,
         )
         .ok()?;
         let text = crate::provider_contract::chat_answer(&answer).ok()?;
@@ -590,11 +616,13 @@ impl Cleaner {
     }
 
     /// `text` corrected as `system` says, loading `spec` first when needed.
+    /// It goes on from what was asked `before`.
     pub fn clean(
         &self,
         spec: &Spec,
         ticket: u64,
         system: &str,
+        before: &[Turn],
         text: &str,
     ) -> Result<String, String> {
         let limit = longest_answer(text);
@@ -609,7 +637,7 @@ impl Cleaner {
                 }
             }
             let started = Instant::now();
-            let answer = server.ask(system, text, limit);
+            let answer = server.ask(system, before, text, limit);
             eprintln!(
                 "[cleanup] model request took {} ms",
                 started.elapsed().as_millis()
