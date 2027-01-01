@@ -46,6 +46,8 @@ const WORK_TIMEOUT: Duration = Duration::from_secs(180);
 const CARD_REST: Duration = Duration::from_secs(600);
 /// Instructions, transcript and answer, in tokens: about 40 minutes of speech.
 const CONTEXT: &str = "16384";
+const WARMUP: &str = "<transcript>One, two, three.</transcript>";
+pub(crate) const AHEAD_TIMEOUT: Duration = Duration::from_millis(300);
 
 pub struct Cleaner {
     command: fn() -> Command,
@@ -166,7 +168,9 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        match self.ask(system, "", 1) {
+        // Exercise decoding and the transcript-copy path as well as prompt
+        // ingestion. A one-token reply never runs the next decode step.
+        match self.ask(system, WARMUP, 8) {
             // Instructions that are too long fail with the transcript too,
             // and no other way to run the model would change that.
             Ok(_) | Err(Fault::Refused(_)) => Ok(()),
@@ -175,7 +179,7 @@ impl Server {
     }
 
     fn ask(&self, system: &str, user: &str, limit: usize) -> Result<serde_json::Value, Fault> {
-        ask(&self.client, system, user, limit)
+        ask(&self.client, system, user, limit, WORK_TIMEOUT)
     }
 }
 
@@ -194,6 +198,7 @@ fn ask(
     system: &str,
     user: &str,
     limit: usize,
+    timeout: Duration,
 ) -> Result<serde_json::Value, Fault> {
     let body = serde_json::json!({
         "messages": [
@@ -208,7 +213,7 @@ fn ask(
         |e: reqwest::Error| Fault::Lost(if e.is_timeout() { STUCK } else { CLOSED }.to_string());
     let answer = client
         .post("http://cleanup/v1/chat/completions")
-        .timeout(WORK_TIMEOUT)
+        .timeout(timeout)
         .header("Content-Type", "application/json")
         .body(body.to_string())
         .send()
@@ -248,8 +253,10 @@ pub fn ask_service(system: &str, text: &str) -> Option<Result<String, String>> {
     let answer = connect(newest.path())
         .map_err(|e| e.to_string())
         .and_then(|client| {
-            ask(&client, system, text, longest_answer(text)).map_err(|fault| match fault {
-                Fault::Refused(e) | Fault::Lost(e) => e,
+            ask(&client, system, text, longest_answer(text), WORK_TIMEOUT).map_err(|fault| {
+                match fault {
+                    Fault::Refused(e) | Fault::Lost(e) => e,
+                }
             })
         });
     Some(answer.and_then(|answer| crate::provider_contract::chat_answer(&answer)))
@@ -366,7 +373,21 @@ impl Cleaner {
             return Ok(());
         };
         before();
-        self.running(spec, ticket, system, false).map(drop)
+        let idle = {
+            let state = lock(&self.state);
+            !spec.cpu_only
+                && !state.fell_back
+                && state.spec.as_ref() == Some(spec)
+                && state.phase == Phase::Ready
+                && state.used.elapsed() >= Duration::from_secs(30)
+        };
+        let server = self.running(spec, ticket, system, false)?;
+        // A loaded model can still have cold pages after a long break.
+        // Touch it once on press, without keeping the GPU awake while idle.
+        if idle {
+            let _ = ask(&server.client, system, WARMUP, 4, AHEAD_TIMEOUT);
+        }
+        Ok(())
     }
 
     /// Unload a model that is idle or no longer `wanted`, and with `warm`
@@ -482,6 +503,40 @@ impl Cleaner {
         Err(error)
     }
 
+    /// A pause may end before the answer is needed. Only borrow an idle,
+    /// already loaded GPU model, never start a worker or retry on CPU.
+    pub(crate) fn try_ahead(
+        &self,
+        spec: &Spec,
+        ticket: u64,
+        system: &str,
+        user: &str,
+    ) -> Option<String> {
+        let _work = self.work.try_lock().ok()?;
+        let server = {
+            let state = lock(&self.state);
+            if self.ticket() != ticket
+                || state.phase != Phase::Ready
+                || state.fell_back
+                || spec.cpu_only
+                || state.spec.as_ref() != Some(spec)
+            {
+                return None;
+            }
+            state.server.clone()?
+        };
+        let answer = ask(
+            &server.client,
+            system,
+            user,
+            longest_answer(user),
+            AHEAD_TIMEOUT,
+        )
+        .ok()?;
+        let text = crate::provider_contract::chat_answer(&answer).ok()?;
+        (self.ticket() == ticket && !text.trim().is_empty()).then(|| text.trim().to_owned())
+    }
+
     /// `text` corrected as `system` says, loading `spec` first when needed.
     pub fn clean(
         &self,
@@ -501,7 +556,12 @@ impl Cleaner {
                     self.enter(&mut state, Phase::Busy);
                 }
             }
+            let started = Instant::now();
             let answer = server.ask(system, text, limit);
+            eprintln!(
+                "[cleanup] model request took {} ms",
+                started.elapsed().as_millis()
+            );
             let mut state = lock(&self.state);
             if self.ticket() != ticket {
                 return Err(STOPPED.to_string());

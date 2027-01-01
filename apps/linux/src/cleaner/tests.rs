@@ -233,3 +233,31 @@ fn tidy_loads_ahead_and_unloads_what_is_idle_or_unwanted() {
     cleaner.tidy(None, false, None, "fix");
     assert_eq!(phase(&cleaner), Phase::Off);
 }
+
+#[test]
+fn speculative_cleanup_never_starts_or_switches_models_or_waits_for_work() {
+    let cleaner = pretend();
+    let ticket = cleaner.ticket();
+    let ahead = |model| cleaner.try_ahead(&spec(model), ticket, "fix", "hola");
+    assert_eq!(ahead("good"), None);
+    assert!(lock(&cleaner.state).server.is_none());
+    cleaner
+        .prepare(&spec("good"), ticket, "fix", || {})
+        .unwrap();
+    assert_eq!(ahead("other"), None);
+    {
+        let _busy = lock(&cleaner.work);
+        assert_eq!(ahead("good"), None);
+    }
+    assert_eq!(ahead("good").as_deref(), Some("fix hola card 2"));
+    cleaner.stop();
+    assert_eq!(ahead("good"), None);
+    cleaner
+        .prepare(&spec("no-memory"), cleaner.ticket(), "fix", || {})
+        .unwrap();
+    assert!(
+        cleaner
+            .try_ahead(&spec("no-memory"), cleaner.ticket(), "fix", "hola")
+            .is_none()
+    );
+}
