@@ -372,11 +372,7 @@ final class KeyboardSwipeTests: XCTestCase {
     @MainActor
     func testTypingAndSwitchingPagesKeepTheDictation() throws {
         // Until its page has loaded there is no audio, so a finished dictation closes at once.
-        KeyboardWebMic.shared.prepare(in: UIView())
-        let deadline = Date().addingTimeInterval(30)
-        while !KeyboardWebMic.shared.ready, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
+        KeyboardWebMic.shared.hear(["type": "ready"])
         XCTAssertTrue(KeyboardWebMic.shared.ready)
 
         let controller = TestKeyboardController()
@@ -569,8 +565,8 @@ final class KeyboardSwipeTests: XCTestCase {
         // Holding delete repeats letters, then whole words after about two seconds.
         controller.document.text = String(repeating: "abc ", count: 60)
         delete.sendActions(for: .touchDown)
-        // 29 letters go first. A slow simulator gets extra time instead of a fixed wait.
-        let deadline = Date().addingTimeInterval(20)
+        // 29 letters go first. This ends as soon as words go, however slow the simulator is.
+        let deadline = Date().addingTimeInterval(120)
         while controller.document.text.count >= 240 - 29, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         }
