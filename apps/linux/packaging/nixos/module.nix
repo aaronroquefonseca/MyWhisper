@@ -33,6 +33,7 @@ in {
         ExecStart = "${cfg.package}/bin/mywhisper --service";
         Restart = "on-failure";
         RestartSec = "3s";
+        CPUWeight = 1000;
       };
     };
   };

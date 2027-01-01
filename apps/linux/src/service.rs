@@ -569,6 +569,7 @@ fn unit_body(exe: &std::path::Path) -> String {
          ExecStart={} --service\n\
          Restart=on-failure\n\
          RestartSec=3\n\
+         CPUWeight=1000\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
