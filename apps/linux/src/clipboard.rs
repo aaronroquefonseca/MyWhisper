@@ -10,7 +10,7 @@
 use crate::settings::{CopyBackend, PasteBackend, PasteCombo, Preferences};
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn have(binary: &str) -> bool {
     Command::new("which")
@@ -219,9 +219,9 @@ fn set_clipboard(
         // Sensitive hint: history managers skip such entries.
         args.push("--sensitive");
     }
-    if let Some(m) = mime {
-        args.extend(["--type", m]);
-    }
+    // wl-copy otherwise runs MIME detection for every transcript.
+    // Explicit text/plain still offers the UTF-8 and XWayland aliases.
+    args.extend(["--type", mime.unwrap_or("text/plain")]);
     args.push("--");
     run("wl-copy", &args, Some(bytes)).map(|_| ())
 }
@@ -296,7 +296,18 @@ fn paste(run: Run, backend: PasteBackend, combo: PasteCombo) -> Result<(), Strin
 ///
 /// PRIMARY is never written, so there is nothing to restore there.
 pub fn run_pipeline(text: &str, prefs: &Preferences) -> Result<(), &'static str> {
-    match deliver_with(&mut exec, text, prefs, wayland()) {
+    run_after_release(text, prefs, Instant::now(), || {})
+}
+
+/// Notify the indicator as soon as the paste chord has been sent. Retain
+/// the delivery turn until restoration so a second paste can't race it.
+pub(crate) fn run_after_release(
+    text: &str,
+    prefs: &Preferences,
+    released: Instant,
+    pasted: impl FnOnce(),
+) -> Result<(), &'static str> {
+    match deliver_with(&mut exec, text, prefs, wayland(), released, pasted) {
         Ok(msg) => {
             eprintln!("[clipboard] {msg}");
             Ok(())
@@ -316,7 +327,7 @@ pub fn test_paste(text: &str, prefs: &Preferences) -> Result<(), String> {
         keep_transcription_in_clipboard: false,
         ..prefs.clone()
     };
-    match deliver_with(&mut exec, text, &prefs, wayland()) {
+    match deliver_with(&mut exec, text, &prefs, wayland(), Instant::now(), || {}) {
         Err(e) if failure_tag(&e).is_some() => Err(e),
         _ => Ok(()),
     }
@@ -337,11 +348,17 @@ fn failure_tag(error: &str) -> Option<&'static str> {
     }
 }
 
+fn modifier_delay(elapsed: Duration) -> Duration {
+    Duration::from_millis(120).saturating_sub(elapsed)
+}
+
 fn deliver_with(
     run: Run,
     text: &str,
     prefs: &Preferences,
     wayland: bool,
+    released: Instant,
+    pasted: impl FnOnce(),
 ) -> Result<&'static str, String> {
     if !prefs.auto_paste && !prefs.keep_transcription_in_clipboard {
         return Ok("nothing to do");
@@ -369,26 +386,35 @@ fn deliver_with(
     }
     // Let the hotkey release settle so its modifiers don't leak into
     // the injected chord.
-    std::thread::sleep(Duration::from_millis(120));
+    // Time spent transcribing already counts towards this guard.
+    let delay = modifier_delay(released.elapsed());
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
     let mut errors = Vec::new();
-    let pasted = prefs
-        .paste_backend
-        .candidates(wayland)
-        .into_iter()
-        .find(|tool| match paste(run, *tool, prefs.paste_combo) {
-            Ok(()) => true,
-            Err(e) => {
-                errors.push(e);
-                false
-            }
-        });
-    let Some(tool) = pasted else {
+    let backend_used =
+        prefs
+            .paste_backend
+            .candidates(wayland)
+            .into_iter()
+            .find(|tool| match paste(run, *tool, prefs.paste_combo) {
+                Ok(()) => true,
+                Err(e) => {
+                    errors.push(e);
+                    false
+                }
+            });
+    let Some(tool) = backend_used else {
         let errors = errors.join(", ");
         return Err(format!(
             "{PASTE_FAILED}: {errors} (text stays in clipboard)"
         ));
     };
-    eprintln!("[clipboard] pasted via {tool:?}");
+    eprintln!(
+        "[clipboard] pasted via {tool:?} after {} ms",
+        released.elapsed().as_millis()
+    );
+    pasted();
     if !borrowed {
         return Ok("transcription kept in clipboard");
     }
@@ -492,7 +518,14 @@ mod tests {
         }
 
         fn deliver(&mut self, prefs: &Preferences) -> Result<&'static str, String> {
-            deliver_with(&mut |p, a, s| self.run(p, a, s), "dictated", prefs, true)
+            deliver_with(
+                &mut |p, a, s| self.run(p, a, s),
+                "dictated",
+                prefs,
+                true,
+                Instant::now(),
+                || {},
+            )
         }
 
         fn pasted(&self) -> bool {
@@ -505,6 +538,42 @@ mod tests {
             hide_from_history,
             ..Preferences::default()
         }
+    }
+
+    #[test]
+    fn release_guard_only_waits_for_the_remaining_time() {
+        let ms = Duration::from_millis;
+        assert_eq!(modifier_delay(ms(0)), ms(120));
+        assert_eq!(modifier_delay(ms(85)), ms(35));
+        assert_eq!(modifier_delay(ms(120)), ms(0));
+        assert_eq!(modifier_delay(ms(400)), ms(0));
+    }
+
+    #[test]
+    fn completion_follows_the_chord_and_precedes_restore() {
+        let mut fake = Fake::holding(&["text/plain"], b"old");
+        let stage = std::cell::Cell::new("copy");
+        deliver_with(
+            &mut |p, a, s| {
+                if p == "wtype" {
+                    stage.set("paste");
+                } else if s == Some(b"old") {
+                    assert_eq!(stage.get(), "done");
+                    stage.set("restore");
+                }
+                fake.run(p, a, s)
+            },
+            "dictated",
+            &borrowed(true),
+            true,
+            Instant::now(),
+            || {
+                assert_eq!(stage.get(), "paste");
+                stage.set("done");
+            },
+        )
+        .unwrap();
+        assert_eq!(stage.get(), "restore");
     }
 
     #[test]
@@ -556,7 +625,15 @@ mod tests {
         assert!(wayland.deliver(&auto).is_ok());
         assert_eq!(tools(&wayland), ["wtype", "ydotool"]);
         let mut x11 = Fake::default();
-        deliver_with(&mut |p, a, s| x11.run(p, a, s), "dictated", &auto, false).unwrap();
+        deliver_with(
+            &mut |p, a, s| x11.run(p, a, s),
+            "dictated",
+            &auto,
+            false,
+            Instant::now(),
+            || {},
+        )
+        .unwrap();
         assert_eq!(tools(&x11), ["xdotool"]);
         assert!(x11.calls.iter().any(|call| call.starts_with("xclip")));
         assert!(!x11.calls.iter().any(|call| call.starts_with("wl-")));
@@ -570,7 +647,10 @@ mod tests {
             Ok("previous clipboard restored")
         );
         // Copied with the hint even though history hiding is off.
-        assert!(fake.calls.contains(&"wl-copy --sensitive --".to_string()));
+        assert!(
+            fake.calls
+                .contains(&"wl-copy --sensitive --type text/plain --".to_string())
+        );
         assert_eq!(fake.bytes, b"old");
         assert!(fake.types.contains(&"text/plain".to_string()));
         assert!(!fake.types.contains(&SENSITIVE_HINT.to_string()));
@@ -639,7 +719,10 @@ mod tests {
         };
         let mut fake = Fake::holding(&["text/plain"], b"old");
         assert_eq!(fake.deliver(&prefs), Ok("transcription kept in clipboard"));
-        assert!(fake.calls.contains(&"wl-copy --".to_string()));
+        assert!(
+            fake.calls
+                .contains(&"wl-copy --type text/plain --".to_string())
+        );
         assert_eq!(fake.bytes, b"dictated");
         assert!(!fake.calls.iter().any(|c| c.contains("--list-types")));
     }

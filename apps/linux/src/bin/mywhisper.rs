@@ -250,7 +250,7 @@ fn run_headless(
         let tx_done = tx.clone();
         // Press that could not record, with its reason.
         let mut failed_press: Option<(u64, &'static str)> = None;
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(10), move || {
             // Live preview drain: pump-published partials reach the
             // pill here (option-gated at the pumps; silent otherwise).
             if let Some(text) = mywhisper::transcribe::take_live_text()

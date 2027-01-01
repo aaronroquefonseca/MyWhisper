@@ -2235,6 +2235,7 @@ fn wait_settled(settled: &AtomicBool) {
 }
 
 fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) {
+    let released = Instant::now();
     let Some(mut sess) = take_live_through(through) else {
         if let Some(done) = on_done {
             done();
@@ -2278,6 +2279,13 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
         let od = on_done.clone();
         let captured = recorder.clone();
         if let Err(e) = crate::runtime::submit("stt-worker", move || {
+            let done = || {
+                if let Ok(mut g) = od.lock()
+                    && let Some(callback) = g.take()
+                {
+                    callback();
+                }
+            };
             let words = load_hint_words(&sess.data_dir);
             let reset = sess.reset.clone();
             let out = finish_session(sess, &words);
@@ -2286,7 +2294,7 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
                 Ok(Some((text, secs, wav))) => {
                     engine_ok();
                     if reset.current() {
-                        deliver(text, secs, wav);
+                        deliver(text, secs, wav, released, done);
                     }
                 }
                 Ok(None) => {
@@ -2304,11 +2312,8 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
                     eprintln!("[stt] transcription failed: {e}");
                 }
             }
-            if let Ok(mut g) = od.lock()
-                && let Some(done) = g.take()
-            {
-                done();
-            }
+            // Empty, copy only, cancelled, or failed before paste.
+            done();
         }) {
             // Saturated: release the guard and hide the pill now; the
             // recording is kept and the app survives to dictate again.
@@ -3261,12 +3266,14 @@ fn restore_protected(cleaned: &str, token: &str, replacements: &[String]) -> Opt
 
 /// Store the transcript, then paste it via the configured clipboard
 /// pipeline.
-fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>) {
+fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>, released: Instant, pasted: impl FnOnce()) {
     let Some((text, settings, stored)) = store_transcript(raw, secs, wav) else {
         report_failure("dictation.err.lost");
         return;
     };
-    if let Err(tag) = crate::clipboard::run_pipeline(&text, &settings.preferences) {
+    if let Err(tag) =
+        crate::clipboard::run_after_release(&text, &settings.preferences, released, pasted)
+    {
         // Not stored: there is no Activity entry to point at.
         report_failure(if tag == "dictation.err.copy" && !stored {
             "dictation.err.lost"

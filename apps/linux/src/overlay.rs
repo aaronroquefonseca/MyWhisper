@@ -664,6 +664,13 @@ impl VoiceOverlay {
         eprintln!("[poc] overlay state: {prev} -> {next}");
 
         match next {
+            OverlayState::Hidden if prev == OverlayState::Processing => {
+                // A paste has finished. Don't keep showing a busy spinner
+                // through the hide animation.
+                self.inner.window.set_visible(false);
+                self.inner.window.set_opacity(1.0);
+                eprintln!("[poc] overlay hidden");
+            }
             OverlayState::Hidden => {
                 let win = self.inner.window.clone();
                 let (w, h) = (win.width().max(1), win.height().max(1));
