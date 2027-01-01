@@ -147,7 +147,7 @@ pub fn rebuild_ui() {
 
 // ---------------------------------------------------------------- table
 
-fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
     Some(match tag {
         // Sidebar + app chrome
         "app.name" => ("MyWhisper", "MyWhisper"),
@@ -156,15 +156,9 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "nav.dictionary" => ("Dictionary", "Diccionario"),
         "nav.providers" => ("Providers", "Proveedores"),
         "nav.devices" => ("Devices & sync", "Dispositivos y sincronización"),
-        "nav.back" => ("Back", "Atrás"),
-        "devices.subtitle" => (
-            "Share words, snippets, and saved dictations between devices.",
-            "Comparte palabras, fragmentos y dictados guardados entre dispositivos.",
-        ),
         "providers.speech" => ("Speech recognition", "Reconocimiento de voz"),
         "providers.capture" => ("Capture", "Captura"),
         "settings.group.dictation" => ("Dictation", "Dictado"),
-        "settings.group.data" => ("Data", "Datos"),
         "settings.group.app" => ("App", "Aplicación"),
         "settings.hotkeys.summary" => (
             "Change the keys and gestures that start and stop dictation.",
@@ -173,10 +167,37 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "nav.settings" => ("Settings", "Ajustes"),
 
         // Settings sections
-        "settings.preferences" => ("General", "General"),
+        "settings.search" => ("Search settings", "Buscar en los ajustes"),
+        "settings.noresults" => ("No matching settings", "No hay ajustes que coincidan"),
+        "settings.preferences" => ("Appearance & language", "Apariencia e idioma"),
         "settings.preferences.sub" => (
-            "Choose your appearance, microphone, and recording indicator.",
-            "Elige la apariencia, el micrófono y el indicador de grabación.",
+            "Choose the app’s theme and interface language.",
+            "Elige el tema y el idioma de la aplicación.",
+        ),
+        "settings.audio" => ("Microphone & sound", "Micrófono y sonido"),
+        "settings.audio.sub" => (
+            "Select a microphone, adjust timing and pause media while recording.",
+            "Elige el micrófono, ajusta los tiempos y pausa la reproducción al grabar.",
+        ),
+        "settings.indicator.sub" => (
+            "Choose where the indicator appears and how it looks as you speak.",
+            "Elige dónde aparece el indicador y cómo se ve mientras hablas.",
+        ),
+        "settings.speech.sub" => (
+            "Choose a model, language and live preview options.",
+            "Elige el modelo, el idioma y las opciones de vista previa en directo.",
+        ),
+        "settings.engine.sub" => (
+            "Choose when to load the model and how long to keep it in memory.",
+            "Elige cuándo cargar el modelo y cuánto tiempo mantenerlo en memoria.",
+        ),
+        "settings.cleanup.summary" => (
+            "Set up language models and edit the cleanup prompt.",
+            "Configura los modelos de lenguaje y edita las instrucciones de limpieza.",
+        ),
+        "settings.privacy.summary" => (
+            "Manage recordings, dictation history and downloaded models.",
+            "Gestiona las grabaciones, el historial de dictados y los modelos descargados.",
         ),
         "settings.hotkeys" => ("Shortcuts", "Atajos"),
         "settings.clipboard" => ("Copy and paste", "Copiar y pegar"),
@@ -204,11 +225,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Control what is saved on this device and how long it is kept.",
             "Controla qué se guarda en este dispositivo y durante cuánto tiempo.",
         ),
-        "settings.system" => ("System", "Sistema"),
-        "settings.system.sub" => (
-            "Check for updates and manage downloaded models and app data.",
-            "Busca actualizaciones y gestiona los modelos descargados y los datos de la aplicación.",
-        ),
         // Groups
         "group.appearance" => ("Appearance", "Apariencia"),
         "group.sound" => ("Sound", "Sonido"),
@@ -228,7 +244,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.cloudfallback" => ("Cloud fallback (BYOK)", "Respaldo en la nube (BYOK)"),
         "group.audioret" => ("Audio retention", "Retención de audio"),
         "group.transcripts" => ("Transcripts", "Transcripciones"),
-        "group.version" => ("Version", "Versión"),
         "group.modelcache" => ("Model cache", "Caché de modelos"),
         "group.danger" => ("Danger zone", "Zona de peligro"),
         // Rows
@@ -348,13 +363,11 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Graphics card, if possible",
             "Tarjeta gráfica, si es posible",
         ),
+        "engine.get" => ("Download speech engine", "Descargar el motor de voz"),
         "engine.device.cpu" => ("Processor only", "Solo el procesador"),
         "engine.autostart" => ("Load the model at startup", "Cargar el modelo al iniciar"),
         "engine.keepwarm" => ("Keep the model in memory", "Mantener el modelo en memoria"),
-        "group.sharing" => (
-            "Share with other devices",
-            "Compartir con otros dispositivos",
-        ),
+        "group.sharing" => ("Share speech model", "Compartir modelo de voz"),
         "share.enable" => (
             "Share this computer's speech model",
             "Compartir el modelo de voz de este ordenador",
@@ -411,7 +424,10 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.language" => ("Language", "Idioma"),
         "row.vad" => ("Voice activity detection", "Detección de actividad de voz"),
         "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
-        "group.spec" => ("Whisper on this computer", "Whisper en este ordenador"),
+        "group.spec" => (
+            "Early transcription (Whisper)",
+            "Transcripción anticipada (Whisper)",
+        ),
         "spec.note" => (
             "Experimental. Not recommended. Whisper uses speculative passes to transcribe parts of the recording as you speak, so there's less to do when you stop.",
             "Función experimental. No se recomienda activarla. Whisper hace pasadas especulativas para transcribir partes de la grabación mientras hablas y reducir la espera al terminar.",
@@ -450,7 +466,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "lm.usecleanup" => ("Use for text cleanup", "Usar para la limpieza de texto"),
         "action.managelm" => ("Manage language models", "Gestionar modelos de lenguaje"),
-        "action.cleanupsettings" => ("Text cleanup settings", "Ajustes de limpieza de texto"),
         "lm.apikey.note" => (
             "MyWhisper sends this key with each request to the server. Leave it blank if the server doesn't require one.",
             "MyWhisper envía esta clave al servidor con cada solicitud. Deja el campo en blanco si el servidor no la pide.",
@@ -492,7 +507,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.storedtranscripts" => ("Stored transcripts", "Transcripciones guardadas"),
         "row.keephistory" => ("Keep dictation history", "Guardar historial de dictados"),
         "row.autodelete" => ("Auto-delete transcripts", "Borrado automático"),
-        "home.update.open" => ("View update", "Ver actualización"),
         "home.failed.one" => (
             "One dictation couldn't be transcribed",
             "No se ha podido transcribir un dictado",
@@ -519,28 +533,9 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "You'll lose everything you dictated in these recordings. This cannot be undone.",
             "Perderás todo lo que dictaste en estas grabaciones. Esta acción no se puede deshacer.",
         ),
-        "home.update" => (
-            "Version {version} is available.",
-            "Ya está disponible la versión {version}.",
-        ),
         "stt.lang.locked.tip" => (
             "This model only supports one language.",
             "Este modelo solo admite un idioma.",
-        ),
-        "row.appupdate" => ("Updates", "Actualizaciones"),
-        "sys.update.new" => (
-            "Version {version} is available.",
-            "Ya está disponible la versión {version}.",
-        ),
-        "sys.update.current" => (
-            "You're on the latest version ({version}).",
-            "Tienes la última versión ({version}).",
-        ),
-        "sys.update.unknown" => ("Not checked yet.", "Aún no comprobado."),
-        "sys.update.checking" => ("Checking…", "Comprobando…"),
-        "sys.update.failed" => (
-            "Couldn't check for updates. Check your connection.",
-            "No se han podido buscar actualizaciones. Comprueba tu conexión.",
         ),
         "row.streaming" => ("Live text", "En directo"),
         "stt.selfhost.key.note" => (
@@ -580,7 +575,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Keep canceled dictations in history",
             "Guardar en el historial los dictados cancelados",
         ),
-        "row.appversion" => ("Application version", "Versión de la aplicación"),
         "row.cachepath" => ("Downloaded models folder", "Carpeta de modelos descargados"),
         "row.cacheactions" => ("Downloaded models", "Modelos descargados"),
         "row.resetall" => ("Reset all application data", "Restablecer todos los datos"),
@@ -709,7 +703,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "action.finish_reset" => ("Finish reset…", "Completar restablecimiento…"),
         "action.sendrequest" => ("Send request", "Enviar solicitud"),
         "action.syncnow" => ("Sync now", "Sincronizar ahora"),
-        "action.check" => ("Check for updates", "Buscar actualizaciones"),
         "action.start" => ("Start", "Iniciar"),
         "action.stop" => ("Stop", "Detener"),
         "action.accept" => ("Accept", "Aceptar"),
@@ -955,6 +948,15 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "{model} is installed and ready.",
             "{model} está instalado y listo.",
         ),
+        "provider_test.cleaned" => ("“{before}” → “{after}”", "«{before}» → «{after}»"),
+        "provider_test.loaded" => (
+            "Loading the model first took {secs} s.",
+            "Antes ha tardado {secs} s en cargar el modelo.",
+        ),
+        "provider_test.cleanup_failed" => (
+            "The model is available, but it didn't clean up the test sentence.",
+            "El modelo está disponible, pero no ha corregido la frase de prueba.",
+        ),
         "provider_test.not_installed" => (
             "{model} isn't ready. Download it below or check its engine files.",
             "{model} no está listo. Descárgalo abajo o revisa los archivos del motor.",
@@ -1082,6 +1084,28 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Test a model before turning this on.",
             "Prueba un modelo antes de activar la limpieza de texto.",
         ),
+        "cleanup.own.title" => (
+            "Recommended: a model run by MyWhisper",
+            "Recomendado: un modelo gestionado por MyWhisper",
+        ),
+        "cleanup.own.why" => (
+            "Faster than external runners, and everything runs on this computer.",
+            "Más rápido que los programas externos, y todo funciona en este ordenador.",
+        ),
+        "cleanup.own.backup" => (
+            "Your current models stay as a backup.",
+            "Tus modelos actuales quedan como alternativa.",
+        ),
+        // Dictated as people speak: a filler, a mistake and a correction.
+        "cleanup.sample" => (
+            "um so i think we should of left at five no wait at six",
+            "eh pues creo que quedamos a las cinco no perdona a las seis en la oficina",
+        ),
+        "cleanup.own.choose" => ("Choose model", "Elegir modelo"),
+        "cleaner.models" => (
+            "Run by MyWhisper (recommended)",
+            "Gestionados por MyWhisper (recomendado)",
+        ),
         "cleanup.ownhint" => (
             "Runs on this computer. The model is downloaded once.",
             "Funciona en este ordenador. El modelo se descarga una sola vez.",
@@ -1149,7 +1173,6 @@ fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "El modelo detecta el idioma de cada dictado.",
         ),
         "stt.thiscomputer" => ("On this computer", "En este ordenador"),
-        "stt.changeengine" => ("Change engine", "Cambiar de motor"),
         "dict.subtitle" => (
             "Add names and terms to help MyWhisper spell them correctly. Use snippets to insert saved text by saying a phrase.",
             "Añade nombres y términos para ayudar a MyWhisper a escribirlos bien. Con los fragmentos puedes insertar un texto guardado con solo decir una frase.",
@@ -1390,6 +1413,7 @@ mod tests {
             include_str!("app_dictionary.rs"),
             include_str!("app_insights.rs"),
             include_str!("app_settings.rs"),
+            include_str!("app_settings/overview.rs"),
             include_str!("app_sync.rs"),
             include_str!("overlay.rs"),
         ] {

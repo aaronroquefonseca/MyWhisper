@@ -279,7 +279,7 @@ fn nav_button(label: &str, icon: &str) -> Button {
     let image = gtk4::Image::from_icon_name(icon);
     image.set_halign(gtk4::Align::Center);
     content.append(&image);
-    // Shown when the buttons are a bar at the bottom.
+    // Shown beside the icon on wide windows and below it in the bottom bar.
     let text = Label::new(Some(label));
     text.set_wrap(true);
     text.set_justify(gtk4::Justification::Center);
@@ -292,8 +292,8 @@ fn nav_button(label: &str, icon: &str) -> Button {
     b
 }
 
-/// Consistent left-aligned page heading and supporting copy.
-pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) {
+/// Return the supporting copy so a page can hide it at smaller sizes.
+pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) -> Label {
     let header = GtkBox::new(Orientation::Vertical, 6);
     let title = Label::new(Some(title));
     title.add_css_class("page-title");
@@ -308,6 +308,29 @@ pub fn page_heading(parent: &GtkBox, title: &str, subtitle: &str) {
         header.append(&subtitle);
     }
     parent.append(&header);
+    subtitle
+}
+
+/// A page opened from another one, with the way back always in sight above it.
+pub(crate) fn with_back(
+    content: &impl IsA<gtk4::Widget>,
+    parent: &'static str,
+    page: &'static str,
+    section: &'static str,
+) -> GtkBox {
+    let back = Button::new();
+    let label = libadwaita::ButtonContent::new();
+    label.set_icon_name("go-previous-symbolic");
+    label.set_label(parent);
+    back.set_child(Some(&label));
+    back.set_widget_name("page-back");
+    back.add_css_class("flat");
+    back.set_halign(gtk4::Align::Start);
+    back.connect_clicked(move |button| navigate(button, page, section));
+    let root = GtkBox::new(Orientation::Vertical, 0);
+    root.append(&back);
+    root.append(content);
+    root
 }
 
 pub(crate) fn find_named(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
@@ -367,16 +390,19 @@ pub fn navigate(from: &impl IsA<gtk4::Widget>, page: &str, section: &str) {
 pub fn destination(
     title: &str,
     summary: &str,
+    icon: &str,
     page: &'static str,
     section: &'static str,
 ) -> libadwaita::ActionRow {
     use libadwaita::prelude::*;
-    let row = libadwaita::ActionRow::builder()
-        .title(title)
-        .subtitle(summary)
-        .use_markup(false)
-        .activatable(true)
-        .build();
+    let row = libadwaita::ActionRow::new();
+    row.set_use_markup(false);
+    row.set_title(title);
+    row.set_subtitle(summary);
+    row.set_activatable(true);
+    let prefix = gtk4::Image::from_icon_name(icon);
+    prefix.add_css_class("destination-icon");
+    row.add_prefix(&prefix);
     row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
     row.connect_activated(move |row| navigate(row, page, section));
     row
@@ -388,10 +414,6 @@ pub fn destination_list() -> gtk4::ListBox {
     list.add_css_class("destinations");
     list.set_selection_mode(gtk4::SelectionMode::None);
     list
-}
-
-pub fn devices_destination() -> libadwaita::ActionRow {
-    destination(tr("nav.devices"), tr("devices.subtitle"), "sync", "")
 }
 
 /// Brief feedback stays attached to the window where the action occurred.
@@ -476,28 +498,12 @@ pub fn notify(message: &str) {
     });
 }
 
-/// Opens the page of the newest release.
-pub fn update_button() -> Button {
-    let button = Button::with_label(tr("home.update.open"));
-    button.set_valign(gtk4::Align::Center);
-    button.connect_clicked(|button| {
-        let window = button.root().and_downcast::<gtk4::Window>();
-        gtk4::UriLauncher::new(crate::update::DOWNLOAD_URL).launch(
-            window.as_ref(),
-            gtk4::gio::Cancellable::NONE,
-            |result| {
-                if let Err(e) = result {
-                    eprintln!("[update] open release page: {e}");
-                }
-            },
-        );
-    });
-    button
-}
+/// Room beside content that scrolls, so the scrollbar is not drawn over it.
+/// `.part-scrolls` takes the same width off the padding of the page.
+pub(crate) const SCROLL_GUTTER: i32 = 14;
 
-/// Pages of settings are this wide at most. They start where the history
-/// does, so nothing moves sideways when you switch pages.
-pub const COLUMN_WIDTH: i32 = 840;
+/// Limit line length in standalone forms and history entries.
+pub const COLUMN_WIDTH: i32 = 1000;
 
 /// Width-capped content column at the start of the page. Returns the inner
 /// column to fill.
@@ -584,7 +590,7 @@ pub fn rail() -> gtk4::ScrolledWindow {
     rail
 }
 
-const RAIL_WIDTH: i32 = 344;
+const RAIL_WIDTH: i32 = 354;
 
 /// How much fits beside the content of a page.
 #[derive(Clone, Copy, PartialEq)]
@@ -597,12 +603,40 @@ pub enum Room {
     Compact,
 }
 
+/// A pair of independently usable columns in Dictionary and Settings.
+/// Measure the page itself, since navigation takes a different share at each size.
+pub(crate) fn paired_page(
+    content: &impl IsA<gtk4::Widget>,
+) -> (libadwaita::BreakpointBin, libadwaita::Breakpoint) {
+    use libadwaita::prelude::BreakpointBinExt;
+    let page = libadwaita::BreakpointBin::new();
+    page.set_size_request(340, 160);
+    page.set_child(Some(content));
+    let split = libadwaita::Breakpoint::new(
+        libadwaita::BreakpointCondition::parse("min-width: 1000sp").unwrap(),
+    );
+    page.add_breakpoint(split.clone());
+    (page, split)
+}
+
+pub(crate) fn stack_or_pair(split: &libadwaita::Breakpoint, spacing: i32) -> GtkBox {
+    let pair = GtkBox::new(Orientation::Vertical, spacing);
+    split.add_setter(
+        &pair,
+        "orientation",
+        Some(&Orientation::Horizontal.to_value()),
+    );
+    split.add_setter(&pair, "homogeneous", Some(&true.to_value()));
+    split.add_setter(&pair, "spacing", Some(&32i32.to_value()));
+    pair
+}
+
 /// Run `arrange` now and whenever the room of a page changes.
 pub fn connect_room(root: &libadwaita::BreakpointBin, arrange: Rc<dyn Fn(Room)>) {
     use libadwaita::prelude::BreakpointBinExt;
     root.set_size_request(340, 160);
     arrange(Room::Wide);
-    for (width, room) in [(980, Room::Folded), (700, Room::Compact)] {
+    for (width, room) in [(1060, Room::Folded), (700, Room::Compact)] {
         let narrow = libadwaita::Breakpoint::new(
             libadwaita::BreakpointCondition::parse(&format!("max-width: {width}sp")).unwrap(),
         );
@@ -694,7 +728,7 @@ fn build_window(
     root.set_vexpand(true);
     let sidebar = GtkBox::new(Orientation::Vertical, 6);
     sidebar.add_css_class("sidebar");
-    sidebar.set_size_request(76, -1);
+    sidebar.set_size_request(84, -1);
     root.append(&sidebar);
 
     // Embed the installed app mark so source builds show it too.
@@ -704,9 +738,18 @@ fn build_window(
     mark.set_features(mark.features() | gtk4::SvgFeatures::TRADITIONAL_SYMBOLIC);
     mark.load_from_bytes(&bytes);
     let logo = gtk4::Image::from_paintable(Some(&mark));
-    logo.set_pixel_size(26);
+    logo.set_pixel_size(44);
     logo.add_css_class("sidebar-brand");
-    sidebar.append(&logo);
+    // Nav icons start after a 1px border and 18px padding. The 44px
+    // waveform extends 11px past the 22px icons on each side.
+    let brand = GtkBox::new(Orientation::Horizontal, 3);
+    brand.set_halign(gtk4::Align::Center);
+    brand.append(&logo);
+    let name = Label::new(Some(tr("app.name")));
+    name.add_css_class("wordmark");
+    name.set_visible(false);
+    brand.append(&name);
+    sidebar.append(&brand);
 
     let stack = Stack::new();
     stack.set_widget_name("main-pages");
@@ -740,6 +783,11 @@ fn build_window(
             "accessories-dictionary-symbolic",
         ),
         (
+            "sync",
+            tr("sync.title"),
+            "preferences-system-devices-symbolic",
+        ),
+        (
             "settings",
             tr("nav.settings"),
             "preferences-system-symbolic",
@@ -764,6 +812,26 @@ fn build_window(
     }
     sidebar.append(&nav);
 
+    // Keep room for the journal and calendar before expanding the navigation.
+    let wide = libadwaita::Breakpoint::new(
+        libadwaita::BreakpointCondition::parse("min-width: 1400sp").unwrap(),
+    );
+    wide.add_setter(&sidebar, "width-request", Some(&236i32.to_value()));
+    wide.add_setter(&brand, "halign", Some(&gtk4::Align::Start.to_value()));
+    wide.add_setter(&brand, "margin-start", Some(&8i32.to_value()));
+    wide.add_setter(&name, "visible", Some(&true.to_value()));
+    wide.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
+    wide.connect_apply(glib::clone!(
+        #[weak]
+        root,
+        move |_| root.add_css_class("wide")
+    ));
+    wide.connect_unapply(glib::clone!(
+        #[weak]
+        root,
+        move |_| root.remove_css_class("wide")
+    ));
+
     let compact = libadwaita::Breakpoint::new(
         libadwaita::BreakpointCondition::parse("max-width: 660sp").unwrap(),
     );
@@ -783,14 +851,23 @@ fn build_window(
         Some(&Orientation::Horizontal.to_value()),
     );
     compact.add_setter(&sidebar, "width-request", Some(&(-1i32).to_value()));
-    compact.add_setter(&logo, "visible", Some(&false.to_value()));
+    compact.add_setter(&brand, "visible", Some(&false.to_value()));
     compact.add_setter(&nav, "hexpand", Some(&true.to_value()));
     compact.add_setter(&nav, "homogeneous", Some(&true.to_value()));
+    // Five long labels have to fit a 420px window.
+    compact.add_setter(&nav, "spacing", Some(&0i32.to_value()));
     compact.add_setter(&nav, "halign", Some(&gtk4::Align::Fill.to_value()));
     for (button, _) in &buttons {
-        if let Some(label) = button.child().and_then(|content| content.last_child()) {
-            compact.add_setter(&label, "visible", Some(&true.to_value()));
-        }
+        let content = button.child().unwrap();
+        let label = content.last_child().unwrap();
+        wide.add_setter(
+            &content,
+            "orientation",
+            Some(&Orientation::Horizontal.to_value()),
+        );
+        wide.add_setter(&content, "spacing", Some(&14i32.to_value()));
+        wide.add_setter(&label, "visible", Some(&true.to_value()));
+        compact.add_setter(&label, "visible", Some(&true.to_value()));
     }
     compact.connect_apply(gtk4::glib::clone!(
         #[weak]
@@ -814,6 +891,7 @@ fn build_window(
             root.reorder_child_after(&sidebar, gtk4::Widget::NONE);
         }
     ));
+    window.add_breakpoint(wide);
     window.add_breakpoint(compact);
 
     let feedback = libadwaita::ToastOverlay::new();
@@ -822,66 +900,30 @@ fn build_window(
     let header = libadwaita::HeaderBar::new();
     // Every page starts with its own title.
     header.set_title_widget(Some(&GtkBox::new(Orientation::Horizontal, 0)));
-    let back = Button::from_icon_name("go-previous-symbolic");
-    back.add_css_class("flat");
-    back.set_widget_name("nav-back");
-    back.set_tooltip_text(Some(tr("nav.back")));
-    back.update_property(&[gtk4::accessible::Property::Label(tr("nav.back"))]);
-    header.pack_start(&back);
     layout.append(&header);
-    layout.append(&root);
+    // Bound the entire workspace so the timeline, page controls and side
+    // columns stay together even on ultrawide displays.
+    let workspace = libadwaita::Clamp::new();
+    workspace.set_maximum_size(1680);
+    workspace.set_tightening_threshold(1500);
+    workspace.set_child(Some(&root));
+    layout.append(&workspace);
     feedback.set_child(Some(&layout));
     window.set_content(Some(&feedback));
 
-    // Devices is shared by Dictionary and Settings, so Back returns to
-    // the originating root without recreating its controls.
-    let last_root = Rc::new(std::cell::Cell::new(if initial_page == "dictionary" {
-        "dictionary"
-    } else {
-        "settings"
-    }));
-    let settings = subpages(&stack, "settings").expect("settings stack");
-    let providers = subpages(&stack, "providers").expect("providers stack");
     let update_navigation = Rc::new({
-        let back = back.downgrade();
         let stack = stack.downgrade();
-        let settings = settings.downgrade();
-        let providers = providers.downgrade();
-        let last_root = last_root.clone();
         let buttons: Vec<_> = buttons
             .into_iter()
             .map(|(button, id)| (button.downgrade(), id))
             .collect();
         move || {
-            let (Some(back), Some(stack), Some(settings), Some(providers)) = (
-                back.upgrade(),
-                stack.upgrade(),
-                settings.upgrade(),
-                providers.upgrade(),
-            ) else {
+            let Some(page) = stack.upgrade().and_then(|s| s.visible_child_name()) else {
                 return;
             };
-            let page = stack.visible_child_name();
-            let selected = if page.as_deref() == Some("sync") {
-                last_root.get()
-            } else {
-                buttons
-                    .iter()
-                    .find(|(_, id)| Some(*id) == page.as_deref())
-                    .map_or("home", |(_, id)| *id)
-            };
-            last_root.set(selected);
-            back.set_visible(match page.as_deref() {
-                Some("sync") => true,
-                Some("settings") => settings.visible_child_name().as_deref() != Some("overview"),
-                Some("providers") => {
-                    providers.visible_child_name().as_deref() == Some("Language Models")
-                }
-                _ => false,
-            });
             for (button, id) in &buttons {
                 if let Some(button) = button.upgrade() {
-                    if *id == selected {
+                    if *id == page {
                         button.add_css_class("active");
                     } else {
                         button.remove_css_class("active");
@@ -890,22 +932,27 @@ fn build_window(
             }
         }
     });
-    for pages in [&stack, &settings, &providers] {
-        let update = update_navigation.clone();
-        pages.connect_visible_child_name_notify(move |_| update());
-    }
     {
-        let stack = stack.downgrade();
-        back.connect_clicked(move |button| {
-            let Some(stack) = stack.upgrade() else { return };
-            match stack.visible_child_name().as_deref() {
-                Some("sync") => stack.set_visible_child_name(last_root.get()),
-                Some("settings") => navigate(button, "settings", ""),
-                Some("providers") => navigate(button, "providers", "Text Cleanup"),
-                _ => {}
-            }
-        });
+        let update = update_navigation.clone();
+        stack.connect_visible_child_name_notify(move |_| update());
     }
+    let keys = gtk4::EventControllerKey::new();
+    keys.connect_key_pressed(|controller, key, _, mods| {
+        if key == gtk4::gdk::Key::comma
+            && mods & gtk4::accelerator_get_default_mod_mask()
+                == gtk4::gdk::ModifierType::CONTROL_MASK
+            && let Some(root) = controller.widget()
+            && let Some(search) =
+                find_named(&root, "settings-search").and_downcast::<gtk4::SearchEntry>()
+        {
+            navigate(&root, "settings", "");
+            search.grab_focus();
+            search.select_region(0, -1);
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(keys);
     navigate(&window, initial_page, initial_section);
     update_navigation();
 
@@ -939,13 +986,13 @@ fn build_window(
                 }
             }
             let dictionary_tab = |window: &gtk4::Widget| {
-                find_named(window, "dictionary-tabs").and_downcast::<gtk4::Notebook>()
+                find_named(window, "snippets-tab").and_downcast::<gtk4::ToggleButton>()
             };
             if let (Some(old), Some(new)) = (
                 dictionary_tab(window.upcast_ref()),
                 dictionary_tab(fresh.upcast_ref()),
             ) {
-                new.set_current_page(old.current_page());
+                new.set_active(old.is_active());
             }
             fresh.set_default_size(window.width(), window.height());
             fresh.present();

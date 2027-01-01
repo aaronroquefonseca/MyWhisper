@@ -129,9 +129,6 @@ fn main() -> gtk4::glib::ExitCode {
         // focus the existing window instead of building another.
         app.connect_activate(move |app| {
             eprintln!("[app] activate (frontend)");
-            // Temporary update check: once per GUI launch, in the
-            // background; the Home banner surfaces the result.
-            mywhisper::update::check_for_updates();
             if let Some(w) = app.active_window() {
                 w.present();
                 return;

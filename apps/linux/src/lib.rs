@@ -43,7 +43,6 @@ pub mod stt;
 #[path = "../../../shared/textnorm.rs"]
 pub mod textnorm;
 pub mod transcribe;
-pub mod update;
 pub mod viz;
 
 mod private_fs;

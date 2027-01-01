@@ -280,24 +280,10 @@ fn status(overview: &GtkBox, state: &Rc<AppState>) -> (Rc<dyn Fn()>, [GtkBox; 2]
     hotkeys.append(&hk_switch);
     status.append(&hotkeys);
 
-    let update_row = GtkBox::new(Orientation::Horizontal, 8);
-    update_row.set_visible(false);
-    let update_label = Label::new(None);
-    update_label.add_css_class("dim");
-    update_label.set_xalign(0.0);
-    update_label.set_wrap(true);
-    update_label.set_hexpand(true);
-    update_row.append(&update_label);
-    update_row.append(&super::app::update_button());
-    overview.append(&update_row);
     let refresh_banner: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let hk_switch = hk_switch.clone();
         move || {
-            if let Some(v) = crate::update::available_update() {
-                update_label.set_text(&trf("home.update", &[("version", &v)]));
-                update_row.set_visible(true);
-            }
             let settings = state.settings.borrow();
             let enabled = settings.hotkeys.hotkeys_enabled;
             let binding = settings.hotkeys.effective_hotkeys().into_iter().next();
@@ -528,10 +514,11 @@ pub(crate) fn page(state: &Rc<AppState>, view: &HistoryViewState) -> libadwaita:
             } else {
                 Orientation::Horizontal
             };
+            hero.set_spacing(if compact { 8 } else { 16 });
             title_row.set_orientation(direction);
             title_row.set_spacing(if compact { 6 } else { 13 });
             status_row.set_orientation(direction);
-            status_row.set_spacing(if compact { 12 } else { 20 });
+            status_row.set_spacing(if compact { 6 } else { 20 });
             search.set_orientation(direction);
             search.set_spacing(if compact { 8 } else { 18 });
             history.scroller().area.set_width_request(if compact {

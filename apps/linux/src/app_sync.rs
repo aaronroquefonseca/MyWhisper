@@ -850,6 +850,7 @@ pub fn page(state: &Rc<AppState>) -> GtkBox {
         });
     }
     let identity = gtk4::Expander::new(Some(tr("sync.device.title")));
+    identity.set_widget_name("sync-identity");
     identity.add_css_class("settings-expander");
     if let Some(title) = card.first_child() {
         card.remove(&title);

@@ -56,18 +56,30 @@
 window.mywhisper-app { background: @app_bg; color: @app_fg; }
 label { color: @app_fg; }
 headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46px; }
-.sidebar { padding: 6px 0 16px; border: none; }
+.sidebar { padding: 8px 0 16px; border: none; }
+.sidebar.vertical { border-right: 1px solid @app_borders; }
+.wide { font-size: 1.1rem; }
+.wide .sidebar { padding: 8px 16px 16px; }
+.wide .sidebar button { font-size: 1em; padding: 0 18px; }
+.wide .sidebar button.active { background: @app_selection; font-weight: 650; }
+.wordmark { font-weight: 750; font-size: 1.38rem; letter-spacing: -0.035em; }
 .sidebar.horizontal { border-top: 1px solid @app_borders; padding: 4px 8px; }
-.sidebar button { background: transparent; border-color: transparent; border-radius: 12px; padding: 0; min-width: 52px; min-height: 46px; color: @app_muted; font-weight: 500; font-size: 0.85em; }
+.sidebar button { background: transparent; border-color: transparent; border-radius: 12px; padding: 0; min-width: 54px; min-height: 48px; color: @app_muted; font-weight: 500; font-size: 0.85em; }
 .sidebar.horizontal button { min-height: 50px; }
 .sidebar button label { color: @app_muted; }
 .sidebar button:hover { background: @app_button; }
 .sidebar button.active { background: @app_button; color: @app_accent; }
 .sidebar button.active label { color: @app_accent; }
-.sidebar button image { -gtk-icon-size: 20px; }
-.sidebar-brand { margin: 8px 0 20px; }
+.sidebar.vertical button image { -gtk-icon-size: 22px; }
+.sidebar.horizontal button image { -gtk-icon-size: 20px; }
+.sidebar-brand { color: @app_accent; }
+.sidebar.vertical > box:first-child { margin-bottom: 20px; }
 .page { padding: 14px 28px 32px 36px; }
-.compact .page { padding: 4px 20px 24px; }
+.compact .page { padding: 4px 20px 16px; }
+/* Pages that scroll only in part: see SCROLL_GUTTER. */
+.page.part-scrolls { padding-right: 14px; }
+.compact .page.part-scrolls { padding-right: 6px; }
+.compact .settings-group { margin-top: 8px; }
 .page-title, .page-title label { color: @app_fg; font-size: 1.95rem; font-weight: 650; letter-spacing: -0.02em; }
 .compact .page-title, .compact .page-title label { font-size: 1.5rem; }
 /* A key of the keyboard. */
@@ -80,12 +92,19 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .activity { padding: 0 14px 0 36px; }
 .activity-top { padding: 14px 0 6px; }
 .history-search { background: @app_bg; padding: 14px 0 14px; }
-.history-search entry { min-height: 42px; border-radius: 10px; }
+.history-search entry, #settings-search { min-height: 42px; border-radius: 10px; }
 .history-search checkbutton label { color: @app_muted; }
 .compact .activity { padding-left: 20px; }
+.compact .activity-top { padding: 4px 0 0; }
+.compact .activity-top button.text-link { min-height: 28px; }
+.compact .history-search { padding: 8px 0; }
+.compact .history-search entry, .compact #settings-search { min-height: 36px; }
+.compact .history-text { font-size: 1.08em; }
+.compact .history-entry { padding: 8px 14px; }
 .status-dot { min-width: 9px; min-height: 9px; border-radius: 5px; background: @app_muted; }
 .status-dot.ready { background: @app_success; }
-.history-day { padding: 0 0 22px; }
+.history-day { padding: 0 0 18px; }
+.history-day + .history-day { border-top: 1px solid @app_borders; padding-top: 12px; }
 .day-heading { padding: 11px 12px 0 0; }
 .day-name { margin-top: 0.3em; }
 .day-name { font-weight: 650; }
@@ -111,7 +130,7 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 /* Column on the right of Activity and Providers */
 .rail > viewport > * { padding: 22px 28px 28px 10px; }
 .rail-section { margin-bottom: 38px; }
-.rail-title { color: @app_muted; font-weight: 600; }
+.rail-title { color: @app_muted; font-size: 1.04em; font-weight: 650; }
 .rail-text { font-size: 1.45em; line-height: 1.15; letter-spacing: -0.01em; }
 .calendar-month { font-size: 0.86em; }
 .calendar-legend label { font-size: 0.9em; }
@@ -124,10 +143,16 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .calendar:focus-visible .heat.cursor { outline: 2px solid @app_accent; }
 
 /* Providers. The titles are the tabs. */
+/* Its icon lines up with the title below. */
+#page-back { margin: 8px 0 0 28px; padding: 0 10px 0 6px; color: @app_muted; }
+#page-back:hover { color: @app_fg; }
+.compact #page-back { margin: 0 0 0 12px; }
 .provider-header { padding: 14px 28px 0 36px; }
 .compact .provider-header { padding: 4px 20px 0; }
 .provider-page { padding-top: 14px; }
-.provider-tabs button { background: transparent; border: none; padding: 0; min-height: 0; }
+.provider-page .settings-rows > .cleanup-heading { padding-top: 0; min-height: 26px; }
+.provider-tabs button { background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 0 8px; min-height: 0; }
+.provider-tabs button:checked { border-bottom-color: @app_accent; }
 .provider-tabs button label { color: @app_muted; transition: color 120ms; }
 .provider-tabs button:hover label, .provider-tabs button:checked label { color: @app_fg; }
 .compact .provider-tabs button label { font-size: 1.2rem; }
@@ -151,14 +176,16 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .link-buttons popover button label { color: @app_fg; }
 .link-buttons button.destructive-action label { color: @app_danger; }
 
-/* Rows go from side to side, with a line between them. */
-.destinations { background: transparent; border: none; box-shadow: none; border-radius: 0; }
-.destinations row > box.header { margin-left: 0; margin-right: 0; }
-.destinations row { padding: 4px 0; border: none; border-radius: 0; }
-.destinations row:not(:first-child) { border-top: 1px solid @app_borders; }
-.destinations row.activatable:hover { background: transparent; }
-.destinations row.activatable:hover .title { color: @app_accent; }
-.destinations .subtitle { color: @app_muted; opacity: 1; }
+/* Each destination is one large, keyboard-accessible target. */
+.destinations { background: transparent; box-shadow: none; }
+.destinations row { padding: 14px 18px; border-radius: 12px; background: @app_card; }
+.search-results row + row { margin-top: 6px; }
+.destinations row > box.header { margin: 0; }
+.destinations row.activatable:hover { background: @app_button; }
+.destinations .destination-icon { color: @app_accent; -gtk-icon-size: 22px; }
+.destinations .title { font-weight: 600; }
+.destinations .subtitle { font-weight: 400; color: @app_muted; opacity: 1; font-size: 0.94em; }
+.compact .destinations row { padding: 8px 12px; }
 .page-subtitle { color: @app_muted; font-size: 1em; }
 .card { background: transparent; border: none; border-radius: 0; box-shadow: none; }
 .sync-page list > row { padding: 6px 0; }
@@ -219,18 +246,20 @@ dropdown > button { background: @app_button; font-weight: 500; }
 switch { background: @app_switch_off; border: none; }
 switch:checked { background: @app_accent; }
 switch slider { background: @app_card; }
-notebook, notebook > stack, scrolledwindow, viewport { background: transparent; color: @app_fg; }
-notebook { border: none; box-shadow: none; }
-notebook > header { background: transparent; padding: 0; border-bottom: 1px solid @app_borders; }
-notebook > stack { padding: 20px 0 0; }
-notebook tab { color: @app_muted; padding: 10px 2px; margin: 0 22px 0 0; min-width: 0; }
-notebook tab:checked { color: @app_accent; border-bottom: 2px solid @app_accent; }
+scrolledwindow, viewport { background: transparent; color: @app_fg; }
+.dictionary-tabs { border-bottom: 1px solid @app_borders; }
+.dictionary-tabs button { background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 4px 2px; }
+.dictionary-tabs button label { color: @app_muted; }
+.dictionary-tabs button:checked { border-bottom-color: @app_accent; }
+.dictionary-tabs button:hover label, .dictionary-tabs button:checked label { color: @app_fg; }
 list, listview, row { background: transparent; color: @app_fg; }
 popover > contents { background: @app_card; color: @app_fg; border: 1px solid @app_borders; border-radius: 10px; padding: 6px; }
 popover listview row:hover, popover listbox row:hover { background: @app_selection; border-radius: 6px; }
 popover button { border-color: transparent; }
 tooltip { background: @app_fg; color: @app_bg; }
 tooltip label { color: @app_bg; }
+/* At the library's own size, GTK's GPU renderers cut the top off the digits. */
+progressbar > text { font-size: 0.94em; color: @app_muted; opacity: 1; }
 progressbar trough { background: @app_borders; border-radius: 4px; }
 progressbar progress { background: @app_accent; border-radius: 4px; }
 /* Feedback belongs to the active palette. Its close control must not inherit

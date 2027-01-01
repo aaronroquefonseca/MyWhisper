@@ -3320,6 +3320,27 @@ fn cleanup_once(
     None
 }
 
+/// `text` cleaned up by `entry` alone, the way a dictation would be.
+pub fn try_cleanup(
+    entry: &crate::settings::LlmEntry,
+    lm: &crate::settings::LanguageModelSettings,
+    words: &[String],
+    text: &str,
+) -> Result<String, String> {
+    llm_cleanup(entry, lm.local_cpu_only, &cleanup_system(lm, words), text)
+}
+
+/// Like [`try_cleanup`], with the model the service has loaded. `None` when
+/// it has none.
+pub fn try_cleanup_in_service(
+    lm: &crate::settings::LanguageModelSettings,
+    words: &[String],
+    text: &str,
+) -> Option<Result<String, String>> {
+    let user = format!("<transcript>{text}</transcript>");
+    crate::cleaner::ask_service(&cleanup_system(lm, words), &user)
+}
+
 /// One cleanup call against a configured entry. `cpu_only` is for models
 /// on this computer.
 fn llm_cleanup(
