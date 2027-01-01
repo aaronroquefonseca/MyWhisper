@@ -21,7 +21,7 @@ use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,8 @@ const WORK_TIMEOUT: Duration = Duration::from_secs(180);
 const CARD_REST: Duration = Duration::from_secs(600);
 /// Instructions, transcript and answer, in tokens: about 40 minutes of speech.
 const CONTEXT: &str = "16384";
+/// Most words the server guesses at once, in tokens.
+const GUESS: usize = 16;
 const WARMUP: &str = "<transcript>One, two, three.</transcript>";
 pub(crate) const AHEAD_TIMEOUT: Duration = Duration::from_millis(300);
 
@@ -77,6 +79,8 @@ struct Server {
     _alive: Option<ChildStdin>,
     client: reqwest::blocking::Client,
     socket: PathBuf,
+    /// How far [`Cleaner::practise`] got.
+    practised: AtomicUsize,
 }
 
 enum Fault {
@@ -117,7 +121,7 @@ impl Server {
             // The transcript is the draft of the answer.
             .args(["--spec-type", "ngram-simple"])
             .args(["--spec-ngram-simple-size-n", "2"])
-            .args(["--spec-ngram-simple-size-m", "16"])
+            .args(["--spec-ngram-simple-size-m", &GUESS.to_string()])
             // Errors only: the rest could quote a transcript.
             .args(["-lv", "1"]);
         if cpu_only {
@@ -135,6 +139,7 @@ impl Server {
             child: Mutex::new(child),
             client,
             socket,
+            practised: AtomicUsize::new(0),
         })
     }
 
@@ -178,6 +183,20 @@ impl Server {
         }
     }
 
+    /// Make the server guess exactly `size` tokens at once: that is how far
+    /// back a pattern of this length repeats. Any tokens do.
+    fn guess(&self, size: usize) -> Result<serde_json::Value, Fault> {
+        let pattern = (5000..5000 + size).cycle().take((6 * size).max(24));
+        let body = serde_json::json!({
+            "prompt": pattern.collect::<Vec<_>>(),
+            "n_predict": 2 * size + 20,
+            "temperature": 0,
+            "ignore_eos": true,
+            "cache_prompt": false,
+        });
+        post(&self.client, "/completion", &body, WORK_TIMEOUT)
+    }
+
     fn ask(&self, system: &str, user: &str, limit: usize) -> Result<serde_json::Value, Fault> {
         ask(&self.client, system, user, limit, WORK_TIMEOUT)
     }
@@ -209,10 +228,19 @@ fn ask(
         "cache_prompt": true,
         "max_tokens": limit,
     });
+    post(client, "/v1/chat/completions", &body, timeout)
+}
+
+fn post(
+    client: &reqwest::blocking::Client,
+    path: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, Fault> {
     let lost =
         |e: reqwest::Error| Fault::Lost(if e.is_timeout() { STUCK } else { CLOSED }.to_string());
     let answer = client
-        .post("http://cleanup/v1/chat/completions")
+        .post(format!("http://cleanup{path}"))
         .timeout(timeout)
         .header("Content-Type", "application/json")
         .body(body.to_string())
@@ -425,6 +453,44 @@ impl Cleaner {
         if let Some(spec) = wanted {
             // It reports its own errors.
             let _ = self.running(spec, ticket, system, false);
+        }
+    }
+
+    /// A graphics card compiles a program for each number of tokens it works
+    /// on at once, when that number first comes up. That takes up to 10 s, so
+    /// it is done here while nobody waits. One size at a time: a transcript
+    /// goes first, and the rest follows on the next call.
+    pub fn practise(&self, system: &str, busy: impl Fn() -> bool) {
+        loop {
+            let Ok(_work) = self.work.try_lock() else {
+                return;
+            };
+            let server = {
+                let state = lock(&self.state);
+                let on_card = state.spec.as_ref().is_some_and(|spec| !spec.cpu_only);
+                if busy() || state.phase != Phase::Ready || state.fell_back || !on_card {
+                    return;
+                }
+                state.server.clone()
+            };
+            let Some(server) = server else {
+                return;
+            };
+            let size = server.practised.load(Ordering::SeqCst) + 1;
+            if size > GUESS + 1 {
+                return;
+            }
+            server.practised.store(size, Ordering::SeqCst);
+            let done = if size <= GUESS {
+                server.guess(size)
+            } else {
+                // It has to have the instructions at hand again.
+                server.ask(system, WARMUP, 1)
+            };
+            // The next transcript, or `tidy`, deals with a server that is gone.
+            if done.is_err() {
+                return;
+            }
         }
     }
 
