@@ -22,7 +22,6 @@ const OUT_OF_MEMORY: Status = 7;
 const DEVICE_FAILED: Status = 8;
 
 const LOG_ERROR: c_int = 3;
-const STREAM_SLOT: c_int = 1;
 
 #[repr(C)]
 struct RunParams {
@@ -61,42 +60,6 @@ struct Capabilities {
 }
 
 #[repr(C)]
-struct StreamParams {
-    struct_size: u64,
-    family: *const c_void,
-    commit_policy: c_int,
-    stable_prefix_agreement_n: u32,
-}
-
-#[repr(C)]
-struct Extension {
-    size: u64,
-    kind: u32,
-}
-
-/// `transcribe_parakeet_buffered_stream_ext`: how much sound Parakeet
-/// Unified takes at once, and how much it hears ahead.
-#[repr(C)]
-struct Buffered {
-    ext: Extension,
-    left_ms: i32,
-    chunk_ms: i32,
-    right_ms: i32,
-}
-
-/// Its text comes 1.1 s after the words instead of 2.1 s, and the published
-/// error rates are the same (1.40 and 1.44 %).
-static BUFFERED: Buffered = Buffered {
-    ext: Extension {
-        size: size_of::<Buffered>() as u64,
-        kind: 0x5342_4B50,
-    },
-    left_ms: -1,
-    chunk_ms: 560,
-    right_ms: 560,
-};
-
-#[repr(C)]
 struct StreamText {
     struct_size: u64,
     full_text: *const c_char,
@@ -109,12 +72,10 @@ struct StreamText {
 }
 
 /// `transcribe_abi_struct` ids of the structs above.
-const LAYOUTS: [(c_int, usize, &str); 5] = [
+const LAYOUTS: [(c_int, usize, &str); 3] = [
     (2, size_of::<RunParams>(), "run params"),
-    (3, size_of::<StreamParams>(), "stream params"),
     (4, size_of::<Capabilities>(), "capabilities"),
     (10, size_of::<StreamText>(), "stream text"),
-    (12, size_of::<Extension>(), "extension"),
 ];
 
 type LogCallback = extern "C" fn(c_int, *const c_char, *mut c_void);
@@ -161,9 +122,7 @@ api! {
     run_params_init: fn(*mut RunParams);
     run: fn(*mut c_void, *const f32, c_int, *const RunParams) -> Status;
     full_text: fn(*const c_void) -> *const c_char;
-    model_accepts_ext_kind: fn(*const c_void, c_int, u32) -> bool;
-    stream_params_init: fn(*mut StreamParams);
-    stream_begin: fn(*mut c_void, *const RunParams, *const StreamParams) -> Status;
+    stream_begin: fn(*mut c_void, *const RunParams, *const c_void) -> Status;
     stream_feed: fn(*mut c_void, *const f32, c_int, *mut c_void) -> Status;
     stream_finalize: fn(*mut c_void, *mut c_void) -> Status;
     stream_text_init: fn(*mut StreamText);
@@ -398,17 +357,9 @@ impl Session for LibrarySession {
     fn begin(&mut self, language: &str) -> Result<(), String> {
         let api = &self.library.api;
         let status = self.library.with_params(language, &[], |params| {
-            // SAFETY: a live model and session, and a struct filled by its own
-            // init. The library copies what it needs of the params.
-            unsafe {
-                let mut stream = std::mem::zeroed::<StreamParams>();
-                (api.stream_params_init)(&mut stream);
-                let model = self.library.model;
-                if (api.model_accepts_ext_kind)(model, STREAM_SLOT, BUFFERED.ext.kind) {
-                    stream.family = (&raw const BUFFERED).cast();
-                }
-                (api.stream_begin)(self.session, params, &stream)
-            }
+            // SAFETY: a live session; the library copies the params. A null
+            // stream config means the model's defaults.
+            unsafe { (api.stream_begin)(self.session, params, std::ptr::null()) }
         });
         check_device(api, status);
         check(api, "start the stream", status)

@@ -278,7 +278,8 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
             ),
         ],
         archive: None,
-        streaming: true,
+        // It can, but then it leaves out the last full stop.
+        streaming: false,
         recommended: false,
     },
     ModelEntry {
