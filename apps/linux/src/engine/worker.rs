@@ -21,7 +21,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::lock;
-use crate::speculative::Segment;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Request {
@@ -61,11 +60,10 @@ pub(super) enum Reply {
     Hung,
 }
 
-/// A transcript, and its parts when the model reports times.
+/// A transcript.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Text {
     pub text: String,
-    pub segments: Vec<Segment>,
     /// The model gave up before the end of the audio.
     pub cut: bool,
 }

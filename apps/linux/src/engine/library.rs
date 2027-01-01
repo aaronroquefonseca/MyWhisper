@@ -10,7 +10,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use super::worker::{Model, Session, Text};
-use crate::speculative::Segment;
 
 type Status = c_int;
 const OK: Status = 0;
@@ -23,6 +22,7 @@ const OUT_OF_MEMORY: Status = 7;
 const DEVICE_FAILED: Status = 8;
 
 const LOG_ERROR: c_int = 3;
+const STREAM_SLOT: c_int = 1;
 
 #[repr(C)]
 struct RunParams {
@@ -61,17 +61,40 @@ struct Capabilities {
 }
 
 #[repr(C)]
-struct SegmentRow {
+struct StreamParams {
     struct_size: u64,
-    t0_ms: i64,
-    t1_ms: i64,
-    first_word: c_int,
-    n_words: c_int,
-    first_token: c_int,
-    n_tokens: c_int,
-    text: *const c_char,
-    speaker_id: i32,
+    family: *const c_void,
+    commit_policy: c_int,
+    stable_prefix_agreement_n: u32,
 }
+
+#[repr(C)]
+struct Extension {
+    size: u64,
+    kind: u32,
+}
+
+/// `transcribe_parakeet_buffered_stream_ext`: how much sound Parakeet
+/// Unified takes at once, and how much it hears ahead.
+#[repr(C)]
+struct Buffered {
+    ext: Extension,
+    left_ms: i32,
+    chunk_ms: i32,
+    right_ms: i32,
+}
+
+/// Its text comes 1.1 s after the words instead of 2.1 s, and the published
+/// error rates are the same (1.40 and 1.44 %).
+static BUFFERED: Buffered = Buffered {
+    ext: Extension {
+        size: size_of::<Buffered>() as u64,
+        kind: 0x5342_4B50,
+    },
+    left_ms: -1,
+    chunk_ms: 560,
+    right_ms: 560,
+};
 
 #[repr(C)]
 struct StreamText {
@@ -86,11 +109,12 @@ struct StreamText {
 }
 
 /// `transcribe_abi_struct` ids of the structs above.
-const LAYOUTS: [(c_int, usize, &str); 4] = [
+const LAYOUTS: [(c_int, usize, &str); 5] = [
     (2, size_of::<RunParams>(), "run params"),
+    (3, size_of::<StreamParams>(), "stream params"),
     (4, size_of::<Capabilities>(), "capabilities"),
-    (6, size_of::<SegmentRow>(), "segment"),
     (10, size_of::<StreamText>(), "stream text"),
+    (12, size_of::<Extension>(), "extension"),
 ];
 
 type LogCallback = extern "C" fn(c_int, *const c_char, *mut c_void);
@@ -137,10 +161,9 @@ api! {
     run_params_init: fn(*mut RunParams);
     run: fn(*mut c_void, *const f32, c_int, *const RunParams) -> Status;
     full_text: fn(*const c_void) -> *const c_char;
-    n_segments: fn(*const c_void) -> c_int;
-    segment_init: fn(*mut SegmentRow);
-    get_segment: fn(*const c_void, c_int, *mut SegmentRow) -> Status;
-    stream_begin: fn(*mut c_void, *const RunParams, *const c_void) -> Status;
+    model_accepts_ext_kind: fn(*const c_void, c_int, u32) -> bool;
+    stream_params_init: fn(*mut StreamParams);
+    stream_begin: fn(*mut c_void, *const RunParams, *const StreamParams) -> Status;
     stream_feed: fn(*mut c_void, *const f32, c_int, *mut c_void) -> Status;
     stream_finalize: fn(*mut c_void, *mut c_void) -> Status;
     stream_text_init: fn(*mut StreamText);
@@ -367,39 +390,25 @@ impl Session for LibrarySession {
         if !cut {
             check(api, "transcribe", status)?;
         }
-        // SAFETY: the session holds the result of the run above; rows are
-        // filled by their own init and copied before the next call.
-        unsafe {
-            let text = owned((api.full_text)(self.session));
-            let mut segments = Vec::new();
-            for i in 0..(api.n_segments)(self.session) {
-                let mut row = std::mem::zeroed::<SegmentRow>();
-                (api.segment_init)(&mut row);
-                if (api.get_segment)(self.session, i, &mut row) == OK {
-                    segments.push(Segment {
-                        text: owned(row.text)
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                        end: row.t1_ms.max(0) as usize
-                            * (crate::audio::ENGINE_RATE as usize / 1000),
-                    });
-                }
-            }
-            Ok(Text {
-                text,
-                segments,
-                cut,
-            })
-        }
+        // SAFETY: the session holds the result of the run above.
+        let text = unsafe { owned((api.full_text)(self.session)) };
+        Ok(Text { text, cut })
     }
 
     fn begin(&mut self, language: &str) -> Result<(), String> {
         let api = &self.library.api;
         let status = self.library.with_params(language, &[], |params| {
-            // SAFETY: a live session; the library copies the params. A null
-            // stream config means the model's defaults.
-            unsafe { (api.stream_begin)(self.session, params, std::ptr::null()) }
+            // SAFETY: a live model and session, and a struct filled by its own
+            // init. The library copies what it needs of the params.
+            unsafe {
+                let mut stream = std::mem::zeroed::<StreamParams>();
+                (api.stream_params_init)(&mut stream);
+                let model = self.library.model;
+                if (api.model_accepts_ext_kind)(model, STREAM_SLOT, BUFFERED.ext.kind) {
+                    stream.family = (&raw const BUFFERED).cast();
+                }
+                (api.stream_begin)(self.session, params, &stream)
+            }
         });
         check_device(api, status);
         check(api, "start the stream", status)

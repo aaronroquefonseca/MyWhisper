@@ -8,8 +8,8 @@
 //! Routing:
 //!
 //! - Local models → our speech engine ([`crate::engine`]), a process of
-//!   ours without a port. Models that can stream write during the hold;
-//!   the others decode after release.
+//!   ours without a port, which works while somebody speaks
+//!   ([`crate::live`]).
 //! - Local / Whistle → the `needle` program, once per utterance.
 //! - Self-hosted `ws://` → a sherpa-protocol server the user runs
 //!   (binary float32-LE chunks; the client ends with text `"Done"`, the
@@ -21,6 +21,7 @@
 //! - Cloud Deepgram → `POST {base}/v1/listen` (pre-recorded REST).
 //! - Cloud Gemini → `generateContent` with inline WAV (REST).
 
+use std::borrow::Cow;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -34,6 +35,7 @@ use tempfile::TempPath;
 
 use crate::audio::{self, ENGINE_RATE, MIN_SAMPLES_16K, Recorder, Resampler, wav_bytes_16k};
 use crate::engine::{self, engine};
+use crate::live::Live;
 use crate::settings::{LocalSttProvider, SttSettings};
 use crate::stt;
 
@@ -412,20 +414,22 @@ pub fn shared_live(
     settings: impl Fn() -> Result<SttSettings, String> + 'static,
     data_dir: PathBuf,
     wish: crate::share::Wish,
-) -> Result<crate::live::Live, String> {
-    use crate::live::Live;
+) -> Result<Live, String> {
     let ticket = engine().ticket();
     let plan = move || shared_plan(&settings()?, &data_dir, wish.language.as_deref());
     let (model, spec, lang) = plan()?;
-    if model.streaming {
+    if streams(model, &wish.words) {
         return Ok(Live::Stream(engine().stream(&spec, ticket, &lang)?));
     }
-    Ok(Live::repeat(Box::new(move |audio| {
-        // The model may have been changed since. Only one is loaded, so
-        // staying with the old one would load both in turns.
-        let (model, spec, lang) = plan()?;
-        local_transcribe(model, &spec, &lang, audio, &wish.words, ticket)
-    })))
+    Ok(Live::repeat(
+        true,
+        Box::new(move |audio| {
+            // The model may have been changed since. Only one is loaded, so
+            // staying with the old one would load both in turns.
+            let (model, spec, lang) = plan()?;
+            local_transcribe(model, &spec, &lang, audio, &wish.words, ticket)
+        }),
+    ))
 }
 
 // ------------------------------------------------------- health
@@ -673,7 +677,7 @@ fn is_loopback_url(url: &str) -> bool {
 fn load_hint_words(data_dir: &Path) -> Vec<String> {
     crate::store::Store::open(&data_dir.join("state.db"))
         .ok()
-        .map(|store| store.load_words().unwrap_or_default())
+        .map(|store| dictionary_hints(&store))
         .unwrap_or_default()
 }
 
@@ -1766,115 +1770,6 @@ pub fn has_live() -> bool {
     live().lock().map(|g| g.is_some()).unwrap_or(false)
 }
 
-/// Speculative-streaming session (whisper only): background passes
-/// while held, internal agreement, tail finalized on release.
-struct SpecHandle {
-    /// Explicit release finalizes the tail. Dropping the sender aborts
-    /// speculative work when a capture is cancelled or abandoned.
-    release: mpsc::Sender<()>,
-    /// Final confirmed agreement and the full settled 16k buffer.
-    done_rx: mpsc::Receiver<SpecDone>,
-}
-
-type SpecDone = (crate::speculative::Agreement, Vec<f32>);
-
-/// First audio before the first speculative pass (1.5 s @ 16 kHz).
-const SPEC_FIRST_PASS: usize = 24_000;
-/// Trailing audio never committed (2 s): hypotheses need it for context.
-const SPEC_UNSTABLE_AUDIO: usize = 32_000;
-
-/// Background speculative loop. Snapshots (never drains) so the
-/// recorder stays whole for fallback; single inference at a time by
-/// construction (next pass only after the previous lands).
-struct SpecConfig {
-    update_secs: f32,
-    overlap: usize,
-    engine: engine::Spec,
-    engine_ticket: u64,
-    lang: String,
-}
-
-fn run_spec(
-    rec: Arc<Mutex<Recorder>>,
-    release: mpsc::Receiver<()>,
-    data_dir: PathBuf,
-    config: SpecConfig,
-    tx: mpsc::Sender<SpecDone>,
-    settled: Arc<AtomicBool>,
-) {
-    let SpecConfig {
-        update_secs,
-        overlap,
-        engine: spec,
-        engine_ticket,
-        lang,
-    } = config;
-    let mut words = None;
-    let mut resampler: Option<(u32, Resampler)> = None;
-    let mut append_pending =
-        |consumed: &mut usize, buffer: &mut Vec<f32>| -> Result<bool, String> {
-            let (chunk, rate) = pending_audio(&rec, *consumed)?;
-            if chunk.is_empty() || rate == 0 {
-                return Ok(false);
-            }
-            if resampler.as_ref().map(|(r, _)| *r) != Some(rate) {
-                resampler = Some((rate, Resampler::new(rate)));
-            }
-            buffer.extend(resampler.as_mut().unwrap().1.process(&chunk));
-            *consumed += chunk.len();
-            Ok(true)
-        };
-    let mut buffer: Vec<f32> = Vec::new();
-    let mut consumed = 0usize;
-    let mut agreement = crate::speculative::Agreement::default();
-    let tick = Duration::from_secs_f32(update_secs.max(0.5));
-    loop {
-        match release.recv_timeout(tick) {
-            Ok(()) => break,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        match append_pending(&mut consumed, &mut buffer) {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(_) => return,
-        }
-        if buffer.len() < SPEC_FIRST_PASS {
-            continue;
-        }
-        let start = agreement.window_start(overlap);
-        let window = &buffer[start..];
-        let words = words.get_or_insert_with(|| {
-            capped_words(
-                &load_hint_words(&data_dir),
-                crate::textnorm::WHISPER_PROMPT_CHARS,
-            )
-        });
-        match release.try_recv() {
-            Ok(()) => break,
-            Err(mpsc::TryRecvError::Disconnected) => return,
-            Err(mpsc::TryRecvError::Empty) => {}
-        }
-        match engine().transcribe(&spec, engine_ticket, window, &lang, words) {
-            Ok(hyp) => {
-                let before = agreement.audio;
-                agreement.observe(start, window.len(), hyp.segments, SPEC_UNSTABLE_AUDIO);
-                if agreement.audio > before {
-                    eprintln!("[stt] spec advanced its committed prefix");
-                }
-            }
-            Err(e) => eprintln!("[stt] spec pass: {e}"),
-        }
-    }
-    // Settled audio only (see wait_settled): the tail decode covers
-    // the utterance exactly up to release.
-    wait_settled(&settled);
-    if append_pending(&mut consumed, &mut buffer).is_err() {
-        return;
-    }
-    let _ = tx.send((agreement, buffer));
-}
-
 struct CaptureResetCheck {
     store: Mutex<crate::store::Store>,
     stamp: Option<String>,
@@ -1900,8 +1795,7 @@ struct LiveUtterance {
     /// Cancel (Escape): pump aborts without finishing (no Done, no
     /// final read); the discard worker below owns the outcome.
     cancel: Arc<AtomicBool>,
-    spec: Option<SpecHandle>,
-    /// Streaming engines: pump thread exit + final text channel.
+    /// Engines that hear the recording as it is made: pump thread exit + final text channel.
     result_rx: Option<mpsc::Receiver<Result<String, String>>>,
     /// Duplicate of the online pump's socket, so discard can interrupt
     /// a send or read without waiting for the pump to see its flag.
@@ -1922,12 +1816,9 @@ struct LiveUtterance {
     /// Privacy snapshot at press: completed utterances persist a
     /// 16 kHz WAV ({uuid}.wav) into the audio vault when on.
     keep_audio: bool,
-    /// Overlap (16 kHz samples) for the speculative tail window.
-    /// Zero when speculative passes are off.
-    spec_overlap: usize,
     /// Release settle flag: the tail thread sets it once the
     /// recorder holds exactly the utterance up to release (flushed
-    /// + truncated + disarmed). Pumps/spec snapshot only after it.
+    /// + truncated + disarmed). Pumps snapshot only after it.
     settled: Arc<AtomicBool>,
     /// Extra listening past release (ms, 0 = disabled): shifts the
     /// release cut later. Flush/truncate key off the shifted cut.
@@ -2144,11 +2035,9 @@ pub fn begin_utterance_for(
         );
     }
     let data_dir = data_dir.to_path_buf();
-    // Load the model while the user speaks. A stream does it by itself, and
-    // a saturated pool only skips the head start: release loads it too.
-    if let Plan::Local { spec, .. } = &plan
-        && !plan.streaming()
-    {
+    // Load the model while the user speaks. A saturated pool only skips the
+    // head start.
+    if let Plan::Local { spec, .. } = &plan {
         let spec = spec.clone();
         if let Err(e) = crate::runtime::submit("stt-warmup", move || {
             if let Err(e) = engine().head_start(&spec, ticket.engine) {
@@ -2172,49 +2061,6 @@ pub fn begin_utterance_for(
     }
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = Arc::new(AtomicBool::new(false));
-    // Speculative passes: whisper plans only, opt-in. Everything else
-    // either streams natively or decodes after release.
-    let spec: Option<SpecHandle> = if let Plan::Local { model, spec, lang } = &plan
-        && model.kind == stt::ModelKind::Whisper
-        && stt.spec_enabled
-    {
-        let (tx, rx) = mpsc::channel();
-        let (release, release_rx) = mpsc::channel();
-        let rec = recorder.clone();
-        let data = data_dir.clone();
-        let update = stt.spec_update_secs.clamp(0.5, 10.0);
-        let overlap = (stt.spec_overlap_secs.clamp(0.0, 5.0) * 16_000.0) as usize;
-        let (spec, lang) = (spec.clone(), lang.clone());
-        let spec_settled = settled.clone();
-        if let Err(e) = crate::runtime::submit("stt-spec", move || {
-            run_spec(
-                rec,
-                release_rx,
-                data,
-                SpecConfig {
-                    update_secs: update,
-                    overlap,
-                    engine: spec,
-                    engine_ticket: ticket.engine,
-                    lang,
-                },
-                tx,
-                spec_settled,
-            );
-        }) {
-            eprintln!("[stt] press: {e}");
-            None
-        } else {
-            eprintln!("[stt] speculative passes on (every {update:.1}s)");
-            Some(SpecHandle {
-                release,
-                done_rx: rx,
-            })
-        }
-    } else {
-        None
-    };
-    let speculative = spec.is_some();
     // Publish the capture BEFORE any stream setup (WS handshake, Whistle
     // spawn): a release during a slow setup must still finalize the
     // recording (one-shot + fallback chain), never discard it.
@@ -2241,7 +2087,6 @@ pub fn begin_utterance_for(
             recorder: recorder.clone(),
             stop: stop.clone(),
             cancel: cancel.clone(),
-            spec,
             result_rx: None,
             online_abort: None,
             whistle_rx: None,
@@ -2252,7 +2097,6 @@ pub fn begin_utterance_for(
             vad_enabled: stt.vad_enabled,
             vad_gate: stt.vad_threshold,
             keep_audio,
-            spec_overlap: (stt.spec_overlap_secs.clamp(0.0, 5.0) * 16_000.0) as usize,
             settled: settled.clone(),
             release_delay_ms,
         });
@@ -2274,7 +2118,8 @@ pub fn begin_utterance_for(
         } else {
             ("stt-pump", &mut sess.result_rx)
         };
-        if let Err(e) = crate::runtime::submit(name, start) {
+        // Not on the pool: it lasts as long as the recording.
+        if let Err(e) = crate::runtime::spawn_dedicated(name, start) {
             eprintln!("[stt] press: {e}");
             return false;
         }
@@ -2289,35 +2134,38 @@ pub fn begin_utterance_for(
         settled: settled.clone(),
         reset,
     };
-    if let Plan::Local { model, spec, lang } = &stream_plan
-        && model.streaming
-    {
-        let (spec, lang) = (spec.clone(), lang.clone());
-        let preview = stt.live_preview;
-        let (tx, rx) = mpsc::channel();
-        attach(
-            rx,
-            Box::new(move || {
-                let _ = tx.send(pump_engine(&spec, ticket.engine, &lang, preview, &tap));
-            }),
-            None,
-            false,
-        );
-    } else if let Plan::Local { model, spec, lang } = &stream_plan
-        && stt.live_preview
-        && !speculative
-    {
+    if let Plan::Local { model, spec, lang } = &stream_plan {
         let model: &'static stt::ModelEntry = model;
         let (spec, lang) = (spec.clone(), lang.clone());
-        let words = load_hint_words(&data_dir);
-        let look = move |audio: &[f32]| {
-            local_transcribe(model, &spec, &lang, audio, &words, ticket.engine)
+        let (preview, vad_gate) = (
+            stt.live_preview,
+            stt.vad_enabled.then_some(stt.vad_threshold),
+        );
+        let data_dir = data_dir.clone();
+        let (tx, rx) = mpsc::channel();
+        let hear = move || {
+            let words = load_hint_words(&data_dir);
+            let live = if streams(model, &words) {
+                engine()
+                    .stream(&spec, ticket.engine, &lang)
+                    .map(Live::Stream)
+            } else {
+                let parts = move |audio: &[f32]| {
+                    let heard = match vad_gate.map(|gate| audio::apply_vad(audio, gate)) {
+                        Some(audio::VadResult::Silence) => return Ok(String::new()),
+                        Some(audio::VadResult::Speech(heard)) => Cow::Owned(heard),
+                        None => Cow::Borrowed(audio),
+                    };
+                    if heard.len() < MIN_SAMPLES_16K {
+                        return Ok(String::new());
+                    }
+                    local_transcribe(model, &spec, &lang, &heard, &words, ticket.engine)
+                };
+                Ok(Live::repeat(preview, one_at_a_time(parts, &tap)))
+            };
+            let _ = tx.send(live.and_then(|live| pump_local(live, preview, &tap)));
         };
-        // Not on the pool: it lasts as long as the recording.
-        let preview = move || preview_only(look, &tap);
-        if let Err(e) = crate::runtime::spawn_dedicated("stt-preview", preview) {
-            eprintln!("[stt] press: {e}");
-        }
+        attach(rx, Box::new(hear), None, false);
     } else if let Plan::SelfHostedWs { url, key } = &stream_plan {
         let open = OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT);
         match open.and_then(|session| {
@@ -2414,63 +2262,47 @@ impl Tap {
     }
 }
 
-/// Live transcript from our engine. Loads the model first when needed;
-/// the recording goes on meanwhile and is caught up afterwards.
-fn pump_engine(
-    spec: &engine::Spec,
-    engine_ticket: u64,
-    lang: &str,
-    preview: bool,
+/// Whether the model takes the sound as it comes. That way it can't be told
+/// dictionary words.
+fn streams(model: &stt::ModelEntry, words: &[String]) -> bool {
+    model.streaming && model_words(model, words).is_empty()
+}
+
+/// Recordings that were cancelled wait here with their last look, not in
+/// the engine before the text of a newer one.
+fn one_at_a_time(
+    transcribe: impl Fn(&[f32]) -> Result<String, String> + 'static,
     tap: &Tap,
-) -> Result<String, String> {
-    let mut stream = engine().stream(spec, engine_ticket, lang)?;
+) -> crate::live::Transcribe {
+    static ONE: Mutex<()> = Mutex::new(());
+    let (cancel, reset) = (tap.cancel.clone(), tap.reset.clone());
+    Box::new(move |audio| {
+        let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+        if cancel.load(Ordering::Relaxed) || !reset.current() {
+            return Err("cancelled".into());
+        }
+        transcribe(audio)
+    })
+}
+
+/// The text of a recording from our engine, mostly done when it ends.
+fn pump_local(mut live: Live, preview: bool, tap: &Tap) -> Result<String, String> {
+    let released = || tap.stop.load(Ordering::Relaxed);
     pump(tap, |chunk| {
         if !tap.wanted() {
             return Err("cancelled".into());
         }
-        let text = stream.feed(chunk)?;
-        if preview && !text.is_empty() {
+        // The final text of the recording before goes first.
+        let behind =
+            chunk.len() > ENGINE_RATE as usize || released() || BUSY.load(Ordering::SeqCst);
+        let text = live.hear(chunk, behind)?;
+        // It may have been released while the model was busy.
+        if let Some(text) = text.filter(|text| preview && !text.is_empty() && !released()) {
             set_live_text(text);
         }
         Ok(())
     })?;
-    stream.finish()
-}
-
-/// Live words for a model that can't stream: it transcribes the open end of
-/// the recording again and again. The final text doesn't come from here, so
-/// it is the same as without the preview.
-fn preview_only(look: impl Fn(&[f32]) -> Result<String, String> + 'static, tap: &Tap) {
-    /// Recordings that were cancelled wait here with their last look, not in
-    /// the engine before the text of a newer one.
-    static ONE: Mutex<()> = Mutex::new(());
-    let (stop, cancel) = (tap.stop.clone(), tap.cancel.clone());
-    let failed = std::rc::Rc::new(std::cell::Cell::new(false));
-    let failing = failed.clone();
-    let listening =
-        move || !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) && !failed.get();
-    let still = listening.clone();
-    let mut looks = crate::live::Live::repeat(Box::new(move |audio| {
-        let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
-        if !still() {
-            return Err("released".into());
-        }
-        // One failure is enough: each try could load the model again.
-        look(audio).inspect_err(|_| failing.set(true))
-    }));
-    let _ = pump(tap, |chunk| {
-        if !listening() || !tap.reset.current() {
-            return Err("released".into());
-        }
-        // The final text of the recording before goes first.
-        let behind = chunk.len() > ENGINE_RATE as usize || BUSY.load(Ordering::SeqCst);
-        let text = looks.hear(chunk, behind)?;
-        // It may have been released while the model was busy.
-        if let Some(text) = text.filter(|text| !text.is_empty() && listening()) {
-            set_live_text(text);
-        }
-        Ok(())
-    });
+    live.finish()
 }
 
 fn pump_online(mut session: OnlineSession, tap: &Tap) -> Result<String, String> {
@@ -2516,7 +2348,13 @@ fn pump(tap: &Tap, mut send: impl FnMut(&[f32]) -> Result<(), String>) -> Result
             .map(|r| (r.len().saturating_sub(consumed) as f64) / f64::from(r.rate().max(1)))
             .unwrap_or(0.0);
         if behind_secs <= 1.0 {
-            std::thread::sleep(Duration::from_millis(200));
+            // Short naps: the end must not wait for a long one.
+            for _ in 0..20 {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         feed(&mut consumed)?;
     }
@@ -2673,9 +2511,7 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
         let od = on_done.clone();
         let captured = recorder.clone();
         if let Err(e) = crate::runtime::submit("stt-worker", move || {
-            let words = crate::store::Store::open(&sess.data_dir.join("state.db"))
-                .map(|store| dictionary_hints(&store))
-                .unwrap_or_default();
+            let words = load_hint_words(&sess.data_dir);
             let reset = sess.reset.clone();
             let out = finish_session(sess, &words);
             let _turn = delivery_turn(&BUSY, &DELIVERY);
@@ -2889,11 +2725,10 @@ fn finish_session(
         sess.cancel.store(true, Ordering::Relaxed);
         return Err(CAPTURE_LIMIT_REACHED.to_string());
     }
-    if let Some(spec) = &sess.spec {
-        let _ = spec.release.send(());
-    }
     let secs = sess.started.elapsed().as_secs_f64();
     eprintln!("[stt] release: transcribing ({secs:.1}s window)");
+    let released = Instant::now();
+    let silent_mic = sess.recorder.lock().is_ok_and(|r| r.is_empty());
     if let Some(rx) = &sess.result_rx {
         // The pump owns the tail. The settled recorder still holds
         // the original capture if the user opted into audio retention.
@@ -2902,11 +2737,13 @@ fn finish_session(
             return Ok(None);
         }
         match result.map_err(|_| "online pump died".to_string())? {
+            // Without any sound the microphone failed, which is told below.
+            Ok(text) if text.is_empty() && silent_mic => {}
             Ok(text) => {
-                let text = with_dictionary(&sess, words).unwrap_or(text);
-                if !sess.reset.current() {
-                    return Ok(None);
-                }
+                eprintln!(
+                    "[stt] release: text after {:.2}s",
+                    released.elapsed().as_secs_f64()
+                );
                 return Ok(empty_to_none(text).map(|t| (t, secs, sess.retained_stream_wav())));
             }
             Err(e) if e == "cancelled" => return Ok(None),
@@ -2932,70 +2769,6 @@ fn finish_session(
             Err(e) => {
                 eprintln!("[stt] whistle stream failed ({e}); file fallback");
             }
-        }
-    }
-    // Speculative path: the spec thread owns a resampled buffer and
-    // internal agreement; finalize only the unconfirmed tail. Joined
-    // BEFORE the recorder drains so it can read all remaining settled
-    // samples. Any failure or empty result falls through to
-    // the full recording + fallback chain.
-    if let Some(spec) = sess.spec {
-        let result = spec.done_rx.recv();
-        if !sess.reset.current() {
-            return Ok(None);
-        }
-        match result {
-            Ok((agreement, buf)) => {
-                eprintln!(
-                    "[stt] release: spec agreed on {} words, tail from {:.1}s",
-                    agreement.text.split_whitespace().count(),
-                    agreement.audio as f64 / 16_000.0
-                );
-                let start = agreement.window_start(sess.spec_overlap).min(buf.len());
-                let tail = &buf[start..];
-                if tail.len() < MIN_SAMPLES_16K / 2 {
-                    // Nothing (much) left: committed text is the answer.
-                    if !agreement.text.trim().is_empty() {
-                        return Ok(empty_to_none(agreement.text)
-                            .map(|t| (t, secs, wav_of(&buf, sess.keep_audio))));
-                    }
-                    eprintln!("[stt] spec produced no text; full recording");
-                } else {
-                    let t0 = Instant::now();
-                    if !sess.reset.current() {
-                        return Ok(None);
-                    }
-                    let result = match &sess.plan {
-                        Plan::Local { model, spec, lang } => engine().transcribe(
-                            spec,
-                            sess.engine_ticket,
-                            tail,
-                            lang,
-                            &model_words(model, words),
-                        ),
-                        _ => Err("not a local model".to_string()),
-                    };
-                    if !sess.reset.current() {
-                        return Ok(None);
-                    }
-                    match result {
-                        Ok(tail) => {
-                            let merged = agreement.append(start, &tail.segments);
-                            eprintln!(
-                                "[stt] release: tail decode took {:.1}s",
-                                t0.elapsed().as_secs_f64()
-                            );
-                            if !merged.trim().is_empty() {
-                                return Ok(empty_to_none(merged)
-                                    .map(|t| (t, secs, wav_of(&buf, sess.keep_audio))));
-                            }
-                            eprintln!("[stt] spec produced no text; full recording");
-                        }
-                        Err(e) => eprintln!("[stt] spec tail failed ({e}); full recording"),
-                    }
-                }
-            }
-            Err(_) => eprintln!("[stt] spec thread died; full recording"),
         }
     }
     // A copy: if every engine fails, the worker keeps the original for a retry.
@@ -3073,31 +2846,6 @@ fn finish_session(
         return Err(format!("{ENGINES_NOT_READY}; last: {last_err}"));
     }
     Err(format!("all STT options failed; last: {last_err}"))
-}
-
-/// Live transcripts ignore the dictionary, so a short recording gets a
-/// second pass that uses it. `None` keeps the live text.
-/// shortcut: 30 s at most, about 2 s on a processor; longer ones wait
-/// for an engine that takes words while streaming.
-fn with_dictionary(sess: &LiveUtterance, words: &[String]) -> Option<String> {
-    let Plan::Local { model, .. } = &sess.plan else {
-        return None;
-    };
-    if model_words(model, words).is_empty() {
-        return None;
-    }
-    let (pcm, rate) = {
-        let recorder = sess.recorder.lock().ok()?;
-        (recorder.snapshot(), recorder.rate())
-    };
-    if rate == 0 || pcm.len() > 30 * rate as usize {
-        return None;
-    }
-    let audio = Resampler::resample_all(rate, &pcm);
-    transcribe_blocking(&sess.plan, &audio, words, sess.engine_ticket)
-        .inspect_err(|e| eprintln!("[stt] dictionary pass failed ({e}); live text kept"))
-        .ok()
-        .filter(|text| !text.is_empty())
 }
 
 fn wav_of(buf_16k: &[f32], keep: bool) -> Option<Vec<u8>> {
@@ -5452,6 +5200,9 @@ mod tests {
         settings.stt.language = "es".into();
         settings.stt.live_preview = true;
         store.save_settings(&settings).unwrap();
+        for word in words {
+            store.upsert_word(word, "node").unwrap();
+        }
         take_live_text();
         begin_utterance(settings.stt, false, root.path(), 0);
         crate::audio::tap_samples(&[2_000; 16_000], 16_000);
@@ -5479,36 +5230,51 @@ mod tests {
     }
 
     #[test]
-    fn a_streaming_model_writes_live_and_the_dictionary_gets_a_second_pass() {
+    fn a_streaming_model_gives_way_when_there_are_dictionary_words() {
         let _guard = serial();
-        let model = stt::PARAKEET_MODELS.iter().find(|m| m.streaming).unwrap();
-        let live = dictate(LocalSttProvider::Nvidia, model.id, &[], || {});
-        assert_eq!(live.unwrap().unwrap(), "final 16000");
-        let spelled = dictate(LocalSttProvider::Nvidia, model.id, &["niri"], || {});
-        assert!(spelled.unwrap().unwrap().ends_with(" 16000 auto niri"));
+        for model in stt::PARAKEET_MODELS.iter().filter(|m| m.streaming) {
+            let live = dictate(LocalSttProvider::Nvidia, model.id, &[], || {});
+            assert_eq!(live.unwrap().unwrap(), "final 16000");
+            let spelled = dictate(LocalSttProvider::Nvidia, model.id, &["niri"], || {});
+            assert!(spelled.unwrap().unwrap().ends_with(" 16000 auto niri"));
+        }
+    }
+
+    fn wait_for_words() -> String {
+        let start = Instant::now();
+        loop {
+            if let Some(text) = take_live_text() {
+                return text;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
-    fn a_model_that_cannot_stream_shows_words_while_somebody_speaks() {
+    fn a_model_that_cannot_stream_writes_while_somebody_speaks() {
         let _guard = serial();
-        let mut shown = None;
-        let text = dictate(LocalSttProvider::OpenAi, "tiny", &["niri"], || {
-            let start = Instant::now();
-            while shown.is_none() && start.elapsed() < Duration::from_secs(5) {
-                std::thread::sleep(Duration::from_millis(10));
-                shown = take_live_text();
-            }
-            // Not enough new sound for another look: only the final text has it.
+        let words = ["niri"];
+        // More was said after the words that were shown.
+        let text = dictate(LocalSttProvider::OpenAi, "tiny", &words, || {
+            assert_eq!(wait_for_words(), "ggml-tiny.bin 16000 es niri");
             crate::audio::tap_samples(&[2_000; 8_000], 16_000);
         });
-        assert_eq!(shown.unwrap(), "ggml-tiny.bin 16000 es");
         assert_eq!(text.unwrap().unwrap(), "ggml-tiny.bin 24000 es niri");
+        // Nothing was: the text of the pause is the final one.
+        let text = dictate(LocalSttProvider::OpenAi, "tiny", &words, || {
+            assert_eq!(wait_for_words(), "ggml-tiny.bin 16000 es niri");
+            crate::audio::tap_samples(&[0; 6_400], 16_000);
+            assert_eq!(wait_for_words(), "ggml-tiny.bin 22400 es niri");
+            crate::audio::tap_samples(&[0; 8_000], 16_000);
+        });
+        assert_eq!(text.unwrap().unwrap(), "ggml-tiny.bin 22400 es niri");
         assert_eq!(take_live_text(), None);
     }
 
-    /// Start the preview of a recording that hears a second of speech every
+    /// Start a recording that hears a second of speech every
     /// 250 ms, with `look` as its model.
-    fn previewed(
+    fn recorded(
         look: impl Fn(&[f32]) -> Result<String, String> + Send + 'static,
     ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
         let rec = Arc::new(Mutex::new(Recorder::default()));
@@ -5532,34 +5298,37 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(250));
                 }
             });
-            preview_only(look, &tap);
+            let live = Live::repeat(true, one_at_a_time(look, &tap));
+            let _ = pump_local(live, true, &tap);
         });
         (cancel, done)
     }
 
     #[test]
-    fn previews_do_not_pile_up_in_front_of_the_final_text() {
+    fn cancelled_recordings_do_not_hold_up_the_next_one() {
         let _guard = serial();
         // A model that fails is not tried again every second.
         let (tried, tries) = mpsc::channel();
-        let (cancel, done) = previewed(move |_| {
+        let (cancel, done) = recorded(move |_| {
             let _ = tried.send(());
             Err("no memory".into())
         });
-        done.join().unwrap();
+        tries.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
         cancel.store(true, Ordering::Relaxed);
-        assert_eq!(tries.iter().count(), 1);
+        done.join().unwrap();
+        assert_eq!(tries.iter().count(), 0);
 
         // Cancelled while an older look still runs: its own never starts.
         let ((busy, is_busy), (finish, finished)) = (mpsc::channel(), mpsc::channel::<()>());
-        let (first, first_done) = previewed(move |_| {
+        let (first, first_done) = recorded(move |_| {
             let _ = busy.send(());
             let _ = finished.recv_timeout(Duration::from_secs(10));
             Ok(String::new())
         });
         is_busy.recv_timeout(Duration::from_secs(5)).unwrap();
         let (tried, tries) = mpsc::channel();
-        let (second, second_done) = previewed(move |_| {
+        let (second, second_done) = recorded(move |_| {
             let _ = tried.send(());
             Ok(String::new())
         });
@@ -5723,7 +5492,6 @@ mod tests {
             entry("http", format!("http://127.0.0.1:{fallback_port}"), false),
         ];
         settings.stt.vad_enabled = false;
-        settings.stt.spec_enabled = false;
         writer.save_settings(&settings).unwrap();
         let stt = writer.load_settings().stt;
         let data = root.path().to_path_buf();
@@ -5769,7 +5537,6 @@ mod tests {
     fn stopped_whisper_session(
         root: &Path,
         recorder: Arc<Mutex<Recorder>>,
-        spec: SpecHandle,
         fallback_port: u16,
     ) -> LiveUtterance {
         LiveUtterance {
@@ -5782,7 +5549,6 @@ mod tests {
             recorder,
             stop: Arc::new(AtomicBool::new(true)),
             cancel: Arc::new(AtomicBool::new(false)),
-            spec: Some(spec),
             result_rx: None,
             online_abort: None,
             whistle_rx: None,
@@ -5801,7 +5567,6 @@ mod tests {
             vad_enabled: false,
             vad_gate: 0.0,
             keep_audio: false,
-            spec_overlap: 0,
             settled: Arc::new(AtomicBool::new(true)),
             release_delay_ms: 0,
         }
@@ -5816,11 +5581,7 @@ mod tests {
             let recorder = Arc::new(Mutex::new(Recorder::default()));
             recorder.lock().unwrap().start(16_000);
             recorder.lock().unwrap().push(&pcm);
-            let (release, _released) = mpsc::channel();
-            let (_spec_done, done_rx) = mpsc::channel();
-            let spec = SpecHandle { release, done_rx };
-            let mut session = stopped_whisper_session(root.path(), recorder, spec, free_port());
-            session.spec = None;
+            let mut session = stopped_whisper_session(root.path(), recorder, free_port());
             session.keep_audio = keep_audio;
             let (reply, receive) = mpsc::channel();
             reply.send(Ok("fixture transcript".into())).unwrap();
@@ -5882,12 +5643,7 @@ mod tests {
             let recorder = Arc::new(Mutex::new(Recorder::default()));
             recorder.lock().unwrap().start(16_000);
             recorder.lock().unwrap().push(&pcm);
-            let (release, _released) = mpsc::channel();
-            let (_spec_done, done_rx) = mpsc::channel();
-            let spec = SpecHandle { release, done_rx };
-            let mut session =
-                stopped_whisper_session(root.path(), recorder.clone(), spec, free_port());
-            session.spec = None;
+            let mut session = stopped_whisper_session(root.path(), recorder.clone(), free_port());
             session.plan = Plan::WhistleCli {
                 engine: engine.clone(),
                 model: model.clone(),
@@ -5957,81 +5713,13 @@ mod tests {
             pending_audio(&recorder, 0).unwrap_err(),
             CAPTURE_LIMIT_REACHED
         );
-        let (_done_tx, done_rx) = mpsc::channel();
-        let (release, release_rx) = mpsc::channel();
-        let spec = SpecHandle { release, done_rx };
-        let sess = stopped_whisper_session(root.path(), recorder, spec, 9);
+        let sess = stopped_whisper_session(root.path(), recorder, 9);
         let cancel = sess.cancel.clone();
         assert_eq!(
             finish_session(sess, &[]).unwrap_err(),
             CAPTURE_LIMIT_REACHED
         );
-        assert_eq!(release_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         assert!(cancel.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn abandoned_spec_preview_exits_without_waiting_for_its_next_tick() {
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().to_path_buf();
-        let (release, release_rx) = mpsc::channel();
-        let (done, done_rx) = mpsc::channel();
-        let (started, started_rx) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            started.send(()).unwrap();
-            run_spec(
-                Arc::new(Mutex::new(Recorder::default())),
-                release_rx,
-                data,
-                SpecConfig {
-                    update_secs: 10.0,
-                    overlap: 0,
-                    engine: pretend_spec("tiny"),
-                    engine_ticket: STOPPED_TICKET,
-                    lang: "en".into(),
-                },
-                done,
-                Arc::new(AtomicBool::new(false)),
-            );
-        });
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        drop(release);
-        assert_eq!(
-            done_rx.recv_timeout(Duration::from_secs(2)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        );
-        worker.join().unwrap();
-    }
-
-    /// Finding: a speculative tail decode failing (ownership error after
-    /// Stop) returned the error and never tried the HTTP fallback.
-    #[test]
-    fn spec_tail_failure_falls_back_to_full_chain() {
-        let _guard = serial();
-        let root = tempfile::tempdir().unwrap();
-        let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let fallback_port = fallback.local_addr().unwrap().port();
-        let fallback_hits = canned_http(fallback, openai_text_reply("full chain"));
-        let recorder = Arc::new(Mutex::new(Recorder::default()));
-        {
-            let mut r = recorder.lock().unwrap();
-            r.start(16_000);
-            r.push(&vec![2000i16; 32_000]);
-        }
-        // Spec agreed on nothing: the whole buffer is an unconfirmed tail.
-        let (spec_tx, spec_rx) = mpsc::channel();
-        spec_tx
-            .send((Default::default(), vec![0.1f32; 32_000]))
-            .unwrap();
-        let (release, _release_rx) = mpsc::channel();
-        let spec = SpecHandle {
-            release,
-            done_rx: spec_rx,
-        };
-        let sess = stopped_whisper_session(root.path(), recorder, spec, fallback_port);
-        let (text, _, _) = finish_session(sess, &[]).unwrap().expect("no transcript");
-        assert_eq!(text, "full chain");
-        assert_eq!(fallback_hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -6076,15 +5764,7 @@ mod tests {
             r.start(16_000);
             r.push(&[2_000; 16_000]);
         }
-        let (release, _) = mpsc::channel();
-        let (_, done_rx) = mpsc::channel();
-        let mut session = stopped_whisper_session(
-            root.path(),
-            recorder.clone(),
-            SpecHandle { release, done_rx },
-            free_port(),
-        );
-        session.spec = None;
+        let session = stopped_whisper_session(root.path(), recorder.clone(), free_port());
         finish_session(session, &[]).unwrap_err();
         assert_eq!(recorder.lock().unwrap().len(), 16_000);
     }
@@ -6096,16 +5776,7 @@ mod tests {
         let _guard = serial();
         let root = tempfile::tempdir().unwrap();
         let session = |recorder: Recorder| {
-            let (release, _) = mpsc::channel();
-            let (_, done_rx) = mpsc::channel();
-            let mut session = stopped_whisper_session(
-                root.path(),
-                Arc::new(Mutex::new(recorder)),
-                SpecHandle { release, done_rx },
-                free_port(),
-            );
-            session.spec = None;
-            session
+            stopped_whisper_session(root.path(), Arc::new(Mutex::new(recorder)), free_port())
         };
         let speech = || {
             let mut recorder = Recorder::default();
@@ -6146,53 +5817,6 @@ mod tests {
             // The pill shows at most its last 12 words.
             assert!(copy.split_whitespace().count() <= 12, "{copy}");
         }
-    }
-
-    /// Finding: release drained the recorder before the spec thread's
-    /// final snapshot, so a release before the first spec tick gave an
-    /// empty tail, no transcript, and never reached the fallback.
-    #[test]
-    fn spec_release_before_first_tick_reaches_fallback() {
-        let _guard = serial();
-        let root = tempfile::tempdir().unwrap();
-        let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let fallback_port = fallback.local_addr().unwrap().port();
-        let fallback_hits = canned_http(fallback, openai_text_reply("full chain"));
-        let recorder = Arc::new(Mutex::new(Recorder::default()));
-        {
-            let mut r = recorder.lock().unwrap();
-            r.start(16_000);
-            r.push(&vec![2000i16; 32_000]);
-        }
-        // Real spec thread; its first tick lands after release.
-        let (spec_tx, spec_rx) = mpsc::channel();
-        let (release, release_rx) = mpsc::channel();
-        let rec = recorder.clone();
-        let data = root.path().to_path_buf();
-        std::thread::spawn(move || {
-            run_spec(
-                rec,
-                release_rx,
-                data,
-                SpecConfig {
-                    update_secs: 10.0,
-                    overlap: 0,
-                    engine: pretend_spec("tiny"),
-                    engine_ticket: STOPPED_TICKET,
-                    lang: "en".into(),
-                },
-                spec_tx,
-                Arc::new(AtomicBool::new(true)),
-            );
-        });
-        let spec = SpecHandle {
-            release,
-            done_rx: spec_rx,
-        };
-        let sess = stopped_whisper_session(root.path(), recorder, spec, fallback_port);
-        let (text, _, _) = finish_session(sess, &[]).unwrap().expect("no transcript");
-        assert_eq!(text, "full chain");
-        assert_eq!(fallback_hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -6530,7 +6154,6 @@ mod tests {
             entry("http", format!("http://127.0.0.1:{fallback_port}"), false),
         ];
         settings.stt.vad_enabled = false;
-        settings.stt.spec_enabled = false;
         writer.save_settings(&settings).unwrap();
         let stt = writer.load_settings().stt;
         let data = root.path().to_path_buf();

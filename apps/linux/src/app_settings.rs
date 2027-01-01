@@ -1951,18 +1951,6 @@ fn fill_stt_models(
     marker.set_visible(false);
     container.append(&marker);
 
-    // What the model can't do is a trait, not an error.
-    let ability = |m: &stt::ModelEntry| match stt::capabilities(m) {
-        (true, true) => tr("stt.models.full"),
-        (true, false) => tr("stt.models.nodict"),
-        (false, true) => tr("stt.models.nostream"),
-        (false, false) => tr("stt.models.neither"),
-    };
-    // Said once when it is the same for all of them.
-    let shared = entries.windows(2).all(|m| ability(&m[0]) == ability(&m[1]));
-    if shared && let Some(m) = entries.first() {
-        container.append(&dim_label(ability(m)));
-    }
     let group = || gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
     let columns = (group(), group());
 
@@ -1999,7 +1987,7 @@ fn fill_stt_models(
                 }
             }
         };
-        let note = (!shared).then(|| ability(m));
+        let note = (!stt::uses_dictionary(m)).then(|| tr("stt.models.nodict"));
         let pack = Pack::for_vendor(vendor);
         container.append(&model_card(
             state,
@@ -4043,81 +4031,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         rows.append(&note);
     }
     root.insert_child_after(&card, Some(&local_models));
-
-    // ---- Speculative streaming (whisper only, opt-in) ----
-    // Background passes + local agreement while held, tail decode on
-    // release. Only Whisper models use this (the others stream by
-    // themselves or decode after release).
-    let (card, rows) = group(tr("group.spec"));
-    {
-        let note = Label::new(Some(tr("spec.note")));
-        note.add_css_class("warn");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        rows.append(&note);
-    }
-    {
-        let (b, _) = row(tr("row.specenable"));
-        let sw = Switch::new();
-        sw.set_active(state.settings.borrow().stt.spec_enabled);
-        sw.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            sw.connect_state_set(move |_, active| {
-                state.settings.borrow_mut().stt.spec_enabled = active;
-                persist_prefs(state.clone())();
-                gtk4::glib::Propagation::Proceed
-            });
-        }
-        b.append(&sw);
-        rows.append(&b);
-    }
-    spin_row(
-        &rows,
-        tr("row.specupdate"),
-        state.settings.borrow().stt.spec_update_secs as f64,
-        0.5,
-        5.0,
-        0.5,
-    );
-    spin_row(
-        &rows,
-        tr("row.specoverlap"),
-        state.settings.borrow().stt.spec_overlap_secs as f64,
-        0.0,
-        2.0,
-        0.25,
-    );
-    // spin_row controls are display-only; wire both to settings.
-    // The VAD spin above is already sensitive+wired: skip it.
-    {
-        let mut wired = 0;
-        let mut child = rows.first_child();
-        while let Some(row_box) = child {
-            let mut c = row_box.first_child();
-            while let Some(w) = c {
-                if let Ok(spin) = w.clone().downcast::<SpinButton>()
-                    && !spin.is_sensitive()
-                {
-                    spin.set_sensitive(true);
-                    let state = state.clone();
-                    let is_update = wired == 0;
-                    spin.connect_value_changed(move |s| {
-                        if is_update {
-                            state.settings.borrow_mut().stt.spec_update_secs = s.value() as f32;
-                        } else {
-                            state.settings.borrow_mut().stt.spec_overlap_secs = s.value() as f32;
-                        }
-                        persist_prefs(state.clone())();
-                    });
-                    wired += 1;
-                }
-                c = w.next_sibling();
-            }
-            child = row_box.next_sibling();
-        }
-    }
-    append_collapsible(&root, &card, tr("group.spec")).set_widget_name("early-transcription");
 
     // ---- Local-config visibility ----
     // Engine/models/language always show: they configure the local

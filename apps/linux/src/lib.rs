@@ -37,7 +37,6 @@ pub mod service;
 pub mod settings;
 pub mod share;
 pub mod sound;
-pub mod speculative;
 pub mod store;
 pub mod stt;
 #[path = "../../../shared/textnorm.rs"]

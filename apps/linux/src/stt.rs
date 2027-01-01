@@ -50,7 +50,8 @@ pub struct ModelEntry {
     pub files: &'static [PinnedFile],
     /// Pinned archive at `download_url` the files are extracted from.
     pub archive: Option<Archive>,
-    /// Writes while you speak (Whistle has its own way to).
+    /// Made to take the sound as it comes ([`crate::live`] does it for the
+    /// others, and Whistle has its own way to).
     pub streaming: bool,
     pub recommended: bool,
 }
@@ -277,7 +278,7 @@ pub const PARAKEET_MODELS: &[ModelEntry] = &[
             ),
         ],
         archive: None,
-        streaming: false,
+        streaming: true,
         recommended: false,
     },
     ModelEntry {
@@ -557,12 +558,9 @@ mod lang_tests {
     }
 }
 
-/// Capability matrix: (live streaming, dictionary bias).
-pub fn capabilities(entry: &ModelEntry) -> (bool, bool) {
-    (
-        entry.streaming || entry.kind == ModelKind::Whistle,
-        entry.id != "cohere-transcribe-03-2026",
-    )
+/// Whether the model can be told how dictionary words are written.
+pub fn uses_dictionary(entry: &ModelEntry) -> bool {
+    entry.id != "cohere-transcribe-03-2026"
 }
 
 pub fn find_model(id: &str) -> Option<&'static ModelEntry> {
@@ -1660,25 +1658,6 @@ pub(crate) fn fake_install_with_script(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn capability_matrix() {
-        for (id, streams, hints) in [
-            ("tiny", false, true),
-            ("orukeet-v0.1.0", false, true),
-            ("parakeet-tdt-0.6b-v3", false, true),
-            ("cohere-transcribe-03-2026", false, false),
-            ("qwen3-asr-1.7b", false, true),
-            ("nemotron-speech-streaming-en-0.6b", true, true),
-            ("whistle-v1", true, true),
-        ] {
-            assert_eq!(
-                capabilities(find_model(id).unwrap()),
-                (streams, hints),
-                "{id}"
-            );
-        }
-    }
 
     #[test]
     fn registry_is_complete_and_consistent() {

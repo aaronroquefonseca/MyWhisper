@@ -119,14 +119,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_spec_update() -> f32 {
-    2.0
-}
-
-fn default_spec_overlap() -> f32 {
-    1.0
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PasteBackend {
     /// The first tool that works in this session.
@@ -518,19 +510,6 @@ pub struct SttSettings {
     pub language: String,
     pub vad_enabled: bool,
     pub vad_threshold: f32,
-    /// Speculative streaming for non-streaming engines (whisper):
-    /// background passes + local agreement while held, tail decode
-    /// on release. Off by default; opt-in latency trade.
-    #[serde(default)]
-    pub spec_enabled: bool,
-    /// Seconds between speculative passes (adaptive: passes never
-    /// overlap, so slow machines space out by themselves).
-    #[serde(default = "default_spec_update")]
-    pub spec_update_secs: f32,
-    /// Confirmed-audio overlap (seconds) kept for context on every
-    /// pass and the final tail.
-    #[serde(default = "default_spec_overlap")]
-    pub spec_overlap_secs: f32,
     /// Load the local model when the service starts (default on). Off =
     /// the first press records at once while the model loads.
     #[serde(default = "default_true")]
@@ -578,9 +557,6 @@ impl Default for SttSettings {
             language: "auto".to_string(),
             vad_enabled: false,
             vad_threshold: 0.1,
-            spec_enabled: false,
-            spec_update_secs: 2.0,
-            spec_overlap_secs: 1.0,
             auto_start_server: true,
             keep_warm: String::new(),
             server_port: String::new(),

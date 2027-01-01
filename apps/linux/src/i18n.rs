@@ -322,15 +322,6 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.dl.failed" => ("Failed: {err}", "Falló: {err}"),
         "stt.dl.discard" => ("Remove incomplete download", "Eliminar descarga incompleta"),
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
-        "stt.models.full" => ("Fully supported", "Totalmente compatible"),
-        "stt.models.nostream" => (
-            "The final text appears when you finish speaking.",
-            "El texto definitivo aparece cuando terminas de hablar.",
-        ),
-        "stt.models.neither" => (
-            "The final text appears when you finish speaking. This model doesn't use the dictionary.",
-            "El texto definitivo aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
-        ),
         "stt.models.nodict" => ("No dictionary support", "No usa el diccionario"),
         "group.speechengine" => ("Speech engine", "Motor de voz"),
         "engine.pack" => ("Speech engine", "Motor de voz"),
@@ -424,21 +415,10 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.language" => ("Language", "Idioma"),
         "row.vad" => ("Voice activity detection", "Detección de actividad de voz"),
         "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
-        "group.spec" => (
-            "Early transcription (Whisper)",
-            "Transcripción anticipada (Whisper)",
-        ),
-        "spec.note" => (
-            "Experimental. Not recommended. Whisper uses speculative passes to transcribe parts of the recording as you speak, so there's less to do when you stop.",
-            "Función experimental. No se recomienda activarla. Whisper hace pasadas especulativas para transcribir partes de la grabación mientras hablas y reducir la espera al terminar.",
-        ),
-        "row.specenable" => ("Early transcription", "Transcripción anticipada"),
-        "row.specupdate" => ("Update every (s)", "Actualizar cada (s)"),
-        "row.specoverlap" => ("Overlap (s)", "Solapamiento (s)"),
         "row.livepreview" => ("Live transcription preview", "Vista previa en directo"),
         "stt.live.note" => (
-            "Text appears in the recording indicator as you speak. Works with all models on this computer and with your own server if it supports live transcription. For Whisper, turn off “Early transcription” to use it.",
-            "El texto aparece en el indicador de grabación mientras hablas. Funciona con todos los modelos de este ordenador y con tu propio servidor si admite la transcripción en directo. Si usas Whisper, desactiva «Transcripción anticipada».",
+            "Text appears in the recording indicator as you speak. Works with all models on this computer and with your own server if it supports live transcription.",
+            "El texto aparece en el indicador de grabación mientras hablas. Funciona con todos los modelos de este ordenador y con tu propio servidor si admite la transcripción en directo.",
         ),
         "row.ollamaurl" => ("Ollama URL", "URL de Ollama"),
         "row.ollamamodel" => ("Ollama model", "Modelo Ollama"),
@@ -1325,14 +1305,8 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Rápido · Muchos idiomas · Detecta el idioma automáticamente",
         ),
         "backend.caption.8" => ("English-only, fast", "Rápido, solo en inglés"),
-        "backend.caption.9" => (
-            "English · Text appears as you speak",
-            "Inglés · El texto aparece mientras hablas",
-        ),
-        "backend.caption.10" => (
-            "15 languages · Text appears as you speak",
-            "15 idiomas · El texto aparece mientras hablas",
-        ),
+        "backend.caption.9" => ("English only", "Solo en inglés"),
+        "backend.caption.10" => ("15 languages", "15 idiomas"),
         "backend.caption.11" => (
             "14 languages · You must choose the language",
             "14 idiomas · Tienes que elegir el idioma",

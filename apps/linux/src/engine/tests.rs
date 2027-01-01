@@ -51,7 +51,6 @@ impl Session for Pretend {
                 audio.len(),
                 words.join("+")
             ),
-            segments: Vec::new(),
             cut: self.name == "forgetful" && audio.len() > 30 * crate::audio::ENGINE_RATE as usize,
         })
     }

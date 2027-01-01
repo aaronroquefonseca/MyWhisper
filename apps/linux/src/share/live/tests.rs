@@ -17,16 +17,19 @@ fn start(settings: &SharingSettings) -> (Server, Arc<AtomicUsize>) {
         if wish.language.as_deref() == Some("xx") {
             return Err("no model".to_string());
         }
-        Ok(Live::repeat(Box::new(move |audio| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            if wish.language.as_deref() == Some("slow") {
-                std::thread::sleep(Duration::from_millis(600));
-            }
-            let mut words = vec![wish.language.clone().unwrap_or_default()];
-            words.extend(wish.words.clone());
-            words.extend((1..=audio.len() / SECOND).map(|n| format!("w{n}")));
-            Ok(words.join(" ").trim().to_string())
-        })))
+        Ok(Live::repeat(
+            true,
+            Box::new(move |audio| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if wish.language.as_deref() == Some("slow") {
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+                let mut words = vec![wish.language.clone().unwrap_or_default()];
+                words.extend(wish.words.clone());
+                words.extend((1..=audio.len() / SECOND).map(|n| format!("w{n}")));
+                Ok(words.join(" ").trim().to_string())
+            }),
+        ))
     });
     let transcribe = Arc::new(|_| Err("not here".to_string()));
     (serve(settings, transcribe, listen).unwrap(), looks)
