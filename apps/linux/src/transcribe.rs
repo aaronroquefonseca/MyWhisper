@@ -63,9 +63,15 @@ pub enum Plan {
         key: String,
         model: String,
         lang: String,
+        /// The user's own server, which may be a computer that shares.
+        own: bool,
     },
     /// Self-hosted sherpa-protocol server (ws:// URL).
-    SelfHostedWs { url: String, key: String },
+    SelfHostedWs {
+        url: String,
+        key: String,
+        lang: String,
+    },
     CloudDeepgram {
         base: String,
         key: String,
@@ -80,11 +86,24 @@ pub enum Plan {
 }
 
 impl Plan {
-    pub fn streaming(&self) -> bool {
+    /// Address, key and language of a server that may take the sound as it
+    /// comes. A computer that shares does at its `http(s)://` address too.
+    fn live_server(&self) -> Option<(String, &str, &str)> {
         match self {
-            Plan::Local { model, .. } => model.streaming,
-            Plan::SelfHostedWs { .. } => true,
-            _ => false,
+            Plan::SelfHostedWs { url, key, lang } => Some((url.clone(), key, lang)),
+            Plan::CloudOpenAiCompat {
+                base,
+                key,
+                lang,
+                own: true,
+                ..
+            } => {
+                let mut url = reqwest::Url::parse(base).ok()?;
+                let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+                url.set_scheme(scheme).ok()?;
+                Some((url.to_string(), key, lang))
+            }
+            _ => None,
         }
     }
 
@@ -168,11 +187,11 @@ pub fn entry_plan(
                 .ok_or("invalid self-hosted URL")?;
             let key = entry.api_key.trim().to_string();
             match parsed.scheme() {
-                "ws" | "wss" if entry.streaming => Ok(Plan::SelfHostedWs {
+                "ws" | "wss" => Ok(Plan::SelfHostedWs {
                     url: parsed.to_string(),
                     key,
+                    lang: s.language.clone(),
                 }),
-                "ws" | "wss" => Err("enable streaming for a self-hosted WebSocket URL".into()),
                 "http" | "https" => Ok(Plan::CloudOpenAiCompat {
                     base: url.trim_end_matches('/').to_string(),
                     key,
@@ -182,6 +201,7 @@ pub fn entry_plan(
                         entry.model.clone()
                     },
                     lang: s.language.clone(),
+                    own: true,
                 }),
                 _ => Err("unsupported self-hosted URL scheme".into()),
             }
@@ -219,18 +239,21 @@ fn cloud_plan_for(provider: &str, model: &str, key: &str, lang: &str) -> Result<
             key,
             model,
             lang: lang.to_string(),
+            own: false,
         }),
         "Groq" => Ok(Plan::CloudOpenAiCompat {
             base: "https://api.groq.com/openai/v1".to_string(),
             key,
             model,
             lang: lang.to_string(),
+            own: false,
         }),
         "Mistral" => Ok(Plan::CloudOpenAiCompat {
             base: "https://api.mistral.ai/v1".to_string(),
             key,
             model,
             lang: lang.to_string(),
+            own: false,
         }),
         other => Err(format!("cloud provider {other:?} is not supported yet")),
     }
@@ -377,11 +400,7 @@ pub(crate) fn local_transcribe(
 
 /// The local model that dictation uses, for another device (`share`),
 /// whichever model the device asks for.
-fn shared_plan(
-    s: &SttSettings,
-    data_dir: &Path,
-    language: Option<&str>,
-) -> Result<(&'static stt::ModelEntry, engine::Spec, String), String> {
+fn shared_plan(s: &SttSettings, data_dir: &Path, language: Option<&str>) -> Result<Plan, String> {
     let mut s = s.clone();
     if let Some(language) = language
         // The one model that has to be told the language.
@@ -391,11 +410,12 @@ fn shared_plan(
     }
     plans_for(&s, data_dir)?
         .into_iter()
-        .find_map(|(_, plan)| match plan {
-            Plan::Local { model, spec, lang } => Some((model, spec, lang)),
-            _ => None,
+        .map(|(_, plan)| plan)
+        .find(|plan| match plan {
+            Plan::Local { .. } => stt::engine_installed(data_dir),
+            Plan::WhistleCli { .. } => true,
+            _ => false,
         })
-        .filter(|_| stt::engine_installed(data_dir))
         .ok_or_else(|| "no local model is ready to run".to_string())
 }
 
@@ -404,9 +424,8 @@ pub fn shared_transcribe(
     data_dir: &Path,
     job: &crate::share::Job,
 ) -> Result<String, String> {
-    let (model, spec, lang) = shared_plan(s, data_dir, job.wish.language.as_deref())?;
-    let ticket = engine().ticket();
-    local_transcribe(model, &spec, &lang, &job.audio, &job.wish.words, ticket)
+    let plan = shared_plan(s, data_dir, job.wish.language.as_deref())?;
+    transcribe_blocking(&plan, &job.audio, &job.wish.words, engine().ticket())
 }
 
 /// The same while the other device still records.
@@ -417,18 +436,16 @@ pub fn shared_live(
 ) -> Result<Live, String> {
     let ticket = engine().ticket();
     let plan = move || shared_plan(&settings()?, &data_dir, wish.language.as_deref());
-    let (model, spec, lang) = plan()?;
-    if streams(model, &wish.words) {
+    if let Plan::Local { model, spec, lang } = plan()?
+        && streams(model, &wish.words)
+    {
         return Ok(Live::Stream(engine().stream(&spec, ticket, &lang)?));
     }
     Ok(Live::repeat(
         true,
-        Box::new(move |audio| {
-            // The model may have been changed since. Only one is loaded, so
-            // staying with the old one would load both in turns.
-            let (model, spec, lang) = plan()?;
-            local_transcribe(model, &spec, &lang, audio, &wish.words, ticket)
-        }),
+        // The model may have been changed since. Only one is loaded, so
+        // staying with the old one would load both in turns.
+        Box::new(move |audio| transcribe_blocking(&plan()?, audio, &wish.words, ticket)),
     ))
 }
 
@@ -765,7 +782,8 @@ fn with_ws_deadline<T>(
     }
 }
 
-fn ws_connect_url(url: &str, key: &str, read_timeout: Duration) -> Result<Ws, String> {
+/// The connection, and whether a computer that shares is at the other end.
+fn ws_connect_url(url: &str, key: &str, read_timeout: Duration) -> Result<(Ws, bool), String> {
     use tungstenite::client::IntoClientRequest;
     use tungstenite::http::header::{AUTHORIZATION, HeaderValue};
 
@@ -807,7 +825,7 @@ fn ws_connect_url(url: &str, key: &str, read_timeout: Duration) -> Result<Ws, St
     let _ = sock.set_write_timeout(Some(WS_HANDSHAKE_TIMEOUT));
     let watchdog = sock.try_clone().map_err(|e| fail(e.to_string()))?;
     let tls = tungstenite::Connector::Rustls(Arc::new(crate::tls::client_config(key)?));
-    let (ws, _) = with_ws_deadline(watchdog, WS_HANDSHAKE_TIMEOUT, "ws handshake", || {
+    let (ws, response) = with_ws_deadline(watchdog, WS_HANDSHAKE_TIMEOUT, "ws handshake", || {
         tungstenite::client_tls_with_config(request, stream, None, Some(tls)).map_err(|e| match e {
             tungstenite::HandshakeError::Failure(f) => fail(f.to_string()),
             tungstenite::HandshakeError::Interrupted(_) => fail("handshake timed out".into()),
@@ -815,7 +833,10 @@ fn ws_connect_url(url: &str, key: &str, read_timeout: Duration) -> Result<Ws, St
     })?;
     let _ = sock.set_read_timeout(Some(read_timeout));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(30)));
-    Ok(ws)
+    let shares = response
+        .headers()
+        .contains_key(crate::tls::sharing_tls::HEADER);
+    Ok((ws, shares))
 }
 
 fn ws_send_binary(ws: &mut Ws, bytes: &[u8]) -> Result<(), String> {
@@ -854,6 +875,8 @@ fn sherpa_message(msg: &str) -> Result<(String, bool), String> {
 /// so each message only covers its own segment.
 pub struct OnlineSession {
     ws: Option<Ws>,
+    /// A computer that shares is at the other end.
+    shares: bool,
     /// Finished segments, in order.
     segments: Vec<String>,
     /// Current (unfinished) segment text.
@@ -886,10 +909,22 @@ impl OnlineSession {
     pub(crate) fn open_with_authorization(
         url: &str,
         key: &str,
+        lang: &str,
+        words: &[String],
         read_timeout: Duration,
     ) -> Result<Self, String> {
+        let (mut ws, shares) = ws_connect_url(url, key, read_timeout)?;
+        if shares {
+            let wish = serde_json::json!({
+                "language": lang_param(lang),
+                "prompt": crate::textnorm::dictionary_prompt(words, usize::MAX),
+            });
+            ws.send(tungstenite::Message::text(wish.to_string()))
+                .map_err(|e| format!("ws send: {e}"))?;
+        }
         Ok(Self {
-            ws: Some(ws_connect_url(url, key, read_timeout)?),
+            ws: Some(ws),
+            shares,
             segments: Vec::new(),
             current: String::new(),
             read_timeout,
@@ -995,7 +1030,12 @@ impl OnlineSession {
     /// configured inference timeout.
     pub fn finish(mut self) -> Result<String, String> {
         let mut ws = self.ws.take().ok_or("online session closed")?;
-        ws_read_timeout(&ws, self.read_timeout);
+        // A computer that shares says every 2 s that it is there.
+        let quiet = match self.shares {
+            true => self.read_timeout.min(Duration::from_secs(6)),
+            false => self.read_timeout,
+        };
+        ws_read_timeout(&ws, quiet);
         let watchdog = ws_tcp_stream(&ws)
             .ok_or("ws final response: unsupported stream")?
             .try_clone()
@@ -1136,7 +1176,7 @@ fn whistle_pass(
         return Err(format!("needle: {status}"));
     }
     let stdout = String::from_utf8_lossy(&needle.out).trim().to_string();
-    whistle_parse_stdout(&stdout).ok_or_else(|| "needle: empty output".to_string())
+    Ok(whistle_parse_stdout(&stdout).unwrap_or_default())
 }
 
 /// Transcript stdout: JSON carrying `text`/`audio_text`, or bare
@@ -2104,11 +2144,11 @@ pub fn begin_utterance_for(
     // Attach a stream only while this press's capture is still the
     // published one; otherwise the release already owns the recording
     // and the stream is dropped unstarted.
-    let attach = |rx: mpsc::Receiver<Result<String, String>>,
-                  start: Box<dyn FnOnce() + Send>,
-                  online_abort: Option<TcpStream>,
-                  whistle: bool|
-     -> bool {
+    let attach = move |rx: mpsc::Receiver<Result<String, String>>,
+                       start: Box<dyn FnOnce() + Send>,
+                       online_abort: Option<TcpStream>,
+                       whistle: bool|
+          -> bool {
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         let Some(sess) = live_guard.as_mut().filter(|s| s.press_seq == ticket.seq) else {
             return false;
@@ -2166,38 +2206,42 @@ pub fn begin_utterance_for(
             let _ = tx.send(live.and_then(|live| pump_local(live, preview, &tap)));
         };
         attach(rx, Box::new(hear), None, false);
-    } else if let Plan::SelfHostedWs { url, key } = &stream_plan {
-        let open = OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT);
-        match open.and_then(|session| {
-            let socket = session
-                .ws
-                .as_ref()
-                .and_then(ws_tcp_stream)
+    } else if let Some((url, key, lang)) = stream_plan.live_server() {
+        let (key, lang) = (key.to_string(), lang.to_string());
+        let must_share = matches!(stream_plan, Plan::CloudOpenAiCompat { .. });
+        let preview = stt.live_preview;
+        let words = load_hint_words(&data_dir);
+        let connect = move || {
+            let limit = INFERENCE_TIMEOUT;
+            let session = OnlineSession::open_with_authorization(&url, &key, &lang, &words, limit)?;
+            if must_share && !session.shares {
+                return Err("it takes whole recordings only".to_string());
+            }
+            let socket = session.ws.as_ref().and_then(ws_tcp_stream);
+            let abort = socket
                 .ok_or("online session has no TCP stream")?
                 .try_clone()
                 .map_err(|e| format!("prepare stream cancellation: {e}"))?;
-            Ok((session, socket))
-        }) {
+            Ok((session, abort))
+        };
+        // Apart: a server that does not answer must not hold up the keys.
+        let setup = move || match connect() {
             Ok((mut session, abort)) => {
-                session.preview = stt.live_preview;
+                session.preview = preview;
                 let (tx, rx) = mpsc::channel();
-                if !attach(
-                    rx,
-                    Box::new(move || {
-                        let _ = tx.send(pump_online(session, &tap));
-                    }),
-                    Some(abort),
-                    false,
-                ) {
+                let pump = move || {
+                    let _ = tx.send(pump_online(session, &tap));
+                };
+                if !attach(rx, Box::new(pump), Some(abort), false) {
                     eprintln!("[stt] press: released during stream setup; one-shot decode");
                 }
             }
-            Err(e) => {
-                // Server down at press: do NOT abort. Keep recording;
-                // the release worker tries it again, then the rest of
-                // the chain.
-                eprintln!("[stt] press: online session failed, recording anyway: {e}");
-            }
+            // Keep recording: the release worker tries it again, then the
+            // rest of the chain.
+            Err(e) => eprintln!("[stt] press: no live connection to the server: {e}"),
+        };
+        if let Err(e) = crate::runtime::spawn_dedicated("stt-connect", setup) {
+            eprintln!("[stt] press: {e}");
         }
     }
     // Whistle live stream (FIFO + --audio-stream): decode overlaps the
@@ -2877,8 +2921,9 @@ fn transcribe_blocking(
             model,
             lang,
         } => whistle_transcribe(engine, model, f32s, words, lang),
-        Plan::SelfHostedWs { url, key } => {
-            let mut s = OnlineSession::open_with_authorization(url, key, INFERENCE_TIMEOUT)?;
+        Plan::SelfHostedWs { url, key, lang } => {
+            let mut s =
+                OnlineSession::open_with_authorization(url, key, lang, words, INFERENCE_TIMEOUT)?;
             for chunk in f32s.chunks(8000) {
                 s.send_chunk(chunk)?;
             }
@@ -2889,6 +2934,7 @@ fn transcribe_blocking(
             key,
             model,
             lang,
+            ..
         } => {
             let wav = wav_bytes_16k(&audio::f32_to_i16(f32s));
             openai_compat_transcribe(base, key, model, lang, words, &wav)
@@ -3640,6 +3686,7 @@ mod tests {
         let mut sess = OnlineSession {
             preview: false,
             ws: None,
+            shares: false,
             segments: Vec::new(),
             current: String::new(),
             read_timeout: std::time::Duration::from_secs(1),
@@ -3723,6 +3770,7 @@ mod tests {
                     key: String::new(),
                     model: "remote-model".into(),
                     lang: "es".into(),
+                    own: true,
                 },
                 r#"{"text":"hello"}"#,
                 words,
@@ -4002,7 +4050,7 @@ mod tests {
     #[test]
     fn plans_selfhosted_ws_and_bearer() {
         use crate::settings::{SttChainEntry, SttEntryKind};
-        let entry = |url: &str, streaming: bool, key: &str| SttChainEntry {
+        let entry = |url: &str, key: &str| SttChainEntry {
             id: "t".to_string(),
             name: "t".to_string(),
             kind: SttEntryKind::SelfHosted,
@@ -4011,61 +4059,45 @@ mod tests {
             url: url.to_string(),
             model: String::new(),
             api_key: key.to_string(),
-            streaming,
         };
-        // ws:// + streaming = sherpa-protocol plan (never spawned).
+        // ws:// = sherpa-protocol plan (never spawned).
         let s = SttSettings {
-            entries: vec![entry("ws://127.0.0.1:6006", true, "")],
+            entries: vec![entry("ws://127.0.0.1:6006", "")],
             ..Default::default()
         };
         let plans = plans_for(&s, Path::new("/nonexistent")).unwrap();
         assert!(matches!(&plans[0].1, Plan::SelfHostedWs { key, .. } if key.is_empty()));
-        assert!(plans[0].1.streaming());
         // Preserve the configured route and carry the optional bearer key.
         let s = SttSettings {
             entries: vec![entry(
                 " WSS://example.com:6006/speech/?profile=test/ ",
-                true,
                 " tok ",
             )],
             ..Default::default()
         };
         let plans = plans_for(&s, Path::new("/nonexistent")).unwrap();
         match &plans[0].1 {
-            Plan::SelfHostedWs { url, key } => {
+            Plan::SelfHostedWs { url, key, .. } => {
                 assert_eq!(url, "wss://example.com:6006/speech/?profile=test/");
                 assert_eq!(key, "tok");
             }
             p => panic!("expected WebSocket, got {}", p.describe()),
         }
-        // http + token = OpenAI-compat with bearer key; streaming
-        // toggle inert for http.
+        // http + token = OpenAI-compat with bearer key. A computer that
+        // shares takes live sound at the same address; clouds are not asked.
         let s = SttSettings {
-            entries: vec![entry("http://127.0.0.1:8080", true, "tok")],
+            entries: vec![entry("https://example.com:8080/v1", "tok")],
+            language: "es".into(),
             ..Default::default()
         };
         let plans = plans_for(&s, Path::new("/nonexistent")).unwrap();
-        match &plans[0].1 {
-            Plan::CloudOpenAiCompat { key, .. } => assert_eq!(key, "tok"),
-            p => panic!("expected compat, got {}", p.describe()),
-        }
-        assert!(!plans[0].1.streaming());
-        // A disabled WebSocket is skipped instead of routed to HTTP.
-        let s = SttSettings {
-            entries: vec![
-                entry("ws://127.0.0.1:6006", false, ""),
-                entry("http://127.0.0.1:8080", false, ""),
-            ],
-            ..Default::default()
-        };
-        assert!(
-            entry_plan(&s, &s.entries[0], Path::new("/nonexistent"))
-                .unwrap_err()
-                .contains("enable streaming")
+        assert!(matches!(&plans[0].1, Plan::CloudOpenAiCompat { key, .. } if key == "tok"));
+        assert_eq!(
+            plans[0].1.live_server(),
+            Some(("wss://example.com:8080/v1".into(), "tok", "es"))
         );
-        let plans = plans_for(&s, Path::new("/nonexistent")).unwrap();
-        assert_eq!(plans.len(), 1);
-        assert!(matches!(plans[0].1, Plan::CloudOpenAiCompat { .. }));
+        let cloud = cloud_plan_for("OpenAI", "", "key", "es").unwrap();
+        assert_eq!(cloud.live_server(), None);
     }
 
     #[test]
@@ -4108,7 +4140,7 @@ mod tests {
                 ws.send(tungstenite::Message::text("Done!")).unwrap();
             });
             let connection =
-                OnlineSession::open_with_authorization(&url, key, WS_HANDSHAKE_TIMEOUT);
+                OnlineSession::open_with_authorization(&url, key, "es", &[], WS_HANDSHAKE_TIMEOUT);
             assert_eq!(connection.unwrap().finish().unwrap(), "fixture");
             server.join().unwrap();
         }
@@ -4155,7 +4187,6 @@ mod tests {
             kind: SttEntryKind::SelfHosted,
             enabled: true,
             url: format!("ws://{address}"),
-            streaming: true,
             api_key: String::new(),
             provider: String::new(),
             model: String::new(),
@@ -4231,6 +4262,8 @@ mod tests {
         let session = OnlineSession::open_with_authorization(
             &format!("ws://127.0.0.1:{port}"),
             "",
+            "es",
+            &[],
             Duration::from_millis(200),
         )
         .unwrap();
@@ -4272,7 +4305,6 @@ mod tests {
                 url: String::new(),
                 model: "whisper-1".to_string(),
                 api_key: String::new(),
-                streaming: true,
             }],
             ..Default::default()
         };
@@ -4296,7 +4328,6 @@ mod tests {
                     url: String::new(),
                     model: String::new(),
                     api_key: String::new(),
-                    streaming: true,
                 },
                 SttChainEntry {
                     id: "ok".to_string(),
@@ -4307,7 +4338,6 @@ mod tests {
                     url: String::new(),
                     model: "whisper-1".to_string(),
                     api_key: "k".to_string(),
-                    streaming: true,
                 },
             ],
             ..Default::default()
@@ -5424,7 +5454,6 @@ mod tests {
                 url: String::new(),
                 model: String::new(),
                 api_key: "k".into(),
-                streaming: false,
             },
         );
         let (_, first) = engine_target(&s, data.path()).unwrap();
@@ -5474,7 +5503,7 @@ mod tests {
         let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let fallback_port = fallback.local_addr().unwrap().port();
         let fallback_hits = canned_http(fallback, openai_text_reply("fallback ok"));
-        let entry = |id: &str, url: String, streaming: bool| SttChainEntry {
+        let entry = |id: &str, url: String| SttChainEntry {
             id: id.into(),
             name: id.into(),
             kind: SttEntryKind::SelfHosted,
@@ -5483,13 +5512,12 @@ mod tests {
             url,
             model: String::new(),
             api_key: String::new(),
-            streaming,
         };
         let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
         let mut settings = writer.load_settings();
         settings.stt.entries = vec![
-            entry("ws", format!("ws://127.0.0.1:{slow_port}"), true),
-            entry("http", format!("http://127.0.0.1:{fallback_port}"), false),
+            entry("ws", format!("ws://127.0.0.1:{slow_port}")),
+            entry("http", format!("http://127.0.0.1:{fallback_port}")),
         ];
         settings.stt.vad_enabled = false;
         writer.save_settings(&settings).unwrap();
@@ -5560,6 +5588,7 @@ mod tests {
                     key: String::new(),
                     model: "default".into(),
                     lang: "en".into(),
+                    own: true,
                 },
             )],
             started: Instant::now(),
@@ -5738,7 +5767,6 @@ mod tests {
             url: format!("http://127.0.0.1:{port}"),
             model: String::new(),
             api_key: String::new(),
-            streaming: false,
         };
         let mut stt = SttSettings {
             entries: vec![entry("down", free_port())],
@@ -5944,7 +5972,6 @@ mod tests {
                 kind: SttEntryKind::SelfHosted,
                 enabled: true,
                 url,
-                streaming: false,
                 api_key: String::new(),
                 provider: String::new(),
                 model: String::new(),
@@ -6136,7 +6163,7 @@ mod tests {
         let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let fallback_port = fallback.local_addr().unwrap().port();
         let fallback_hits = canned_http(fallback, openai_text_reply("fallback ok"));
-        let entry = |id: &str, url: String, streaming: bool| SttChainEntry {
+        let entry = |id: &str, url: String| SttChainEntry {
             id: id.into(),
             name: id.into(),
             kind: SttEntryKind::SelfHosted,
@@ -6145,13 +6172,12 @@ mod tests {
             url,
             model: String::new(),
             api_key: String::new(),
-            streaming,
         };
         let writer = crate::store::Store::open(&root.path().join("state.db")).unwrap();
         let mut settings = writer.load_settings();
         settings.stt.entries = vec![
-            entry("ws", format!("ws://127.0.0.1:{mute_port}"), true),
-            entry("http", format!("http://127.0.0.1:{fallback_port}"), false),
+            entry("ws", format!("ws://127.0.0.1:{mute_port}")),
+            entry("http", format!("http://127.0.0.1:{fallback_port}")),
         ];
         settings.stt.vad_enabled = false;
         writer.save_settings(&settings).unwrap();

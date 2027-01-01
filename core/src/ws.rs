@@ -40,7 +40,14 @@ pub(crate) fn block_on<T>(work: impl Future<Output = Result<T, String>>) -> Resu
     done
 }
 
-pub(crate) async fn connect(url: &str, api_key: &str) -> Result<Socket, String> {
+/// What a computer that shares is told before the sound: the language, and
+/// the dictionary words. Other servers would not understand it.
+pub(crate) struct Wish<'a> {
+    pub language: &'a str,
+    pub prompt: Option<&'a str>,
+}
+
+pub(crate) async fn connect(url: &str, api_key: &str, wish: Wish<'_>) -> Result<Socket, String> {
     let mut request = url
         .trim()
         .into_client_request()
@@ -53,10 +60,19 @@ pub(crate) async fn connect(url: &str, api_key: &str) -> Result<Socket, String> 
     let tls = Connector::Rustls(Arc::new(crate::tls::client_config(api_key)?));
     let connecting =
         tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(tls));
-    let (socket, _) = timeout(CONNECT_LIMIT, connecting)
+    let (mut socket, answer) = timeout(CONNECT_LIMIT, connecting)
         .await
         .map_err(|_| "ws connect: no answer")?
         .map_err(|e| format!("ws connect: {e}"))?;
+    if answer
+        .headers()
+        .contains_key(crate::tls::sharing_tls::HEADER)
+    {
+        let language = Some(wish.language.trim()).filter(|code| !matches!(*code, "" | "auto"));
+        let wish = serde_json::json!({"language": language, "prompt": wish.prompt});
+        let sent = socket.send(Message::text(wish.to_string())).await;
+        sent.map_err(|e| format!("ws send: {e}"))?;
+    }
     Ok(socket)
 }
 
@@ -275,6 +291,49 @@ mod tests {
         assert_eq!(text, "One two");
     }
 
+    #[test]
+    #[allow(
+        clippy::result_large_err,
+        reason = "tungstenite defines the callback error type"
+    )]
+    fn only_a_computer_that_shares_is_told_the_dictionary() {
+        use tokio_tungstenite::tungstenite::accept_hdr;
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        for shares in [true, false] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let hello = |_: &Request, mut answer: Response| {
+                    if shares {
+                        let header = crate::tls::sharing_tls::HEADER;
+                        let yes = HeaderValue::from_static("1");
+                        answer.headers_mut().insert(header, yes);
+                    }
+                    Ok(answer)
+                };
+                let mut socket = accept_hdr(listener.accept().unwrap().0, hello).unwrap();
+                socket.read().unwrap()
+            });
+            block_on(async {
+                let wish = Wish {
+                    language: "es",
+                    prompt: Some("Aarón, niri"),
+                };
+                let mut socket = connect(&url, "", wish).await?;
+                let sent = socket.send(Message::binary(vec![0; 4])).await;
+                sent.map_err(|e| e.to_string())
+            })
+            .unwrap();
+            let first = server.join().unwrap();
+            if shares {
+                let wish = r#"{"language":"es","prompt":"Aarón, niri"}"#;
+                assert_eq!(first.to_text().unwrap(), wish);
+            } else {
+                assert!(first.is_binary());
+            }
+        }
+    }
+
     const PAUSE: &str = "a slow sentence";
 
     /// What `online` makes of a server that waits for `sound` messages (one
@@ -322,7 +381,11 @@ mod tests {
             while socket.read().is_ok() {}
         });
         block_on(async {
-            let socket = connect(&url, "").await?;
+            let wish = Wish {
+                language: "es",
+                prompt: Some("Aarón"),
+            };
+            let socket = connect(&url, "", wish).await?;
             // Three pieces, and an end that takes a moment.
             let mut left = 3;
             let sound = async || {
@@ -374,7 +437,11 @@ mod tests {
         let url = format!("ws://{}", listener.local_addr().unwrap());
         // It accepts, and then does nothing at all.
         let begun = Instant::now();
-        let refused = block_on(connect(&url, ""));
+        let wish = Wish {
+            language: "auto",
+            prompt: None,
+        };
+        let refused = block_on(connect(&url, "", wish));
         assert!(refused.unwrap_err().contains("no answer"));
         assert!(begun.elapsed() < 3 * CONNECT_LIMIT);
     }

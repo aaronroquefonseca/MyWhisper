@@ -16,6 +16,10 @@ use rustls::{DigitallySignedStruct, Error, SignatureScheme};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// A computer that shares says so in its answer to a WebSocket. It then takes
+/// `{"language": "es", "prompt": "words, names"}` before the sound, which
+/// other speech servers would not understand.
+pub const HEADER: &str = "x-mywhisper";
 /// Ends the name in the certificate.
 const ZONE: &str = "mywhisper-sharing";
 /// Keeps proofs of another version or use from passing as this one.

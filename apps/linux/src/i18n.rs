@@ -517,14 +517,13 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "This model only supports one language.",
             "Este modelo solo admite un idioma.",
         ),
-        "row.streaming" => ("Live text", "En directo"),
         "stt.selfhost.key.note" => (
             "For a computer sharing its model through MyWhisper, enter its sharing password. MyWhisper sends the key with each request. Leave it blank if the server doesn't require one.",
             "Si el otro ordenador comparte su modelo con MyWhisper, introduce la contraseña que usa para compartirlo. MyWhisper envía la clave con cada solicitud. Deja el campo en blanco si el servidor no la pide.",
         ),
         "stt.selfhost.stream.note" => (
-            "Turn on streaming for addresses starting with ws:// or wss://. The server transcribes as you speak, so you usually get the final text sooner after you stop. Leave it off for http:// or https://.",
-            "Activa el streaming si la dirección empieza por ws:// o wss://. El servidor transcribe mientras hablas, así que al terminar sueles recibir antes el texto definitivo. Déjalo desactivado para http:// y https://.",
+            "Computers that share their model through MyWhisper, and servers with a ws:// or wss:// address, transcribe as you speak. Other servers receive the recording when you finish.",
+            "Los ordenadores que comparten su modelo con MyWhisper y los servidores con dirección ws:// o wss:// transcriben mientras hablas. Los demás reciben la grabación cuando terminas.",
         ),
         "sync.svc.switch" => ("Enable device sync", "Activar sincronización"),
         "sync.svc.advertise" => (
@@ -915,10 +914,6 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "provider_test.need_key" => (
             "Enter an API key to test.",
             "Introduce una clave API para probar.",
-        ),
-        "provider_test.needs_streaming" => (
-            "Turn on “Live text” for addresses starting with ws:// or wss://.",
-            "Activa «En directo» si la dirección empieza por ws:// o wss://.",
         ),
         "provider_test.unsupported" => (
             "Dictation doesn't support this provider.",

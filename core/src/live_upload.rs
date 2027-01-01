@@ -167,7 +167,11 @@ impl Upload {
         if !is_ws(&self.entry.url) {
             return self.http(sound).await;
         }
-        let socket = crate::ws::connect(&self.entry.url, &self.entry.api_key).await?;
+        let wish = crate::ws::Wish {
+            language: &self.language,
+            prompt: self.prompt.as_deref(),
+        };
+        let socket = crate::ws::connect(&self.entry.url, &self.entry.api_key, wish).await?;
         self.ready.store(true, Ordering::SeqCst);
         crate::ws::online(socket, async || sound.next().await, QUIET).await
     }

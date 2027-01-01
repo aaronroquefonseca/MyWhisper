@@ -362,7 +362,6 @@ fn blocker_text(blocker: crate::provider_test::Blocker) -> &'static str {
         Blocker::BadUrl => tr("provider_test.bad_url"),
         Blocker::NeedModel => tr("provider_test.need_model"),
         Blocker::NeedKey => tr("provider_test.need_key"),
-        Blocker::NeedsStreaming => tr("provider_test.needs_streaming"),
         Blocker::Unsupported => tr("provider_test.unsupported"),
     }
 }
@@ -420,7 +419,6 @@ struct SttDraft {
     model_e: gtk4::glib::WeakRef<Entry>,
     key_e: gtk4::glib::WeakRef<Entry>,
     sh_key_e: gtk4::glib::WeakRef<Entry>,
-    stream_intent: Rc<RefCell<bool>>,
     /// Destination the key in the form was entered or saved for.
     bound: Rc<RefCell<Option<String>>>,
 }
@@ -451,7 +449,6 @@ impl SttDraft {
             url: self.url_e.upgrade()?.text().trim().to_string(),
             model: self.model_e.upgrade()?.text().trim().to_string(),
             api_key: key_e.upgrade()?.text().to_string(),
-            streaming: *self.stream_intent.borrow(),
         })
     }
 
@@ -2582,8 +2579,6 @@ struct SttForm {
     url_e: Entry,
     model_e: Entry,
     key_e: Entry,
-    stream_sw: Switch,
-    stream_intent: Rc<RefCell<bool>>,
     sh_key_e: Entry,
     provider_dd: DropDown,
     kind_dd: DropDown,
@@ -2787,12 +2782,6 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     form.name_e.set_text(&e.name);
                     form.url_e.set_text(&e.url);
                     form.model_e.set_text(&e.model);
-                    *form.stream_intent.borrow_mut() = e.streaming;
-                    {
-                        let ws = crate::transcribe::is_ws_url(e.url.trim_start());
-                        form.stream_sw.set_sensitive(ws);
-                        form.stream_sw.set_active(e.streaming && ws);
-                    }
                     form.provider_dd.set_selected(
                         STT_CLOUD_PROVIDERS
                             .iter()
@@ -3355,12 +3344,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let model_e = Entry::new();
     let key_e = Entry::new();
     let sh_key_e = Entry::new();
-    let stream_sw = Switch::new();
-    // Streaming intent (user's choice) vs display: the toggle shows
-    // intent && ws-url, so http(s) reads off. Guard silences the
-    // handler on programmatic flips.
-    let stream_intent = Rc::new(RefCell::new(true));
-    let stream_guard = Rc::new(RefCell::new(false));
     let provider_dd = DropDown::new(
         Some(StringList::new(&[
             "OpenAI", "Groq", "Mistral", "Gemini", "Deepgram",
@@ -3407,11 +3390,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             note.set_wrap(true);
             url_box.append(&note);
         }
-        let (b, _) = row(tr("row.streaming"));
-        b.append(&stream_sw);
-        stream_sw.set_valign(gtk4::Align::Center);
-        stream_sw.set_active(true);
-        url_box.append(&b);
         {
             let note = Label::new(Some(tr("stt.selfhost.stream.note")));
             note.add_css_class("dim");
@@ -3445,8 +3423,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         url_e: url_e.clone(),
         model_e: model_e.clone(),
         key_e: key_e.clone(),
-        stream_sw: stream_sw.clone(),
-        stream_intent: stream_intent.clone(),
         sh_key_e: sh_key_e.clone(),
         provider_dd: provider_dd.clone(),
         kind_dd: kind_dd.clone(),
@@ -3462,7 +3438,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         model_e: model_e.downgrade(),
         key_e: key_e.downgrade(),
         sh_key_e: sh_key_e.downgrade(),
-        stream_intent: stream_intent.clone(),
         bound: form.bound.clone(),
     };
     fill_stt_chain(&chain_list, state, &form, &add_local_btn);
@@ -3491,7 +3466,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
                         url: String::new(),
                         model: String::new(),
                         api_key: String::new(),
-                        streaming: true,
                     });
                 }
             }
@@ -3509,31 +3483,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         cloud_box.set_visible(false);
     }
     {
-        // Streaming toggle only applies to ws:// URLs (sherpa
-        // protocol). http(s) always uses request/response, so the
-        // toggle reads off there while intent is remembered.
-        let sw = stream_sw.clone();
-        let intent = stream_intent.clone();
-        let guard = stream_guard.clone();
-        let intent2 = intent.clone();
-        let guard2 = guard.clone();
-        let sync = move |url: &str| {
-            let ws = crate::transcribe::is_ws_url(url.trim_start());
-            sw.set_sensitive(ws);
-            *guard.borrow_mut() = true;
-            sw.set_active(*intent.borrow() && ws);
-            *guard.borrow_mut() = false;
-        };
-        sync(&url_e.text());
-        url_e.connect_changed(move |e| sync(&e.text()));
-        stream_sw.connect_state_set(move |_, active| {
-            if !*guard2.borrow() {
-                *intent2.borrow_mut() = active;
-            }
-            gtk4::glib::Propagation::Proceed
-        });
-    }
-    {
         // Cancel: drop the edit, reset the form.
         let form = form.clone();
         let cb = form.cancel_btn.clone();
@@ -3545,8 +3494,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             form.name_e.set_text("");
             form.key_e.set_text("");
             form.sh_key_e.set_text("");
-            *form.stream_intent.borrow_mut() = true;
-            form.stream_sw.set_active(false);
             form.url_e.set_text("http://localhost:8000");
             form.model_e.set_text("");
             form.provider_dd.set_selected(0);
@@ -3611,8 +3558,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             form.name_e.set_text("");
             form.key_e.set_text("");
             form.sh_key_e.set_text("");
-            *form.stream_intent.borrow_mut() = true;
-            form.stream_sw.set_active(false);
             persist_prefs(state.clone())();
             fill_stt_chain(&list, &state, &form, &alb1);
             super::app::toast(&ab_inner, tr("feedback.saved"));
@@ -3651,10 +3596,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         for dd in [&kind_dd, &provider_dd] {
             let refresh = refresh.clone();
             dd.connect_selected_notify(move |_| refresh());
-        }
-        {
-            let refresh = refresh.clone();
-            stream_sw.connect_active_notify(move |_| refresh());
         }
         refresh();
     }

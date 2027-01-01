@@ -244,7 +244,7 @@ const SHORTCUTS: &[Link] = &[
         icon: "network-server-symbolic",
         section: "Speech to Text",
         anchor: "remote-engine-form",
-        terms: "row.provider row.apikey row.serverurl row.streaming streaming websocket cloud nube",
+        terms: "row.provider row.apikey row.serverurl streaming websocket cloud nube",
     },
     Link {
         title: "action.editprompt",

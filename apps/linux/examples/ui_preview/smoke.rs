@@ -222,7 +222,6 @@ pub fn seed_ready(state: &AppState) {
         url: "http://192.0.2.20:8080".to_string(),
         model: String::new(),
         api_key: String::new(),
-        streaming: false,
     });
 }
 
@@ -242,7 +241,6 @@ pub fn seed_transcription_language(state: &AppState) {
             url: "http://127.0.0.1:9".to_string(),
             model: String::new(),
             api_key: String::new(),
-            streaming: false,
         },
     );
 }

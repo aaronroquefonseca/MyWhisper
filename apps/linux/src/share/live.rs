@@ -438,6 +438,7 @@ pub(super) fn upgrade(
     headers.insert(header::CONNECTION, word("Upgrade"));
     headers.insert(header::UPGRADE, word("websocket"));
     headers.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
+    headers.insert(crate::tls::sharing_tls::HEADER, word("1"));
     Some(response)
 }
 
