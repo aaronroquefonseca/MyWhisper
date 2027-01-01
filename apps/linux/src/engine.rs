@@ -599,7 +599,8 @@ impl Engine {
     }
 
     /// Transcribe 16 kHz audio, loading `spec` first when needed.
-    /// `language` is a code or "auto"; `words` bias the spelling.
+    /// `language` is a code or "auto"; `words` bias the spelling; `before` is
+    /// the text that came before, for models that can go on from it.
     pub fn transcribe(
         &self,
         spec: &Spec,
@@ -607,10 +608,12 @@ impl Engine {
         audio: &[f32],
         language: &str,
         words: &[String],
+        before: &str,
     ) -> Result<Text, String> {
         let request = Request::Run {
             language: language.to_string(),
             words: words.to_vec(),
+            before: before.to_string(),
         };
         let (mut losses, mut alone) = (0, false);
         loop {

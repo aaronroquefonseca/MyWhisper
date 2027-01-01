@@ -51,7 +51,6 @@ pub enum Blocker {
     NeedModel,
     NeedKey,
     /// A `ws(s)` server with Streaming off: dictation cannot use it.
-    NeedsStreaming,
     /// Dictation rejects this provider.
     Unsupported,
 }
@@ -202,9 +201,6 @@ pub fn stt_blocker(entry: &SttChainEntry) -> Option<Blocker> {
                 Some(Blocker::NeedUrl)
             } else if !valid_server_url(url, true) {
                 Some(Blocker::BadUrl)
-            } else if crate::transcribe::is_ws_url(url) {
-                // Settings checks TCP reachability for these servers.
-                (!entry.streaming).then_some(Blocker::NeedsStreaming)
             } else {
                 None
             }
@@ -794,7 +790,6 @@ mod tests {
             url: url.into(),
             model: String::new(),
             api_key: key.into(),
-            streaming: true,
         }
     }
 
@@ -1045,11 +1040,8 @@ mod tests {
             let e = stt(SttEntryKind::SelfHosted, "", bad, "");
             assert_eq!(stt_blocker(&e), Some(Blocker::BadUrl), "{bad}");
         }
-        let ws_off = SttChainEntry {
-            streaming: false,
-            ..stt(SttEntryKind::SelfHosted, "", "ws://127.0.0.1:6006", "")
-        };
-        assert_eq!(stt_blocker(&ws_off), Some(Blocker::NeedsStreaming));
+        let ws = stt(SttEntryKind::SelfHosted, "", "ws://127.0.0.1:6006", "");
+        assert_eq!(stt_blocker(&ws), None);
         let o = llm(LlmKind::Ollama, CloudLlm::OpenAI, "http://", "m", "");
         assert_eq!(llm_blocker(&o), Some(Blocker::BadUrl));
     }

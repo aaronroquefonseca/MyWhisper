@@ -12,6 +12,7 @@ All notable changes to the Android app are documented here. Tags: `android-vX.Y.
 
 ### Fixed
 - WebSocket servers that require a password or API key now connect.
+- With a `wss://` address, a computer running MyWhisper now gets your language and dictionary words too, as it already did with `https://`.
 - Cancelling the floating button while it is processing now stops right away. The cancelled dictation is no longer saved to History, pasted, or sent to a fallback provider, and the next dictation no longer waits for the slow request.
 - Pairing requests that don't arrive are retried, then stop after repeated failures.
 - Sync gives other devices the address of the network in use, instead of ones they may not reach.

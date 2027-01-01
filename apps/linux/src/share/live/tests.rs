@@ -17,16 +17,23 @@ fn start(settings: &SharingSettings) -> (Server, Arc<AtomicUsize>) {
         if wish.language.as_deref() == Some("xx") {
             return Err("no model".to_string());
         }
-        Ok(Live::repeat(Box::new(move |audio| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            if wish.language.as_deref() == Some("slow") {
-                std::thread::sleep(Duration::from_millis(600));
-            }
-            let mut words = vec![wish.language.clone().unwrap_or_default()];
-            words.extend(wish.words.clone());
-            words.extend((1..=audio.len() / SECOND).map(|n| format!("w{n}")));
-            Ok(words.join(" ").trim().to_string())
-        })))
+        Ok(Live::repeat(
+            true,
+            crate::live::Model {
+                part: 20 * SECOND,
+                goes_on: false,
+            },
+            Box::new(move |audio, _| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if wish.language.as_deref() == Some("slow") {
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+                let mut words = vec![wish.language.clone().unwrap_or_default()];
+                words.extend(wish.words.clone());
+                words.extend((1..=audio.len() / SECOND).map(|n| format!("w{n}")));
+                Ok(words.join(" ").trim().to_string())
+            }),
+        ))
     });
     let transcribe = Arc::new(|_| Err("not here".to_string()));
     (serve(settings, transcribe, listen).unwrap(), looks)
@@ -266,7 +273,9 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
     // Encrypted, as from another computer.
     let url = format!("wss://127.0.0.1:{}/v1/audio/transcriptions", settings.port);
     let open = |password: &str| {
-        OnlineSession::open_with_authorization(&url, password, Duration::from_secs(10))
+        let words = ["Aarón".to_string(), "niri".to_string()];
+        let limit = Duration::from_secs(10);
+        OnlineSession::open_with_authorization(&url, password, "es", &words, limit)
     };
     assert!(open("wrong").is_err());
     let speech = [0.25; SECOND / 5];
@@ -274,7 +283,8 @@ fn the_apps_websocket_client_gets_text_as_it_speaks() {
     for _ in 0..20 {
         session.send_chunk(&speech).unwrap();
     }
-    assert_eq!(session.finish().unwrap(), "w1 w2 w3 w4");
+    // It told the language and the dictionary words.
+    assert_eq!(session.finish().unwrap(), "es Aarón niri w1 w2 w3 w4");
 
     // By hand, with wishes and text on the way.
     let mut socket = connect(&settings);
