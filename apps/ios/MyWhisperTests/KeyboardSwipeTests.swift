@@ -99,6 +99,15 @@ final class KeyboardSwipeTests: XCTestCase {
             ("en_GB", "swipe", "swipe"),
             ("en_US", "typing", "typing"),
             ("es", "tambien", "también"),
+            // Spoken words that the written-text ranking used to leave out.
+            ("es", "hola", "hola"),
+            ("es", "dime", "dime"),
+            ("es", "jaja", "jaja"),
+            ("es", "necesito", "necesito"),
+            ("es", "viernes", "viernes"),
+            ("en_US", "ok", "ok"),
+            ("en_US", "wow", "wow"),
+            ("en_GB", "luckily", "luckily"),
         ]
         for (locale, keys, expected) in cases {
             let url = try XCTUnwrap(keyboard.url(forResource: "swipe-" + locale, withExtension: "txt"))

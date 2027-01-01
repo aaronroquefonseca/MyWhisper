@@ -67,18 +67,21 @@ Release notes use dated, release-linked headings and the categories in [the rele
 - **Speech to Text** tries providers from top to bottom until one succeeds.
   - **Local:** The app's speech engine runs Whisper, Parakeet, Nemotron,
     Orukeet, Cohere and Qwen. It runs in a separate process, keeps one model
-    in memory and opens no network port. Whistle uses its own CLI.
+    in memory and opens no network port. Whistle uses its own CLI. Every model
+    transcribes while you speak, so little is left to do when you stop.
   - **Self-hosted:** OpenAI-compatible HTTP or sherpa's WebSocket protocol
-    (`ws` or `wss`), with an optional bearer token.
+    (`ws` or `wss`), with an optional bearer token. A computer that shares its
+    model gets the audio while you speak, at its `https` address too.
   - **Cloud:** OpenAI, Groq, Mistral, Gemini and Deepgram.
   - **Dictionary:** HTTP transcription requests include spelling hints in
     each provider's format and within its limits. Mistral and Deepgram accept
     up to 100 terms. MyWhisper also applies a conservative byte limit for
     Deepgram Nova-3. With sherpa over `ws` or `wss`, configure hotwords on
-    the server. The protocol has no per-request dictionary field.
+    the server. The protocol has no per-request dictionary field, except for
+    computers that share their model (see below).
   - **Snippets:** Replacements happen on this device.
 - **Sharing** is off by default. It lets other devices send audio to this
-  computer and receive transcriptions from its local model. Choose one HTTP
+  computer and receive transcriptions from its local model. Choose one
   port and allow connections from this computer only or from the network.
   Network access requires a password. Enter it as the API key on each
   connecting device.
@@ -87,12 +90,17 @@ Release notes use dated, release-linked headings and the categories in [the rele
   - **Live transcription:** All local models can return text while you speak.
     Over HTTP, send OpenAI's `stream=true` before the WAV file and upload
     the audio as you record it. Transcription starts immediately. WebSocket
-    clients can use sherpa's streaming protocol on the same port.
+    clients can use sherpa's streaming protocol on the same port. The answer
+    to the WebSocket request has the header `x-mywhisper`. Before the audio,
+    you can send `{"language": "es", "prompt": "words, names"}`.
   - **Simultaneous transcriptions:** The default is two recordings at a time.
     They share the loaded model and take turns, so a short recording can
     finish before a long one.
-  - **Security:** HTTP traffic is unencrypted. Outside a trusted network,
-    use an HTTPS proxy configured to forward WebSocket connections.
+  - **Security:** Only HTTPS and WSS are accepted over the network. MyWhisper
+    apps use the password to verify the computer, so there's no certificate
+    to install. Other clients and reverse proxies must be configured to
+    accept the self-signed certificate. Programs on the same computer can
+    still use HTTP.
 - **Sync**: serverless device-to-device over encrypted TCP
   (Noise_XX, ed25519 session proofs), mDNS discovery, LWW merge.
 - **State**: single encrypted `state.db` (`~/.local/share/mywhisper/`),

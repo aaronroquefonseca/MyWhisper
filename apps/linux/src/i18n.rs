@@ -322,15 +322,6 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.dl.failed" => ("Failed: {err}", "Falló: {err}"),
         "stt.dl.discard" => ("Remove incomplete download", "Eliminar descarga incompleta"),
         "stt.local.add" => ("Add on-device engine", "Añadir motor local"),
-        "stt.models.full" => ("Fully supported", "Totalmente compatible"),
-        "stt.models.nostream" => (
-            "The final text appears when you finish speaking.",
-            "El texto definitivo aparece cuando terminas de hablar.",
-        ),
-        "stt.models.neither" => (
-            "The final text appears when you finish speaking. This model doesn't use the dictionary.",
-            "El texto definitivo aparece cuando terminas de hablar. Este modelo no usa el diccionario.",
-        ),
         "stt.models.nodict" => ("No dictionary support", "No usa el diccionario"),
         "group.speechengine" => ("Speech engine", "Motor de voz"),
         "engine.pack" => ("Speech engine", "Motor de voz"),
@@ -392,8 +383,8 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "share.password.new" => ("Generate", "Generar"),
         "share.password.short" => ("Use at least 8 characters", "Usa al menos 8 caracteres"),
         "share.password.about" => (
-            "Enter this password as the API key on the other device. Audio and passwords are sent unencrypted. Only share on networks you trust.",
-            "Introduce esta contraseña como clave API en el otro dispositivo. El audio y la contraseña se envían sin cifrar. Comparte solo en redes de confianza.",
+            "Enter this password as the API key on the other device. The connection between devices is encrypted.",
+            "Introduce esta contraseña como clave API en el otro dispositivo. La conexión entre ambos está cifrada.",
         ),
         "share.at_once" => ("Simultaneous transcriptions", "Transcripciones simultáneas"),
         "share.at_once.about" => (
@@ -424,21 +415,10 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "row.language" => ("Language", "Idioma"),
         "row.vad" => ("Voice activity detection", "Detección de actividad de voz"),
         "row.vadthreshold" => ("Minimum speech volume", "Volumen mínimo de la voz"),
-        "group.spec" => (
-            "Early transcription (Whisper)",
-            "Transcripción anticipada (Whisper)",
-        ),
-        "spec.note" => (
-            "Experimental. Not recommended. Whisper uses speculative passes to transcribe parts of the recording as you speak, so there's less to do when you stop.",
-            "Función experimental. No se recomienda activarla. Whisper hace pasadas especulativas para transcribir partes de la grabación mientras hablas y reducir la espera al terminar.",
-        ),
-        "row.specenable" => ("Early transcription", "Transcripción anticipada"),
-        "row.specupdate" => ("Update every (s)", "Actualizar cada (s)"),
-        "row.specoverlap" => ("Overlap (s)", "Solapamiento (s)"),
         "row.livepreview" => ("Live transcription preview", "Vista previa en directo"),
         "stt.live.note" => (
-            "Text appears in the recording indicator as you speak. Works with all models on this computer and with your own server if it supports live transcription. For Whisper, turn off “Early transcription” to use it.",
-            "El texto aparece en el indicador de grabación mientras hablas. Funciona con todos los modelos de este ordenador y con tu propio servidor si admite la transcripción en directo. Si usas Whisper, desactiva «Transcripción anticipada».",
+            "Text appears in the recording indicator as you speak. Works with all models on this computer and with your own server if it supports live transcription.",
+            "El texto aparece en el indicador de grabación mientras hablas. Funciona con todos los modelos de este ordenador y con tu propio servidor si admite la transcripción en directo.",
         ),
         "row.ollamaurl" => ("Ollama URL", "URL de Ollama"),
         "row.ollamamodel" => ("Ollama model", "Modelo Ollama"),
@@ -537,14 +517,13 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "This model only supports one language.",
             "Este modelo solo admite un idioma.",
         ),
-        "row.streaming" => ("Live text", "En directo"),
         "stt.selfhost.key.note" => (
             "For a computer sharing its model through MyWhisper, enter its sharing password. MyWhisper sends the key with each request. Leave it blank if the server doesn't require one.",
             "Si el otro ordenador comparte su modelo con MyWhisper, introduce la contraseña que usa para compartirlo. MyWhisper envía la clave con cada solicitud. Deja el campo en blanco si el servidor no la pide.",
         ),
         "stt.selfhost.stream.note" => (
-            "Turn on streaming for addresses starting with ws:// or wss://. The server transcribes as you speak, so you usually get the final text sooner after you stop. Leave it off for http:// or https://.",
-            "Activa el streaming si la dirección empieza por ws:// o wss://. El servidor transcribe mientras hablas, así que al terminar sueles recibir antes el texto definitivo. Déjalo desactivado para http:// y https://.",
+            "Computers that share their model through MyWhisper, and servers with a ws:// or wss:// address, transcribe as you speak. Other servers receive the recording when you finish.",
+            "Los ordenadores que comparten su modelo con MyWhisper y los servidores con dirección ws:// o wss:// transcriben mientras hablas. Los demás reciben la grabación cuando terminas.",
         ),
         "sync.svc.switch" => ("Enable device sync", "Activar sincronización"),
         "sync.svc.advertise" => (
@@ -936,10 +915,6 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Enter an API key to test.",
             "Introduce una clave API para probar.",
         ),
-        "provider_test.needs_streaming" => (
-            "Turn on “Live text” for addresses starting with ws:// or wss://.",
-            "Activa «En directo» si la dirección empieza por ws:// o wss://.",
-        ),
         "provider_test.unsupported" => (
             "Dictation doesn't support this provider.",
             "El dictado no admite este proveedor.",
@@ -1325,14 +1300,8 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Rápido · Muchos idiomas · Detecta el idioma automáticamente",
         ),
         "backend.caption.8" => ("English-only, fast", "Rápido, solo en inglés"),
-        "backend.caption.9" => (
-            "English · Text appears as you speak",
-            "Inglés · El texto aparece mientras hablas",
-        ),
-        "backend.caption.10" => (
-            "15 languages · Text appears as you speak",
-            "15 idiomas · El texto aparece mientras hablas",
-        ),
+        "backend.caption.9" => ("English only", "Solo en inglés"),
+        "backend.caption.10" => ("15 languages", "15 idiomas"),
         "backend.caption.11" => (
             "14 languages · You must choose the language",
             "14 idiomas · Tienes que elegir el idioma",

@@ -125,4 +125,56 @@ mod tests {
         );
         assert!(run("stt", &stt(&url)).unwrap_err().contains("404"));
     }
+
+    /// As `apps/linux/src/tls.rs` makes it. Answers every connection.
+    fn shared_computer(password: &str) -> String {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let public = rcgen::PublicKeyData::subject_public_key_info(&key);
+        let name = crate::tls::sharing_tls::name(password, "00ff", &public);
+        let certificate = rcgen::CertificateParams::new([name])
+            .and_then(|params| params.self_signed(&key))
+            .unwrap();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der());
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.der().clone()], key.into())
+            .unwrap();
+        let config = std::sync::Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let tls = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut stream = rustls::StreamOwned::new(tls, socket.unwrap());
+                let mut heard = Vec::new();
+                let mut piece = [0u8; 16_384];
+                // The form ends with its boundary and two dashes.
+                while !heard.ends_with(b"--\r\n") {
+                    match stream.read(&mut piece) {
+                        Ok(n) if n > 0 => heard.extend(&piece[..n]),
+                        _ => break,
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"text\":\"heard\"}",
+                );
+                let _ = stream.flush();
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_shared_computer_is_known_by_the_password() {
+        assert_eq!(
+            run("stt", &stt(&shared_computer("k"))).as_deref(),
+            Ok("heard")
+        );
+        let error = run("stt", &stt(&shared_computer("other"))).unwrap_err();
+        // The phone apps call this a problem with the key.
+        assert!(error.contains("unauthorized"), "{error}");
+    }
 }

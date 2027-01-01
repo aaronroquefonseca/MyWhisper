@@ -148,7 +148,7 @@ struct SttEntryForm: View {
                 if kind == .selfHosted {
                     Section {
                         // This phone's own address never works; show what a computer at home looks like.
-                        LabeledField(label: "Server address", text: $url, prompt: "http://192.168.1.20:8080", isURL: true)
+                        LabeledField(label: "Server address", text: $url, prompt: "https://192.168.1.20:8080", isURL: true)
                         LabeledField(label: "Model", text: $model, prompt: "Required")
                         LabeledField(label: "API key", text: $apiKey, prompt: "Optional", isSecure: true)
                     } footer: {

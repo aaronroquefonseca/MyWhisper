@@ -343,7 +343,7 @@ fn post_openai_compat(
     prompt: Option<&str>,
     wav: Vec<u8>,
 ) -> Result<String, String> {
-    let client = crate::tls::blocking_client()?
+    let client = crate::tls::blocking_client(api_key)?
         .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
         .build()
@@ -363,7 +363,12 @@ fn post_openai_compat(
     {
         form = form.text("prompt", p.to_string());
     }
-    let mut req = client.post(url).multipart(form);
+    let kind = format!("multipart/form-data; boundary={}", form.boundary());
+    // In one piece: a streamed form hides why a connection failed.
+    let mut body = Vec::new();
+    std::io::Read::read_to_end(&mut form.into_reader(), &mut body)
+        .map_err(|e| format!("multipart: {e}"))?;
+    let mut req = client.post(url).header("Content-Type", kind).body(body);
     if !api_key.trim().is_empty() {
         req = req.bearer_auth(api_key.trim());
     }
@@ -407,7 +412,7 @@ fn post_deepgram(
     if !language.trim().is_empty() && language != "auto" {
         url.push_str(&format!("&language={}", language.trim()));
     }
-    let client = crate::tls::blocking_client()?
+    let client = crate::tls::blocking_client(api_key)?
         .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
         .build()
@@ -492,7 +497,7 @@ fn post_gemini(
     } else {
         model.trim()
     };
-    let client = crate::tls::blocking_client()?
+    let client = crate::tls::blocking_client(api_key)?
         .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
         .build()
@@ -516,11 +521,15 @@ fn post_gemini(
     Ok(gemini_answer(&v)?.trim().to_string())
 }
 
-fn ws_transcribe(entry: &SttChainEntry, pcm_f32: &[f32]) -> Result<String, String> {
+fn ws_transcribe(
+    entry: &SttChainEntry,
+    pcm_f32: &[f32],
+    wish: crate::ws::Wish<'_>,
+) -> Result<String, String> {
     let limit = std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS);
     crate::ws::block_on(async {
         let work = async {
-            let socket = crate::ws::connect(&entry.url, &entry.api_key).await?;
+            let socket = crate::ws::connect(&entry.url, &entry.api_key, wish).await?;
             if entry.streaming {
                 let mut chunks = pcm_f32.chunks(8000);
                 let sound = async || chunks.next().map(<[f32]>::to_vec);
@@ -560,7 +569,11 @@ pub(crate) fn transcribe_entry(
                 return Err("self-hosted entry has no URL".to_string());
             }
             if is_ws(&entry.url) {
-                let text = ws_transcribe(entry, pcm_f32)?;
+                let wish = crate::ws::Wish {
+                    language: &stt.language,
+                    prompt: prompt.as_deref(),
+                };
+                let text = ws_transcribe(entry, pcm_f32, wish)?;
                 Ok(Transcript {
                     text,
                     engine: format!("self-hosted {}", entry.url.trim()),

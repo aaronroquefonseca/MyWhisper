@@ -239,20 +239,12 @@ const SHORTCUTS: &[Link] = &[
         terms: "live text streaming",
     },
     Link {
-        title: "row.specenable",
-        subtitle: "group.spec",
-        icon: "audio-x-generic-symbolic",
-        section: "Speech to Text",
-        anchor: "early-transcription",
-        terms: "row.specupdate row.specoverlap speculative passes especulativas",
-    },
-    Link {
         title: "stt.remote.add",
         subtitle: "providers.speech",
         icon: "network-server-symbolic",
         section: "Speech to Text",
         anchor: "remote-engine-form",
-        terms: "row.provider row.apikey row.serverurl row.streaming streaming websocket cloud nube",
+        terms: "row.provider row.apikey row.serverurl streaming websocket cloud nube",
     },
     Link {
         title: "action.editprompt",
@@ -495,7 +487,6 @@ mod tests {
             ("preview live", "row.livepreview"),
             ("clipboard", "settings.clipboard"),
             ("history retention", "group.transcripts"),
-            ("speculative", "row.specenable"),
         ] {
             assert_eq!(
                 results(query).first().map(|link| link.title),

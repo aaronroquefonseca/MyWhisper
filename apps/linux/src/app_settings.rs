@@ -362,7 +362,6 @@ fn blocker_text(blocker: crate::provider_test::Blocker) -> &'static str {
         Blocker::BadUrl => tr("provider_test.bad_url"),
         Blocker::NeedModel => tr("provider_test.need_model"),
         Blocker::NeedKey => tr("provider_test.need_key"),
-        Blocker::NeedsStreaming => tr("provider_test.needs_streaming"),
         Blocker::Unsupported => tr("provider_test.unsupported"),
     }
 }
@@ -420,7 +419,6 @@ struct SttDraft {
     model_e: gtk4::glib::WeakRef<Entry>,
     key_e: gtk4::glib::WeakRef<Entry>,
     sh_key_e: gtk4::glib::WeakRef<Entry>,
-    stream_intent: Rc<RefCell<bool>>,
     /// Destination the key in the form was entered or saved for.
     bound: Rc<RefCell<Option<String>>>,
 }
@@ -451,7 +449,6 @@ impl SttDraft {
             url: self.url_e.upgrade()?.text().trim().to_string(),
             model: self.model_e.upgrade()?.text().trim().to_string(),
             api_key: key_e.upgrade()?.text().to_string(),
-            streaming: *self.stream_intent.borrow(),
         })
     }
 
@@ -1951,18 +1948,6 @@ fn fill_stt_models(
     marker.set_visible(false);
     container.append(&marker);
 
-    // What the model can't do is a trait, not an error.
-    let ability = |m: &stt::ModelEntry| match stt::capabilities(m) {
-        (true, true) => tr("stt.models.full"),
-        (true, false) => tr("stt.models.nodict"),
-        (false, true) => tr("stt.models.nostream"),
-        (false, false) => tr("stt.models.neither"),
-    };
-    // Said once when it is the same for all of them.
-    let shared = entries.windows(2).all(|m| ability(&m[0]) == ability(&m[1]));
-    if shared && let Some(m) = entries.first() {
-        container.append(&dim_label(ability(m)));
-    }
     let group = || gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
     let columns = (group(), group());
 
@@ -1999,7 +1984,7 @@ fn fill_stt_models(
                 }
             }
         };
-        let note = (!shared).then(|| ability(m));
+        let note = (!stt::uses_dictionary(m)).then(|| tr("stt.models.nodict"));
         let pack = Pack::for_vendor(vendor);
         container.append(&model_card(
             state,
@@ -2594,8 +2579,6 @@ struct SttForm {
     url_e: Entry,
     model_e: Entry,
     key_e: Entry,
-    stream_sw: Switch,
-    stream_intent: Rc<RefCell<bool>>,
     sh_key_e: Entry,
     provider_dd: DropDown,
     kind_dd: DropDown,
@@ -2799,12 +2782,6 @@ fn fill_stt_chain(list: &GtkBox, state: &Rc<AppState>, form: &SttForm, add_local
                     form.name_e.set_text(&e.name);
                     form.url_e.set_text(&e.url);
                     form.model_e.set_text(&e.model);
-                    *form.stream_intent.borrow_mut() = e.streaming;
-                    {
-                        let ws = crate::transcribe::is_ws_url(e.url.trim_start());
-                        form.stream_sw.set_sensitive(ws);
-                        form.stream_sw.set_active(e.streaming && ws);
-                    }
                     form.provider_dd.set_selected(
                         STT_CLOUD_PROVIDERS
                             .iter()
@@ -3295,7 +3272,8 @@ fn sharing_line(state: &AppState, wanted: &crate::settings::SharingSettings) -> 
                 .then(crate::net::lan_ip)
                 .flatten()
                 .map_or("localhost".to_string(), |ip| ip.to_string());
-            (format!("http://{host}:{port}"), true)
+            let scheme = if network { "https" } else { "http" };
+            (format!("{scheme}://{host}:{port}"), true)
         }
         Status::Failed { port: p, taken } if p == wanted.port => {
             let reason = if taken {
@@ -3366,12 +3344,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let model_e = Entry::new();
     let key_e = Entry::new();
     let sh_key_e = Entry::new();
-    let stream_sw = Switch::new();
-    // Streaming intent (user's choice) vs display: the toggle shows
-    // intent && ws-url, so http(s) reads off. Guard silences the
-    // handler on programmatic flips.
-    let stream_intent = Rc::new(RefCell::new(true));
-    let stream_guard = Rc::new(RefCell::new(false));
     let provider_dd = DropDown::new(
         Some(StringList::new(&[
             "OpenAI", "Groq", "Mistral", "Gemini", "Deepgram",
@@ -3418,11 +3390,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             note.set_wrap(true);
             url_box.append(&note);
         }
-        let (b, _) = row(tr("row.streaming"));
-        b.append(&stream_sw);
-        stream_sw.set_valign(gtk4::Align::Center);
-        stream_sw.set_active(true);
-        url_box.append(&b);
         {
             let note = Label::new(Some(tr("stt.selfhost.stream.note")));
             note.add_css_class("dim");
@@ -3456,8 +3423,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         url_e: url_e.clone(),
         model_e: model_e.clone(),
         key_e: key_e.clone(),
-        stream_sw: stream_sw.clone(),
-        stream_intent: stream_intent.clone(),
         sh_key_e: sh_key_e.clone(),
         provider_dd: provider_dd.clone(),
         kind_dd: kind_dd.clone(),
@@ -3473,7 +3438,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         model_e: model_e.downgrade(),
         key_e: key_e.downgrade(),
         sh_key_e: sh_key_e.downgrade(),
-        stream_intent: stream_intent.clone(),
         bound: form.bound.clone(),
     };
     fill_stt_chain(&chain_list, state, &form, &add_local_btn);
@@ -3502,7 +3466,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
                         url: String::new(),
                         model: String::new(),
                         api_key: String::new(),
-                        streaming: true,
                     });
                 }
             }
@@ -3520,31 +3483,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         cloud_box.set_visible(false);
     }
     {
-        // Streaming toggle only applies to ws:// URLs (sherpa
-        // protocol). http(s) always uses request/response, so the
-        // toggle reads off there while intent is remembered.
-        let sw = stream_sw.clone();
-        let intent = stream_intent.clone();
-        let guard = stream_guard.clone();
-        let intent2 = intent.clone();
-        let guard2 = guard.clone();
-        let sync = move |url: &str| {
-            let ws = crate::transcribe::is_ws_url(url.trim_start());
-            sw.set_sensitive(ws);
-            *guard.borrow_mut() = true;
-            sw.set_active(*intent.borrow() && ws);
-            *guard.borrow_mut() = false;
-        };
-        sync(&url_e.text());
-        url_e.connect_changed(move |e| sync(&e.text()));
-        stream_sw.connect_state_set(move |_, active| {
-            if !*guard2.borrow() {
-                *intent2.borrow_mut() = active;
-            }
-            gtk4::glib::Propagation::Proceed
-        });
-    }
-    {
         // Cancel: drop the edit, reset the form.
         let form = form.clone();
         let cb = form.cancel_btn.clone();
@@ -3556,8 +3494,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             form.name_e.set_text("");
             form.key_e.set_text("");
             form.sh_key_e.set_text("");
-            *form.stream_intent.borrow_mut() = true;
-            form.stream_sw.set_active(false);
             form.url_e.set_text("http://localhost:8000");
             form.model_e.set_text("");
             form.provider_dd.set_selected(0);
@@ -3622,8 +3558,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
             form.name_e.set_text("");
             form.key_e.set_text("");
             form.sh_key_e.set_text("");
-            *form.stream_intent.borrow_mut() = true;
-            form.stream_sw.set_active(false);
             persist_prefs(state.clone())();
             fill_stt_chain(&list, &state, &form, &alb1);
             super::app::toast(&ab_inner, tr("feedback.saved"));
@@ -3662,10 +3596,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         for dd in [&kind_dd, &provider_dd] {
             let refresh = refresh.clone();
             dd.connect_selected_notify(move |_| refresh());
-        }
-        {
-            let refresh = refresh.clone();
-            stream_sw.connect_active_notify(move |_| refresh());
         }
         refresh();
     }
@@ -4042,81 +3972,6 @@ fn stt_page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         rows.append(&note);
     }
     root.insert_child_after(&card, Some(&local_models));
-
-    // ---- Speculative streaming (whisper only, opt-in) ----
-    // Background passes + local agreement while held, tail decode on
-    // release. Only Whisper models use this (the others stream by
-    // themselves or decode after release).
-    let (card, rows) = group(tr("group.spec"));
-    {
-        let note = Label::new(Some(tr("spec.note")));
-        note.add_css_class("warn");
-        note.set_xalign(0.0);
-        note.set_wrap(true);
-        rows.append(&note);
-    }
-    {
-        let (b, _) = row(tr("row.specenable"));
-        let sw = Switch::new();
-        sw.set_active(state.settings.borrow().stt.spec_enabled);
-        sw.set_valign(gtk4::Align::Center);
-        {
-            let state = state.clone();
-            sw.connect_state_set(move |_, active| {
-                state.settings.borrow_mut().stt.spec_enabled = active;
-                persist_prefs(state.clone())();
-                gtk4::glib::Propagation::Proceed
-            });
-        }
-        b.append(&sw);
-        rows.append(&b);
-    }
-    spin_row(
-        &rows,
-        tr("row.specupdate"),
-        state.settings.borrow().stt.spec_update_secs as f64,
-        0.5,
-        5.0,
-        0.5,
-    );
-    spin_row(
-        &rows,
-        tr("row.specoverlap"),
-        state.settings.borrow().stt.spec_overlap_secs as f64,
-        0.0,
-        2.0,
-        0.25,
-    );
-    // spin_row controls are display-only; wire both to settings.
-    // The VAD spin above is already sensitive+wired: skip it.
-    {
-        let mut wired = 0;
-        let mut child = rows.first_child();
-        while let Some(row_box) = child {
-            let mut c = row_box.first_child();
-            while let Some(w) = c {
-                if let Ok(spin) = w.clone().downcast::<SpinButton>()
-                    && !spin.is_sensitive()
-                {
-                    spin.set_sensitive(true);
-                    let state = state.clone();
-                    let is_update = wired == 0;
-                    spin.connect_value_changed(move |s| {
-                        if is_update {
-                            state.settings.borrow_mut().stt.spec_update_secs = s.value() as f32;
-                        } else {
-                            state.settings.borrow_mut().stt.spec_overlap_secs = s.value() as f32;
-                        }
-                        persist_prefs(state.clone())();
-                    });
-                    wired += 1;
-                }
-                c = w.next_sibling();
-            }
-            child = row_box.next_sibling();
-        }
-    }
-    append_collapsible(&root, &card, tr("group.spec")).set_widget_name("early-transcription");
 
     // ---- Local-config visibility ----
     // Engine/models/language always show: they configure the local

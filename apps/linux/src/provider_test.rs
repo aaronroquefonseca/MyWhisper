@@ -51,7 +51,6 @@ pub enum Blocker {
     NeedModel,
     NeedKey,
     /// A `ws(s)` server with Streaming off: dictation cannot use it.
-    NeedsStreaming,
     /// Dictation rejects this provider.
     Unsupported,
 }
@@ -202,9 +201,6 @@ pub fn stt_blocker(entry: &SttChainEntry) -> Option<Blocker> {
                 Some(Blocker::NeedUrl)
             } else if !valid_server_url(url, true) {
                 Some(Blocker::BadUrl)
-            } else if crate::transcribe::is_ws_url(url) {
-                // Settings checks TCP reachability for these servers.
-                (!entry.streaming).then_some(Blocker::NeedsStreaming)
             } else {
                 None
             }
@@ -506,8 +502,9 @@ enum Auth<'a> {
 
 /// Same-origin redirects only: a credential never follows a hop to
 /// another scheme, host, or port.
-fn client() -> Option<Client> {
+fn client(key: &str) -> Option<Client> {
     Client::builder()
+        .use_preconfigured_tls(crate::tls::client_config(key).ok()?)
         .timeout(PROBE_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let same_origin = attempt
@@ -533,7 +530,12 @@ fn fetch(url: &str, configured: &str, auth: Auth) -> Result<(u16, String), Outco
     if !same_origin || !matches!(parsed.scheme(), "http" | "https") {
         return Err(Outcome::Blocked(Blocker::BadUrl));
     }
-    let client = client().ok_or(Outcome::Network)?;
+    let key = match auth {
+        Auth::Bearer(key) => key,
+        // Only for clouds.
+        Auth::Header(..) | Auth::Anthropic(_) => "",
+    };
+    let client = client(key).ok_or(Outcome::Network)?;
     let mut req = client.get(parsed).header("Accept", "application/json");
     req = match auth {
         Auth::Bearer(k) if k.trim().is_empty() => req,
@@ -550,7 +552,9 @@ fn fetch(url: &str, configured: &str, auth: Auth) -> Result<(u16, String), Outco
 }
 
 fn transport_outcome(e: &reqwest::Error) -> Outcome {
-    if e.is_timeout() {
+    if crate::tls::wrong_password(e) {
+        Outcome::KeyRejected
+    } else if e.is_timeout() {
         Outcome::Timeout
     } else if e.is_redirect() {
         Outcome::Redirected
@@ -786,7 +790,6 @@ mod tests {
             url: url.into(),
             model: String::new(),
             api_key: key.into(),
-            streaming: true,
         }
     }
 
@@ -1037,11 +1040,8 @@ mod tests {
             let e = stt(SttEntryKind::SelfHosted, "", bad, "");
             assert_eq!(stt_blocker(&e), Some(Blocker::BadUrl), "{bad}");
         }
-        let ws_off = SttChainEntry {
-            streaming: false,
-            ..stt(SttEntryKind::SelfHosted, "", "ws://127.0.0.1:6006", "")
-        };
-        assert_eq!(stt_blocker(&ws_off), Some(Blocker::NeedsStreaming));
+        let ws = stt(SttEntryKind::SelfHosted, "", "ws://127.0.0.1:6006", "");
+        assert_eq!(stt_blocker(&ws), None);
         let o = llm(LlmKind::Ollama, CloudLlm::OpenAI, "http://", "m", "");
         assert_eq!(llm_blocker(&o), Some(Blocker::BadUrl));
     }

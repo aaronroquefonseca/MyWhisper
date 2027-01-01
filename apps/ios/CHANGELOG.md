@@ -10,7 +10,12 @@ All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 
 ### Fixed
 - Adding or renaming a snippet with a phrase another snippet already uses no longer replaces that snippet. The editor stays open and says why.
+- Swipe typing knows thousands more everyday words, such as "hola", "necesito" and "dime" in Spanish, and "ok" and "wow" in English.
 - WebSocket servers that require a password or API key now connect.
+- With a `wss://` address, a computer running MyWhisper now gets your language and dictionary words too, as it already did with `https://`.
+
+### Security
+- The connection to a computer that shares its speech model is encrypted. Update MyWhisper on the computer too, then enter its new address, which starts with https://.
 
 ## [0.9.1] - 2026-12-23
 
