@@ -16,7 +16,9 @@ use crate::transcribe::quiet_point;
 /// New sound before words are shown again. Slow computers wait longer: at
 /// most half of the time goes to text that is thrown away.
 const LOOK: usize = ENGINE_RATE as usize;
-/// Silence that counts as a pause.
+/// A local microphone is checked every 40 ms. Three quiet frames can
+/// overlap the natural gap between a final word and hotkey release.
+const LOCAL_PAUSE: usize = ENGINE_RATE as usize * 120 / 1000;
 const PAUSE: usize = ENGINE_RATE as usize * 3 / 10;
 /// Working ahead must not hold up the final text for longer than this.
 const AHEAD: Duration = Duration::from_millis(500);
@@ -46,6 +48,7 @@ pub struct Repeat {
     model: Model,
     /// Words are shown while somebody speaks.
     shown: bool,
+    pause: usize,
     /// Text of the closed parts.
     closed: String,
     /// Sound after them, and the last look at it: how much it heard, and
@@ -120,6 +123,7 @@ impl Live {
             transcribe,
             model,
             shown,
+            pause: PAUSE,
             closed: String::new(),
             open: Vec::new(),
             look: None,
@@ -127,6 +131,18 @@ impl Live {
             failed: false,
             loudest: 0.0,
         })
+    }
+
+    /// Poll the local microphone more often. Shared streams retain their
+    /// existing cadence and pause policy.
+    pub(crate) fn local_mic(&mut self) {
+        if let Self::Repeat(repeat) = self {
+            repeat.pause = LOCAL_PAUSE;
+        }
+    }
+
+    pub(crate) fn at_pause(&self) -> bool {
+        matches!(self, Self::Repeat(repeat) if repeat.complete())
     }
 
     /// Hear more sound (16 kHz). The text so far, if it may have changed.
@@ -178,7 +194,7 @@ impl Repeat {
         let Some((heard, _)) = self.look else {
             return false;
         };
-        self.silent(&self.open[heard.saturating_sub(PAUSE)..])
+        self.silent(&self.open[heard.saturating_sub(self.pause)..])
     }
 
     fn look_now(&self) -> bool {
@@ -187,7 +203,8 @@ impl Repeat {
         }
         let new = self.open.len() - self.look.as_ref().map_or(0, |(heard, _)| *heard);
         let took = Duration::from_millis(TOOK.load(Ordering::Relaxed));
-        let paused = self.open.len() > PAUSE && self.silent(&self.open[self.open.len() - PAUSE..]);
+        let paused =
+            self.open.len() > self.pause && self.silent(&self.open[self.open.len() - self.pause..]);
         self.shown && new >= self.wait || paused && worth_it(new, took)
     }
 
@@ -334,6 +351,21 @@ mod tests {
             assert_eq!(worked, if again { first + all.len() } else { first });
             assert_eq!(text, heard(if again { &all } else { &all[..first] }));
         }
+    }
+
+    #[test]
+    fn local_pause_reuses_the_text_only_while_speech_stays_quiet() {
+        let (mut live, work) = listener(false);
+        live.local_mic();
+        live.hear(&vec![0.2; SECOND * 2], false).unwrap();
+        assert_eq!(live.hear(&[0.0; LOCAL_PAUSE - 1], false).unwrap(), None);
+        let text = live.hear(&[0.0], false).unwrap().unwrap();
+        assert!(live.at_pause());
+        assert_eq!(live.hear(&[0.0; SECOND], false).unwrap(), None);
+        assert_eq!(*work.lock().unwrap(), SECOND * 2 + LOCAL_PAUSE);
+        live.hear(&[0.012; SECOND / 20], true).unwrap();
+        assert!(!live.at_pause());
+        assert_ne!(live.finish().unwrap(), text);
     }
 
     #[test]

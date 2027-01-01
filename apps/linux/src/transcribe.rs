@@ -2055,7 +2055,8 @@ fn one_at_a_time(
 /// The text of a recording from our engine, mostly done when it ends.
 fn pump_local(mut live: Live, preview: bool, tap: &Tap) -> Result<String, String> {
     let released = || tap.stop.load(Ordering::Relaxed);
-    pump(tap, |chunk| {
+    live.local_mic();
+    pump(tap, 4, |chunk| {
         if !tap.wanted() {
             return Err("cancelled".into());
         }
@@ -2073,13 +2074,19 @@ fn pump_local(mut live: Live, preview: bool, tap: &Tap) -> Result<String, String
 }
 
 fn pump_online(mut session: OnlineSession, tap: &Tap) -> Result<String, String> {
-    pump(tap, |chunk| session.send_chunk_if(chunk, || tap.wanted()))?;
+    pump(tap, 20, |chunk| {
+        session.send_chunk_if(chunk, || tap.wanted())
+    })?;
     session.finish()
 }
 
-/// Send the recording as it grows: realtime ~200 ms cadence while held,
-/// then the settled tail.
-fn pump(tap: &Tap, mut send: impl FnMut(&[f32]) -> Result<(), String>) -> Result<(), String> {
+/// Feed the local pause detector every 40 ms, retaining 200 ms network
+/// frames. Both paths drain the settled tail on release.
+fn pump(
+    tap: &Tap,
+    ticks: usize,
+    mut send: impl FnMut(&[f32]) -> Result<(), String>,
+) -> Result<(), String> {
     let Tap {
         rec,
         stop,
@@ -2116,7 +2123,7 @@ fn pump(tap: &Tap, mut send: impl FnMut(&[f32]) -> Result<(), String>) -> Result
             .unwrap_or(0.0);
         if behind_secs <= 1.0 {
             // Short naps: the end must not wait for a long one.
-            for _ in 0..20 {
+            for _ in 0..ticks {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
