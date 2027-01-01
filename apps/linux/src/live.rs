@@ -267,12 +267,12 @@ mod tests {
         assert_eq!(*work.lock().unwrap(), 0);
 
         // Nor does the silence after a closed part.
-        let mut long = vec![0.2; 35 * SECOND];
+        let mut long = vec![0.2; 15 * SECOND];
         long.extend(vec![0.0; 6 * SECOND]);
         let (mut live, work) = listener(false);
         live.hear(&long, true).unwrap();
         let closed = *work.lock().unwrap();
-        assert!(closed > 35 * SECOND);
+        assert!(closed > 15 * SECOND);
         assert!(!live.finish().unwrap().contains(' '));
         assert_eq!(*work.lock().unwrap(), closed);
 

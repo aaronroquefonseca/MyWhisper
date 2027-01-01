@@ -339,13 +339,15 @@ fn capped_words(words: &[String], limit: usize) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Most audio in one go for models other than Whisper, which walks through
-/// any length by itself. They take it as a whole: others would wait for all
-/// of it, Parakeet needs 5 GB for 20 minutes, and Cohere stops writing after
-/// about 80 s of speech.
-pub(crate) const WHOLE_PART: usize = 40 * ENGINE_RATE as usize;
+/// Most audio in one go. Cut in pauses, parts of this length make as many
+/// mistakes as whole recordings (26 minutes of reading: Parakeet 1.7 and
+/// 1.8 % of the words, Whisper Base 4.5 and 4.5 %), and little is left to do
+/// when a recording ends. Whole ones would be worse for others who wait,
+/// Parakeet needs 5 GB for 20 minutes, and Cohere stops writing after about
+/// 80 s of speech.
+pub(crate) const WHOLE_PART: usize = 20 * ENGINE_RATE as usize;
 /// Audio this short is not split any further.
-const SHORT_PART: usize = 20 * ENGINE_RATE as usize;
+const SHORT_PART: usize = 10 * ENGINE_RATE as usize;
 
 /// Where to cut `audio` so that no word is split: the quietest moment
 /// in the 10 s before `latest`.
@@ -1204,8 +1206,6 @@ fn whistle_parse_stdout(stdout: &str) -> Option<String> {
 
 // Every needle wait is bounded; test builds shrink the bounds so the
 // stall tests finish fast.
-const NEEDLE_FEED_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
-const NEEDLE_FINISH_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 const NEEDLE_PASS_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 120 });
 const NEEDLE_OUTPUT_LIMIT: usize = 1024 * 1024;
 const NEEDLE_POLL: Duration = Duration::from_millis(5);
@@ -1304,202 +1304,6 @@ impl Drop for Needle {
     }
 }
 
-/// Whistle live session over a FIFO: needle `--audio-stream`
-/// decodes while the hold feeds PCM. Each NDJSON record
-/// `{"text","words","pending"}` carries only the newly committed
-/// words (verified against the binary). The FIFO lives in a private
-/// /dev/shm dir and never touches disk. Any stall or failure is Err
-/// and the caller re-decodes the full recording from file.
-pub struct WhistleStream {
-    // Field order is drop order: kill + reap needle, then remove the
-    // FIFO dir.
-    needle: Needle,
-    dir: tempfile::TempDir,
-    writer: Option<std::fs::File>,
-    header_sent: bool,
-    rate: u32,
-    committed: String,
-}
-
-impl WhistleStream {
-    pub fn open(
-        engine: &Path,
-        model: &Path,
-        keywords: Option<&Path>,
-        lang: &str,
-    ) -> Result<Self, String> {
-        use std::os::unix::ffi::OsStrExt;
-        let dir = tempfile::Builder::new()
-            .prefix(TMPFS_PREFIX)
-            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .tempdir_in(TMPFS_DIR)
-            .map_err(|e| format!("whistle FIFO dir: {e}"))?;
-        let fifo = dir.path().join("audio.wav");
-        let path = std::ffi::CString::new(fifo.as_os_str().as_bytes())
-            .map_err(|_| "whistle FIFO path".to_string())?;
-        // SAFETY: NUL-terminated path inside the private 0700 dir.
-        if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } != 0 {
-            return Err(format!("mkfifo: {}", std::io::Error::last_os_error()));
-        }
-        let mut cmd = Command::new(engine);
-        cmd.args([
-            "--model",
-            &model.to_string_lossy(),
-            "--audio",
-            &fifo.to_string_lossy(),
-            "--audio-stream",
-            "--audio-chunk",
-            "1",
-        ]);
-        if let Some(kw) = keywords {
-            cmd.args(["--audio-keywords", &kw.to_string_lossy()]);
-        }
-        if lang != "auto" && !lang.is_empty() {
-            cmd.args(["--audio-language", lang]);
-        }
-        Ok(Self {
-            needle: Needle::spawn(&mut cmd)?,
-            dir,
-            writer: None,
-            header_sent: false,
-            rate: 0,
-            committed: String::new(),
-        })
-    }
-
-    /// Feed source-rate s16 mono. Opens the FIFO on first call;
-    /// unknown-length WAV header convention (0xFFFFFFFF), verified
-    /// against the binary. Open and write retry non-blocking until
-    /// NEEDLE_FEED_TIMEOUT, so a needle that never opens or never
-    /// drains the FIFO fails this call instead of hanging the pump.
-    pub fn feed(&mut self, pcm: &[i16], rate: u32) -> Result<(), String> {
-        if pcm.is_empty() {
-            return Ok(());
-        }
-        let deadline = Instant::now() + NEEDLE_FEED_TIMEOUT;
-        if self.writer.is_none() {
-            self.writer = Some(self.open_fifo(deadline)?);
-            self.rate = rate;
-        }
-        let mut bytes = Vec::with_capacity(44 + pcm.len() * 2);
-        if !self.header_sent {
-            // RIFF/WAVE, 16-bit mono; lengths unknown (stream).
-            let mut hdr = [0u8; 44];
-            hdr[0..4].copy_from_slice(b"RIFF");
-            hdr[4..8].copy_from_slice(&0xFFFFFFFFu32.to_le_bytes());
-            hdr[8..12].copy_from_slice(b"WAVE");
-            hdr[12..16].copy_from_slice(b"fmt ");
-            hdr[16..20].copy_from_slice(&16u32.to_le_bytes());
-            hdr[20..22].copy_from_slice(&1u16.to_le_bytes());
-            hdr[22..24].copy_from_slice(&1u16.to_le_bytes());
-            hdr[24..28].copy_from_slice(&self.rate.to_le_bytes());
-            hdr[28..32].copy_from_slice(&(self.rate * 2).to_le_bytes());
-            hdr[32..34].copy_from_slice(&2u16.to_le_bytes());
-            hdr[34..36].copy_from_slice(&16u16.to_le_bytes());
-            hdr[36..40].copy_from_slice(b"data");
-            hdr[40..44].copy_from_slice(&0xFFFFFF00u32.to_le_bytes());
-            bytes.extend_from_slice(&hdr);
-            self.header_sent = true;
-        }
-        bytes.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
-        let mut rest = &bytes[..];
-        while !rest.is_empty() {
-            use std::io::Write;
-            let Some(writer) = self.writer.as_mut() else {
-                return Err("whistle FIFO closed".to_string());
-            };
-            match writer.write(rest) {
-                Ok(0) => return Err("whistle FIFO closed".to_string()),
-                Ok(n) => rest = &rest[n..],
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    self.retry(deadline, "write")?;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(format!("fifo write: {e}")),
-            }
-        }
-        self.read_committed()
-    }
-
-    fn open_fifo(&mut self, deadline: Instant) -> Result<std::fs::File, String> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let fifo = self.dir.path().join("audio.wav");
-        loop {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-                .open(&fifo)
-            {
-                Ok(file) => return Ok(file),
-                // ENXIO: needle has not opened the read end yet.
-                Err(e) if e.raw_os_error() == Some(libc::ENXIO) => self.retry(deadline, "open")?,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(format!("fifo open: {e}")),
-            }
-        }
-    }
-
-    /// One bounded FIFO retry step; also drains stdout so a full
-    /// output pipe never stalls needle's reads.
-    fn retry(&mut self, deadline: Instant, phase: &str) -> Result<(), String> {
-        if let Some(status) = self.needle.exited()? {
-            return Err(format!("needle exited during FIFO {phase}: {status}"));
-        }
-        if Instant::now() >= deadline {
-            return Err(format!("needle stalled on FIFO {phase}"));
-        }
-        self.read_committed()?;
-        std::thread::sleep(NEEDLE_POLL);
-        Ok(())
-    }
-
-    fn read_committed(&mut self) -> Result<(), String> {
-        self.needle.drain()?;
-        while let Some(end) = self.needle.out.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.needle.out.drain(..=end).collect();
-            self.commit(&line);
-        }
-        Ok(())
-    }
-
-    /// Append one record's committed text; `pending` is unstable
-    /// preview and never enters the result.
-    fn commit(&mut self, line: &[u8]) {
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(line)
-            && let Some(t) = v.get("text").and_then(|t| t.as_str())
-            && !t.trim().is_empty()
-        {
-            if !self.committed.is_empty() {
-                self.committed.push(' ');
-            }
-            self.committed.push_str(t.trim());
-        }
-    }
-
-    /// End the stream: close the FIFO (EOF), wait for needle to exit
-    /// within NEEDLE_FINISH_TIMEOUT, return the committed text. A
-    /// timeout or failed exit is Err, never a partial transcript.
-    pub fn finish(mut self) -> Result<String, String> {
-        let Some(writer) = self.writer.take() else {
-            return Err("whistle stream got no audio".to_string());
-        };
-        drop(writer);
-        let status = self
-            .needle
-            .wait_until(Instant::now() + NEEDLE_FINISH_TIMEOUT)?;
-        if !status.success() {
-            return Err(format!("needle stream exit: {status}"));
-        }
-        self.read_committed()?;
-        let tail = std::mem::take(&mut self.needle.out);
-        self.commit(&tail);
-        if self.committed.is_empty() {
-            return Err("whistle stream produced nothing".to_string());
-        }
-        Ok(std::mem::take(&mut self.committed))
-    }
-}
-
 const CAPTURE_LIMIT_REACHED: &str = "recording exceeded the capture limit; no transcript produced";
 
 fn pending_audio(rec: &Mutex<Recorder>, consumed: usize) -> Result<(Vec<i16>, u32), String> {
@@ -1508,57 +1312,6 @@ fn pending_audio(rec: &Mutex<Recorder>, consumed: usize) -> Result<(Vec<i16>, u3
         return Err(CAPTURE_LIMIT_REACHED.to_string());
     }
     Ok((recorder.samples_since(consumed), recorder.rate()))
-}
-
-/// Whistle FIFO pump: source-rate PCM straight to the live decoder
-/// (no resample — needle takes any rate). Read only new samples and
-/// keep the recorder whole for the file fallback. Returning drops the
-/// stream (needle reaped, FIFO dir removed) before the caller reports.
-fn pump_whistle(
-    mut stream: WhistleStream,
-    rec: Arc<Mutex<Recorder>>,
-    stop: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
-    preview: bool,
-    settled: Arc<AtomicBool>,
-) -> Result<String, String> {
-    let mut consumed = 0usize;
-    while !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
-        // Catch-up at source rate (see pump_online): burst while over
-        // ~1 s behind live so a slow-starting server converges.
-        let behind_secs = rec
-            .lock()
-            .map(|r| {
-                let rate = r.rate().max(1) as f64;
-                (r.len().saturating_sub(consumed) as f64) / rate
-            })
-            .unwrap_or(0.0);
-        if behind_secs <= 1.0 {
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        let (chunk, rate) = pending_audio(&rec, consumed)?;
-        if chunk.is_empty() || rate == 0 {
-            // Nothing new, or tap hasn't reported a rate yet: keep
-            // the backlog for the next tick.
-            continue;
-        }
-        consumed += chunk.len();
-        stream.feed(&chunk, rate)?;
-        if preview && !stream.committed.trim().is_empty() {
-            set_live_text(stream.committed.clone());
-        }
-    }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("cancelled".to_string());
-    }
-    // Settled audio only (see wait_settled): drain what the loop
-    // missed past release before finalizing the stream.
-    wait_settled(&settled);
-    let (chunk, rate) = pending_audio(&rec, consumed)?;
-    if !chunk.is_empty() && rate != 0 {
-        stream.feed(&chunk, rate)?;
-    }
-    stream.finish()
 }
 
 // ----------------------------------------------------------------- cloud
@@ -1840,8 +1593,6 @@ struct LiveUtterance {
     /// Duplicate of the online pump's socket, so discard can interrupt
     /// a send or read without waiting for the pump to see its flag.
     online_abort: Option<TcpStream>,
-    /// Whistle live stream: pump-owned finish, same channel shape.
-    whistle_rx: Option<mpsc::Receiver<Result<String, String>>>,
     /// Primary plan (drives session setup) + named fallbacks, in
     /// chain order. The worker tries each until one answers.
     plan: Plan,
@@ -2129,7 +1880,6 @@ pub fn begin_utterance_for(
             cancel: cancel.clone(),
             result_rx: None,
             online_abort: None,
-            whistle_rx: None,
             plan,
             fallbacks,
             started: Instant::now(),
@@ -2146,24 +1896,18 @@ pub fn begin_utterance_for(
     // and the stream is dropped unstarted.
     let attach = move |rx: mpsc::Receiver<Result<String, String>>,
                        start: Box<dyn FnOnce() + Send>,
-                       online_abort: Option<TcpStream>,
-                       whistle: bool|
+                       online_abort: Option<TcpStream>|
           -> bool {
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         let Some(sess) = live_guard.as_mut().filter(|s| s.press_seq == ticket.seq) else {
             return false;
         };
-        let (name, result) = if whistle {
-            ("whistle-pump", &mut sess.whistle_rx)
-        } else {
-            ("stt-pump", &mut sess.result_rx)
-        };
         // Not on the pool: it lasts as long as the recording.
-        if let Err(e) = crate::runtime::spawn_dedicated(name, start) {
+        if let Err(e) = crate::runtime::spawn_dedicated("stt-pump", start) {
             eprintln!("[stt] press: {e}");
             return false;
         }
-        *result = Some(rx);
+        sess.result_rx = Some(rx);
         sess.online_abort = online_abort;
         true
     };
@@ -2174,9 +1918,7 @@ pub fn begin_utterance_for(
         settled: settled.clone(),
         reset,
     };
-    if let Plan::Local { model, spec, lang } = &stream_plan {
-        let model: &'static stt::ModelEntry = model;
-        let (spec, lang) = (spec.clone(), lang.clone());
+    if matches!(stream_plan, Plan::Local { .. } | Plan::WhistleCli { .. }) {
         let (preview, vad_gate) = (
             stt.live_preview,
             stt.vad_enabled.then_some(stt.vad_threshold),
@@ -2185,27 +1927,28 @@ pub fn begin_utterance_for(
         let (tx, rx) = mpsc::channel();
         let hear = move || {
             let words = load_hint_words(&data_dir);
-            let live = if streams(model, &words) {
-                engine()
+            let live = match stream_plan {
+                Plan::Local { model, spec, lang } if streams(model, &words) => engine()
                     .stream(&spec, ticket.engine, &lang)
-                    .map(Live::Stream)
-            } else {
-                let parts = move |audio: &[f32]| {
-                    let heard = match vad_gate.map(|gate| audio::apply_vad(audio, gate)) {
-                        Some(audio::VadResult::Silence) => return Ok(String::new()),
-                        Some(audio::VadResult::Speech(heard)) => Cow::Owned(heard),
-                        None => Cow::Borrowed(audio),
+                    .map(Live::Stream),
+                plan => {
+                    let parts = move |audio: &[f32]| {
+                        let heard = match vad_gate.map(|gate| audio::apply_vad(audio, gate)) {
+                            Some(audio::VadResult::Silence) => return Ok(String::new()),
+                            Some(audio::VadResult::Speech(heard)) => Cow::Owned(heard),
+                            None => Cow::Borrowed(audio),
+                        };
+                        if heard.len() < MIN_SAMPLES_16K {
+                            return Ok(String::new());
+                        }
+                        transcribe_blocking(&plan, &heard, &words, ticket.engine)
                     };
-                    if heard.len() < MIN_SAMPLES_16K {
-                        return Ok(String::new());
-                    }
-                    local_transcribe(model, &spec, &lang, &heard, &words, ticket.engine)
-                };
-                Ok(Live::repeat(preview, one_at_a_time(parts, &tap)))
+                    Ok(Live::repeat(preview, one_at_a_time(parts, &tap)))
+                }
             };
             let _ = tx.send(live.and_then(|live| pump_local(live, preview, &tap)));
         };
-        attach(rx, Box::new(hear), None, false);
+        attach(rx, Box::new(hear), None);
     } else if let Some((url, key, lang)) = stream_plan.live_server() {
         let (key, lang) = (key.to_string(), lang.to_string());
         let must_share = matches!(stream_plan, Plan::CloudOpenAiCompat { .. });
@@ -2232,7 +1975,7 @@ pub fn begin_utterance_for(
                 let pump = move || {
                     let _ = tx.send(pump_online(session, &tap));
                 };
-                if !attach(rx, Box::new(pump), Some(abort), false) {
+                if !attach(rx, Box::new(pump), Some(abort)) {
                     eprintln!("[stt] press: released during stream setup; one-shot decode");
                 }
             }
@@ -2242,49 +1985,6 @@ pub fn begin_utterance_for(
         };
         if let Err(e) = crate::runtime::spawn_dedicated("stt-connect", setup) {
             eprintln!("[stt] press: {e}");
-        }
-    }
-    // Whistle live stream (FIFO + --audio-stream): decode overlaps the
-    // hold; the pump below feeds source-rate PCM as tapped. Setup
-    // failure falls back to single-file decode in the worker.
-    if let Plan::WhistleCli {
-        engine,
-        model,
-        lang,
-    } = &stream_plan
-    {
-        let words = load_hint_words(&data_dir);
-        // Dropping the keywords file removes it: after the pump, or
-        // here when the stream never starts.
-        let kw = write_keywords_file(&words);
-        match WhistleStream::open(engine, model, kw.as_deref(), lang) {
-            Ok(stream) => {
-                let (tx, rx) = mpsc::channel();
-                let rec = recorder.clone();
-                let stop_pump = stop.clone();
-                let cancel_pump = cancel.clone();
-                let preview = stt.live_preview;
-                let whistle_settled = settled.clone();
-                let _ = attach(
-                    rx,
-                    Box::new(move || {
-                        let _ = tx.send(pump_whistle(
-                            stream,
-                            rec,
-                            stop_pump,
-                            cancel_pump,
-                            preview,
-                            whistle_settled,
-                        ));
-                        drop(kw);
-                    }),
-                    None,
-                    true,
-                );
-            }
-            Err(e) => {
-                eprintln!("[stt] whistle stream unavailable ({e}); file fallback");
-            }
         }
     }
     None
@@ -2780,7 +2480,7 @@ fn finish_session(
         if !sess.reset.current() {
             return Ok(None);
         }
-        match result.map_err(|_| "online pump died".to_string())? {
+        match result.map_err(|_| "stream pump died".to_string())? {
             // Without any sound the microphone failed, which is told below.
             Ok(text) if text.is_empty() && silent_mic => {}
             Ok(text) => {
@@ -2795,23 +2495,6 @@ fn finish_session(
                 // Stream failed mid-hold: the recorder is intact
                 // after streaming, so fall through to file engines.
                 eprintln!("[stt] stream failed ({e}); falling back to file");
-            }
-        }
-    }
-    if let Some(rx) = &sess.whistle_rx {
-        // Live needle stream: committed text arrives as audio flows;
-        // failure falls back to single-file decode below.
-        let result = rx.recv();
-        if !sess.reset.current() {
-            return Ok(None);
-        }
-        match result.map_err(|_| "whistle pump died".to_string())? {
-            Ok(text) => {
-                return Ok(empty_to_none(text).map(|t| (t, secs, sess.retained_stream_wav())));
-            }
-            Err(e) if e == "cancelled" => return Ok(None),
-            Err(e) => {
-                eprintln!("[stt] whistle stream failed ({e}); file fallback");
             }
         }
     }
@@ -3961,16 +3644,9 @@ mod tests {
 
     #[test]
     fn whistle_failure_keeps_exit_status_without_child_output() {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = tempfile::tempdir().unwrap();
-        let engine = root.path().join("needle");
-        std::fs::write(
-            &engine,
-            "#!/bin/sh\necho private-stdout\necho private-stderr >&2\nexit 4\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let script = "echo private-stdout\necho private-stderr >&2\nexit 4";
+        let engine = fake_needle(root.path(), script);
         let error = whistle_pass(&engine, &engine, &engine, None, "auto").unwrap_err();
         assert_eq!(error, "needle: exit status: 4");
     }
@@ -4375,83 +4051,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(shm.path()).unwrap().count(), 0);
     }
 
-    #[test]
-    fn whistle_stream_fifo_is_private_and_removed_with_the_stream() {
-        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-        let _ = crate::runtime::init();
-        let engine = Path::new("/bin/true");
-        let stream = WhistleStream::open(engine, Path::new("model"), None, "auto").unwrap();
-        let fifo = stream.dir.path().join("audio.wav");
-        let stage = fifo.parent().unwrap().to_path_buf();
-        assert!(
-            std::fs::symlink_metadata(&fifo)
-                .unwrap()
-                .file_type()
-                .is_fifo()
-        );
-        assert_eq!(
-            std::fs::symlink_metadata(&fifo)
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-        let dir = std::fs::symlink_metadata(&stage).unwrap();
-        assert!(dir.is_dir());
-        assert_eq!(dir.permissions().mode() & 0o777, 0o700);
-        assert!(
-            stage
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(TMPFS_PREFIX)
-        );
-        drop(stream);
-        assert!(!stage.exists());
-    }
-
-    /// Live whistle FIFO check (needs needle + model on disk):
-    /// synthetic PCM through the real streaming session.
-    /// Ignored by default; run explicitly with files present.
-    #[test]
-    #[ignore]
-    fn whistle_stream_roundtrip() {
-        let _ = crate::runtime::init();
-        let home = std::env::var("HOME").unwrap();
-        let data = PathBuf::from(format!("{home}/.local/share/mywhisper"));
-        let engine = data.join("bin/needle/needle");
-        let model = data.join("models/whistle/whistle-v1/whistle.cact");
-        if !engine.exists() || !model.exists() {
-            eprintln!("SKIP: needle/model missing");
-            return;
-        }
-        // espeak speech at 16 kHz (built by the shell harness
-        // into /tmp/wtest16k.wav);decodes to real words.
-        let pcm: Vec<i16> = {
-            let wav = std::env::var("WHISTLE_TEST_WAV").unwrap_or("/tmp/wtest16k.wav".into());
-            let raw = std::fs::read(wav).expect("harness wav");
-            assert!(raw.len() > 44);
-            raw[44..]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                .collect()
-        };
-        let mut stream = WhistleStream::open(&engine, &model, None, "auto").expect("open");
-        for chunk in pcm.chunks(8000) {
-            stream.feed(chunk, 16_000).expect("feed");
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let text = stream.finish().expect("finish");
-        eprintln!("whistle stream text: {text:?}");
-    }
-
-    /// Pipeline regression: one post-cleanup expansion pass in every
-    /// cleanup mode (disabled, enabled-but-empty, chain-failed).
-    /// Fixtures are disposable (no transcripts, credentials, or
-    /// services; the failing chain errors without network).
     #[test]
     fn pipeline_expands_once_after_cleanup() {
         use crate::settings::{CloudLlm, LanguageModelSettings, LlmEntry, LlmKind};
@@ -5579,7 +5178,6 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             result_rx: None,
             online_abort: None,
-            whistle_rx: None,
             plan: whisper_plan(),
             fallbacks: vec![(
                 "http".into(),
@@ -5606,7 +5204,7 @@ mod tests {
         let _guard = serial();
         let root = tempfile::tempdir().unwrap();
         let pcm = [1_720; 4_800];
-        for (whistle, keep_audio) in [(false, true), (true, true), (false, false), (true, false)] {
+        for keep_audio in [true, false] {
             let recorder = Arc::new(Mutex::new(Recorder::default()));
             recorder.lock().unwrap().start(16_000);
             recorder.lock().unwrap().push(&pcm);
@@ -5614,119 +5212,47 @@ mod tests {
             session.keep_audio = keep_audio;
             let (reply, receive) = mpsc::channel();
             reply.send(Ok("fixture transcript".into())).unwrap();
-            if whistle {
-                session.whistle_rx = Some(receive);
-            } else {
-                session.result_rx = Some(receive);
-            }
+            session.result_rx = Some(receive);
             let (text, _, wav) = finish_session(session, &[]).unwrap().unwrap();
             assert_eq!(text, "fixture transcript");
             let expected = keep_audio.then(|| wav_bytes_16k(&pcm));
             assert!(
                 wav == expected,
-                "unexpected retained audio: whistle={whistle}, keep_audio={keep_audio}"
+                "unexpected retained audio: keep_audio={keep_audio}"
             );
         }
     }
 
-    /// Fake needle: stream mode records `pid fifo` then runs `body`;
-    /// file mode answers with the staged WAV size, proving the
-    /// fallback decoded the whole recording.
-    fn fake_needle(root: &Path, body: &str) -> PathBuf {
+    /// A needle that runs `script` instead.
+    fn fake_needle(root: &Path, script: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let engine = root.join("needle");
-        let script = format!(
-            "#!/bin/sh\ncase \" $* \" in\n*' --audio-stream '*)\n  echo \"$$ $4\" > \"{}\"\n  {body}\n  ;;\n*) echo \"{{\\\"text\\\":\\\"file $(stat -c %s \"$4\")\\\"}}\" ;;\nesac\n",
-            root.join("stream").display()
-        );
-        std::fs::write(&engine, script).unwrap();
+        std::fs::write(&engine, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
         engine
     }
 
     #[test]
-    fn whistle_stream_stalls_fall_back_to_full_file_decode() {
-        let _guard = serial();
-        // 3 s at 16 kHz: more than a 64 KiB pipe holds, so a reader
-        // that never drains blocks the write.
-        let pcm = vec![1_720i16; 48_000];
-        let full_file = format!("file {}", 44 + pcm.len() * 2);
-        let cases = [
-            ("never opens", "exec sleep 600", full_file.as_str()),
-            ("never reads", "exec 3<\"$4\"; exec sleep 600", &full_file),
-            (
-                "never exits",
-                "cat \"$4\" >/dev/null; echo '{\"text\":\"partial\",\"words\":[]}'; exec sleep 600",
-                &full_file,
-            ),
-            (
-                "healthy",
-                "cat \"$4\" >/dev/null; echo '{\"text\":\"hello\",\"words\":[],\"pending\":\"x\"}'; echo '{\"text\":\"world\",\"words\":[],\"pending\":\"\"}'",
-                "hello world",
-            ),
-        ];
-        for (name, body, expected) in cases {
-            let root = tempfile::tempdir().unwrap();
-            let engine = fake_needle(root.path(), body);
-            let model = root.path().join("whistle.cact");
-            let recorder = Arc::new(Mutex::new(Recorder::default()));
-            recorder.lock().unwrap().start(16_000);
-            recorder.lock().unwrap().push(&pcm);
-            let mut session = stopped_whisper_session(root.path(), recorder.clone(), free_port());
-            session.plan = Plan::WhistleCli {
-                engine: engine.clone(),
-                model: model.clone(),
-                lang: "auto".into(),
-            };
-            session.fallbacks.clear();
-            let stream = WhistleStream::open(&engine, &model, None, "auto").unwrap();
-            let (tx, rx) = mpsc::channel();
-            let (stop, cancel, settled) = (
-                session.stop.clone(),
-                session.cancel.clone(),
-                session.settled.clone(),
-            );
-            std::thread::spawn(move || {
-                let _ = tx.send(pump_whistle(stream, recorder, stop, cancel, false, settled));
-            });
-            session.whistle_rx = Some(rx);
-            let started = Instant::now();
-            let (text, _, _) = finish_session(session, &[]).unwrap().unwrap();
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "{name}: took {:?}",
-                started.elapsed()
-            );
-            assert_eq!(text, expected, "{name}");
-            let stream = std::fs::read_to_string(root.path().join("stream")).unwrap();
-            let (pid, fifo) = stream.trim().split_once(' ').unwrap();
-            assert!(
-                !Path::new(&format!("/proc/{pid}")).exists(),
-                "{name}: needle not killed and reaped"
-            );
-            assert!(
-                !Path::new(fifo).parent().unwrap().exists(),
-                "{name}: FIFO dir left behind"
-            );
-        }
-    }
-
-    #[test]
     fn whistle_file_pass_times_out_and_reaps() {
         let root = tempfile::tempdir().unwrap();
-        let engine = fake_needle(root.path(), "");
-        // File mode that never exits.
-        std::fs::write(
-            &engine,
-            "#!/bin/sh\necho $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 600\n",
-        )
-        .unwrap();
+        let engine = fake_needle(
+            root.path(),
+            "echo $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 600",
+        );
         let started = Instant::now();
         let error = whistle_pass(&engine, &engine, &engine, None, "auto").unwrap_err();
         assert_eq!(error, "needle timed out");
         assert!(started.elapsed() < NEEDLE_PASS_TIMEOUT + Duration::from_secs(3));
         let pid = std::fs::read_to_string(root.path().join("pid")).unwrap();
         assert!(!Path::new(&format!("/proc/{}", pid.trim())).exists());
+    }
+
+    #[test]
+    fn whistle_hears_silence_without_failing() {
+        let root = tempfile::tempdir().unwrap();
+        let engine = fake_needle(root.path(), "echo '{\"text\":\"\",\"language\":\"\"}'");
+        let pass = whistle_pass(&engine, &engine, &engine, None, "auto");
+        assert_eq!(pass.unwrap(), "");
     }
 
     #[test]
