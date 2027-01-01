@@ -24,6 +24,7 @@
 //!   after a while without use, at a growing distance if that fails.
 
 mod library;
+mod speed;
 mod worker;
 
 use std::collections::HashMap;
@@ -161,6 +162,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Worker {
+    /// For requests without a reply.
+    fn tell(&self, request: Request) {
+        let _ = write_frame(&mut lock(&self.link), &(0u64, request), &[]);
+    }
+
     fn spawn(mut command: Command, cpu_only: bool) -> std::io::Result<Self> {
         let (ours, theirs) = UnixStream::pair()?;
         if cpu_only {
@@ -168,6 +174,8 @@ impl Worker {
         }
         let child = command
             .env_remove("MYWHISPER_DB_KEY")
+            // For programs that compute all day. [`speed`] asks only when needed.
+            .env_remove("CUDA_DISABLE_PERF_BOOST")
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
             .spawn()?;
@@ -400,17 +408,16 @@ impl Engine {
         self.start(spec, ticket)
     }
 
-    /// A small piece of work for the graphics card, if the model is ready
-    /// there.
-    pub fn nudge(&self, spec: &Spec, ticket: u64) {
-        let ready = {
-            let state = lock(&self.state);
-            state.phase == Phase::Ready && state.device.is_some() && !state.on_processor()
-        };
-        if ready && !spec.cpu_only {
-            let silence = vec![0.0; crate::audio::ENGINE_RATE as usize];
-            let _ = self.transcribe(spec, ticket, &silence, "auto", &[], "");
-        }
+    /// Keep the graphics card at full speed until this is dropped, if the
+    /// model is ready there. See [`speed`].
+    pub fn hold(&self) -> Option<Hold> {
+        let state = lock(&self.state);
+        let ready = matches!(state.phase, Phase::Ready | Phase::Busy);
+        let worker = state.worker.clone();
+        let worker = worker.filter(|_| ready && !state.on_processor())?;
+        drop(state);
+        worker.tell(Request::Hold { on: true });
+        Some(Hold(worker))
     }
 
     /// Turn the engine off now, whatever it is doing, and free its memory.
@@ -703,7 +710,11 @@ impl Engine {
             state.streams += 1;
             state.streams
         };
-        let stream = Stream { job, id };
+        let stream = Stream {
+            job,
+            id,
+            _full_speed: self.hold(),
+        };
         let language = language.to_string();
         stream.ask(
             &Request::Begin {
@@ -716,16 +727,26 @@ impl Engine {
     }
 }
 
+/// See [`Engine::hold`].
+pub struct Hold(Arc<Worker>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.tell(Request::Hold { on: false });
+    }
+}
+
 pub struct Stream<'a> {
     job: Job<'a>,
     id: u64,
+    _full_speed: Option<Hold>,
 }
 
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
         // No reply comes, so nobody waits.
         let close = Request::Close { stream: self.id };
-        let _ = write_frame(&mut lock(&self.job.worker.link), &(0u64, close), &[]);
+        self.job.worker.tell(close);
     }
 }
 

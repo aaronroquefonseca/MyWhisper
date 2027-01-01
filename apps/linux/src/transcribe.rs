@@ -462,12 +462,14 @@ pub fn shared_live(
     {
         return Ok(Live::Stream(engine().stream(spec, ticket, lang)?));
     }
+    let full_speed = engine().hold();
     Ok(Live::repeat(
         true,
         now.live_model(),
         // The model may have been changed since. Only one is loaded, so
         // staying with the old one would load both in turns.
         Box::new(move |audio, before| {
+            let _until_the_end = &full_speed;
             transcribe_blocking(&plan()?, audio, &wish.words, before, ticket)
         }),
     ))
@@ -1953,7 +1955,8 @@ pub fn begin_utterance_for(
         let (tx, rx) = mpsc::channel();
         let hear = move || {
             let words = load_hint_words(&data_dir);
-            let mut awake = Awake::new(&stream_plan, ticket.engine, &tap);
+            // Until the text is there.
+            let _full_speed = engine().hold();
             let live = match stream_plan {
                 Plan::Local { model, spec, lang } if streams(model, &words) => engine()
                     .stream(&spec, ticket.engine, &lang)
@@ -1976,7 +1979,7 @@ pub fn begin_utterance_for(
             };
             let mut early = None;
             let result = live.and_then(|live| {
-                pump_local(live, preview, &tap, &mut awake, |raw| {
+                pump_local(live, preview, &tap, |raw| {
                     early = EarlyCleanup::start(raw, &tap, &data_dir);
                 })
             });
@@ -2066,59 +2069,11 @@ fn one_at_a_time(
     })
 }
 
-/// Keeps the graphics card awake while somebody speaks. It slows down after
-/// 2 s without work, and then the final text takes 0.4 s instead of 0.14 s.
-struct Awake {
-    spec: Option<engine::Spec>,
-    ticket: u64,
-    /// Instructions of the cleanup model, for the smaller job.
-    cleanup: String,
-    last: Option<Instant>,
-}
-
-impl Awake {
-    fn new(plan: &Plan, ticket: u64, tap: &Tap) -> Self {
-        let settings = tap.reset.store.lock().map(|store| store.load_settings());
-        Self {
-            spec: match plan {
-                Plan::Local { spec, .. } if !spec.cpu_only => Some(spec.clone()),
-                _ => None,
-            },
-            ticket,
-            cleanup: settings
-                .map(|s| cleanup_system(&s.language_models, &s.dictionary.words))
-                .unwrap_or_default(),
-            last: None,
-        }
-    }
-
-    fn keep(&mut self) {
-        let Some(spec) = &self.spec else {
-            return;
-        };
-        if self
-            .last
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(1500))
-        {
-            return;
-        }
-        self.last = Some(Instant::now());
-        let (spec, ticket, cleanup) = (spec.clone(), self.ticket, self.cleanup.clone());
-        // Without a free thread the text only comes a little later.
-        let _ = crate::runtime::submit("card-awake", move || {
-            if !crate::cleaner::cleaner().nudge(&cleanup) {
-                engine().nudge(&spec, ticket);
-            }
-        });
-    }
-}
-
 /// The text of a recording from our engine, mostly done when it ends.
 fn pump_local(
     mut live: Live,
     preview: bool,
     tap: &Tap,
-    awake: &mut Awake,
     mut on_pause: impl FnMut(&str),
 ) -> Result<String, String> {
     let released = || tap.stop.load(Ordering::Relaxed);
@@ -2130,9 +2085,6 @@ fn pump_local(
         // The final text of the recording before goes first.
         let behind =
             chunk.len() > ENGINE_RATE as usize || released() || BUSY.load(Ordering::SeqCst);
-        if !released() {
-            awake.keep();
-        }
         let text = live.hear(chunk, behind)?;
         // It may have been released while the model was busy.
         if let Some(text) = text.filter(|text| !text.is_empty() && !released() && tap.wanted()) {
@@ -5213,13 +5165,7 @@ mod tests {
                 }
             });
             let live = Live::repeat(true, whisper_plan().live_model(), one_at_a_time(look, &tap));
-            let _ = pump_local(
-                live,
-                true,
-                &tap,
-                &mut Awake::new(&whisper_plan(), 0, &tap),
-                |_| {},
-            );
+            let _ = pump_local(live, true, &tap, |_| {});
         });
         (cancel, done)
     }

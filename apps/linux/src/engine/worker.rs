@@ -45,9 +45,13 @@ pub(super) enum Request {
     Finish {
         stream: u64,
     },
-    /// Forget a stream. The only request without a reply.
+    /// Forget a stream. No reply comes.
     Close {
         stream: u64,
+    },
+    /// Keep the card at full speed, or no longer. No reply comes.
+    Hold {
+        on: bool,
     },
 }
 
@@ -275,6 +279,10 @@ pub(super) fn serve(mut requests: UnixStream, load: Load, hangs: Duration) -> ! 
     while let Ok(((id, request), audio)) = read_frame::<(u64, Request)>(&mut requests) {
         let (desk, replies) = (desk.clone(), replies.clone());
         let work = move || {
+            if let Request::Hold { on } = request {
+                // Does not take a turn: it is for the work that follows.
+                return super::speed::hold(on);
+            }
             let silent = matches!(request, Request::Close { .. });
             let answer = || {
                 desk.answer(id, request, &audio)
@@ -315,7 +323,7 @@ impl Desk {
             session.ok_or_else(|| "this stream is not open".to_string())
         };
         match request {
-            Request::Load { .. } => unreachable!("handled above"),
+            Request::Load { .. } | Request::Hold { .. } => unreachable!("handled above"),
             Request::Run {
                 language,
                 words,

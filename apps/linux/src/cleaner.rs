@@ -450,18 +450,6 @@ impl Cleaner {
         state.server.clone().filter(|_| ready)
     }
 
-    /// The smallest piece of work for the graphics card. False if this model
-    /// can't do it now.
-    pub fn nudge(&self, system: &str) -> bool {
-        let Ok(_work) = self.work.try_lock() else {
-            return false;
-        };
-        let answer = self
-            .on_card()
-            .map(|server| ask(&server.client, system, WARMUP, 1, AHEAD_TIMEOUT));
-        matches!(answer, Some(Ok(_)))
-    }
-
     /// A graphics card compiles a program for each number of tokens it works
     /// on at once, when that number first comes up. That takes up to 10 s, so
     /// it is done here while nobody waits. One size at a time: a transcript

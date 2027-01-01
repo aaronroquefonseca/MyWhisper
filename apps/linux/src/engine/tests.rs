@@ -547,11 +547,16 @@ fn turbo_preload_exercises_the_card_but_a_recording_load_does_not() {
 }
 
 #[test]
-fn a_nudge_starts_no_engine() {
+fn full_speed_is_only_asked_of_a_card_that_is_ready() {
     let engine = pretend();
-    engine.nudge(&spec("a"), engine.ticket());
-    assert_eq!(engine.status().phase, Phase::Off);
+    assert!(engine.hold().is_none());
+    assert_eq!(engine.status().phase, Phase::Off, "it starts nothing");
+    run(&engine, "no-card").unwrap();
+    assert!(engine.hold().is_none());
     run(&engine, "a").unwrap();
-    engine.nudge(&spec("a"), engine.ticket());
-    assert_eq!(engine.status().phase, Phase::Ready);
+    let (first, second) = (engine.hold(), engine.hold());
+    assert!(first.is_some() && second.is_some());
+    drop(first);
+    // No answers come that a transcript could take for its own.
+    assert_eq!(run(&engine, "a").unwrap(), "a 3 es ");
 }
