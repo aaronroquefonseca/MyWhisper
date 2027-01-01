@@ -263,7 +263,8 @@ fn a_whole_file_gets_events_too() {
 fn the_apps_websocket_client_gets_text_as_it_speaks() {
     let settings = settings(true);
     let (_server, _) = start(&settings);
-    let url = format!("ws://127.0.0.1:{}/v1/audio/transcriptions", settings.port);
+    // Encrypted, as from another computer.
+    let url = format!("wss://127.0.0.1:{}/v1/audio/transcriptions", settings.port);
     let open = |password: &str| {
         OnlineSession::open_with_authorization(&url, password, Duration::from_secs(10))
     };

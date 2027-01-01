@@ -40,6 +40,14 @@ pub(super) fn client() -> reqwest::blocking::Client {
 
 /// What the phone apps send.
 fn upload(url: &str, wav: Vec<u8>) -> reqwest::blocking::RequestBuilder {
+    upload_with(&client(), url, wav)
+}
+
+fn upload_with(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    wav: Vec<u8>,
+) -> reqwest::blocking::RequestBuilder {
     let mut body = Vec::new();
     for (head, value) in [
         (
@@ -55,7 +63,7 @@ fn upload(url: &str, wav: Vec<u8>) -> reqwest::blocking::RequestBuilder {
         body.extend(b"\r\n");
     }
     body.extend(b"--xyz--\r\n");
-    client()
+    client
         .post(url)
         .header("Content-Type", "multipart/form-data; boundary=xyz")
         .body(body)
@@ -112,6 +120,107 @@ fn the_network_needs_the_password() {
     // Off means no port.
     drop(server);
     TcpListener::bind((Ipv4Addr::UNSPECIFIED, settings.port)).unwrap();
+}
+
+/// An address of this computer that is not loopback.
+fn outside() -> Option<std::net::IpAddr> {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    // Sends nothing.
+    probe.connect("192.0.2.1:9").ok()?;
+    let own = probe.local_addr().unwrap().ip();
+    (!own.is_loopback()).then_some(own)
+}
+
+#[test]
+fn the_network_needs_encryption() {
+    let Some(own) = outside() else {
+        eprintln!("skipped: this computer has no network");
+        return;
+    };
+    let settings = settings(true);
+    let (_server, seen, _) = start(&settings);
+    let path = format!("{own}:{}/v1/audio/transcriptions", settings.port);
+    let send = |scheme: &str, key: &str| {
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .use_preconfigured_tls(crate::tls::client_config(key).unwrap())
+            .build()
+            .unwrap();
+        upload_with(&client, &format!("{scheme}://{path}"), one_second())
+            .bearer_auth(key)
+            .send()
+    };
+    let plain = send("http", &settings.password).unwrap();
+    assert_eq!(plain.status(), 426);
+    assert!(plain.text().unwrap().contains("https://"));
+    for wrong in ["", "contraseña mala"] {
+        let error = send("https", wrong).unwrap_err();
+        assert!(crate::tls::wrong_password(&error), "{error:?}");
+    }
+    assert!(seen.try_recv().is_err(), "nothing reached the model");
+    // Twice: the second time the proof is known.
+    for _ in 0..2 {
+        let answer = send("https", &settings.password).unwrap();
+        assert_eq!(answer.text().unwrap(), r#"{"text":"heard"}"#);
+        seen.recv().unwrap();
+    }
+    // A known computer does not let another password through.
+    assert!(send("https", "contraseña mala").is_err());
+
+    // Other programs see an ordinary certificate nobody vouches for.
+    let strict = client().get(format!("https://{path}")).send().unwrap_err();
+    assert!(!crate::tls::wrong_password(&strict));
+    let lenient = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let answer = upload_with(&lenient, &format!("https://{path}"), one_second())
+        .bearer_auth(&settings.password)
+        .send()
+        .unwrap();
+    assert_eq!(answer.status(), 200);
+}
+
+/// Somebody in between has their own key: a proof copied from the real
+/// computer is for another one.
+#[test]
+fn a_copied_proof_is_worthless() {
+    use crate::tls::sharing_tls::{Verifier, name};
+    use rustls::client::danger::ServerCertVerifier;
+    let password = "contraseña buena";
+    let (real, own) = (
+        rcgen::KeyPair::generate().unwrap(),
+        rcgen::KeyPair::generate().unwrap(),
+    );
+    let public = rcgen::PublicKeyData::subject_public_key_info(&real);
+    let proof = name(password, "00ff", &public);
+    let verifier = Verifier {
+        usual: std::sync::Arc::new(
+            rustls_platform_verifier::Verifier::new(std::sync::Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .unwrap(),
+        ),
+        password: password.into(),
+    };
+    let accepted = |key: &rcgen::KeyPair| {
+        let certificate = rcgen::CertificateParams::new([proof.clone()])
+            .unwrap()
+            .self_signed(key)
+            .unwrap();
+        verifier
+            .verify_server_cert(
+                certificate.der(),
+                &[],
+                &"192.168.1.20".try_into().unwrap(),
+                &[],
+                rustls::pki_types::UnixTime::now(),
+            )
+            .is_ok()
+    };
+    assert!(accepted(&real));
+    assert!(!accepted(&own));
 }
 
 #[test]

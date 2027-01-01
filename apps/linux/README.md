@@ -78,7 +78,7 @@ Release notes use dated, release-linked headings and the categories in [the rele
     the server. The protocol has no per-request dictionary field.
   - **Snippets:** Replacements happen on this device.
 - **Sharing** is off by default. It lets other devices send audio to this
-  computer and receive transcriptions from its local model. Choose one HTTP
+  computer and receive transcriptions from its local model. Choose one
   port and allow connections from this computer only or from the network.
   Network access requires a password. Enter it as the API key on each
   connecting device.
@@ -91,8 +91,11 @@ Release notes use dated, release-linked headings and the categories in [the rele
   - **Simultaneous transcriptions:** The default is two recordings at a time.
     They share the loaded model and take turns, so a short recording can
     finish before a long one.
-  - **Security:** HTTP traffic is unencrypted. Outside a trusted network,
-    use an HTTPS proxy configured to forward WebSocket connections.
+  - **Security:** Only HTTPS and WSS are accepted over the network. MyWhisper
+    apps use the password to verify the computer, so there's no certificate
+    to install. Other clients and reverse proxies must be configured to
+    accept the self-signed certificate. Programs on the same computer can
+    still use HTTP.
 - **Sync**: serverless device-to-device over encrypted TCP
   (Noise_XX, ed25519 session proofs), mDNS discovery, LWW merge.
 - **State**: single encrypted `state.db` (`~/.local/share/mywhisper/`),

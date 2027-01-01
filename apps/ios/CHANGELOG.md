@@ -12,6 +12,9 @@ All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 - Swipe typing knows thousands more everyday words, such as "hola", "necesito" and "dime" in Spanish, and "ok" and "wow" in English.
 - WebSocket servers that require a password or API key now connect.
 
+### Security
+- The connection to a computer that shares its speech model is encrypted. Update MyWhisper on the computer too, then enter its new address, which starts with https://.
+
 ## [0.9.1] - 2026-12-23
 
 ### Added

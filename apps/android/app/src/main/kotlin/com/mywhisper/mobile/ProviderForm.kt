@@ -264,7 +264,7 @@ internal fun ProviderForm(
                 }
                 if (server) FormField(url, { url = it; result = null }, stringResource(R.string.stt_url_server),
                     error = stringResource(R.string.provider_test_server_url_required).takeIf { urlMissing }, showErrors = showErrors,
-                    placeholder = if (job == ProviderJob.SPEECH) "http://192.168.1.20:8080" else "http://192.168.1.20:11434", keyboard = KeyboardType.Uri)
+                    placeholder = if (job == ProviderJob.SPEECH) "https://192.168.1.20:8080" else "http://192.168.1.20:11434", keyboard = KeyboardType.Uri)
                 FormField(key, { key = it; result = null },
                     stringResource(if (server) R.string.form_key_optional else R.string.stt_apikey),
                     help = if (server) stringResource(R.string.form_key_optional_help) else null,

@@ -623,7 +623,14 @@ fn multipart_body(
 }
 
 fn http_client() -> Result<reqwest::blocking::Client, String> {
+    http_client_for("")
+}
+
+/// For servers that may be a computer sharing its model: `key` is then the
+/// sharing password.
+fn http_client_for(key: &str) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
+        .use_preconfigured_tls(crate::tls::client_config(key)?)
         .timeout(INFERENCE_TIMEOUT)
         .build()
         .map_err(|e| format!("http client: {e}"))
@@ -795,8 +802,9 @@ fn ws_connect_url(url: &str, key: &str, read_timeout: Duration) -> Result<Ws, St
     let _ = sock.set_read_timeout(Some(WS_HANDSHAKE_TIMEOUT));
     let _ = sock.set_write_timeout(Some(WS_HANDSHAKE_TIMEOUT));
     let watchdog = sock.try_clone().map_err(|e| fail(e.to_string()))?;
+    let tls = tungstenite::Connector::Rustls(Arc::new(crate::tls::client_config(key)?));
     let (ws, _) = with_ws_deadline(watchdog, WS_HANDSHAKE_TIMEOUT, "ws handshake", || {
-        tungstenite::client_tls_with_config(request, stream, None, None).map_err(|e| match e {
+        tungstenite::client_tls_with_config(request, stream, None, Some(tls)).map_err(|e| match e {
             tungstenite::HandshakeError::Failure(f) => fail(f.to_string()),
             tungstenite::HandshakeError::Interrupted(_) => fail("handshake timed out".into()),
         })
@@ -1594,7 +1602,7 @@ fn openai_compat_transcribe(
         &fields,
         Some(("file", "audio.wav", "audio/wav", wav)),
     );
-    let mut req = http_client()?
+    let mut req = http_client_for(key)?
         .post(url)
         .header(
             "Content-Type",
@@ -1604,7 +1612,12 @@ fn openai_compat_transcribe(
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
-    let res = req.send().map_err(|e| format!("cloud transcribe: {e}"))?;
+    let res = req
+        .send()
+        .map_err(|e| match crate::tls::wrong_password(&e) {
+            true => "cloud transcribe: wrong or missing sharing password".to_string(),
+            false => format!("cloud transcribe: {e}"),
+        })?;
     if !res.status().is_success() {
         return Err(format!("cloud transcribe: http {}", res.status()));
     }

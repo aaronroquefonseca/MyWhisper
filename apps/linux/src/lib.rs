@@ -42,6 +42,7 @@ pub mod store;
 pub mod stt;
 #[path = "../../../shared/textnorm.rs"]
 pub mod textnorm;
+mod tls;
 pub mod transcribe;
 pub mod viz;
 

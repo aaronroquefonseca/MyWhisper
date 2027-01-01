@@ -19,6 +19,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 # reqwest default verifier cannot be used on Android).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 webpki-roots = "1"
+# Encrypted sharing (shared/sharing_tls.rs); both are what rustls uses.
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
+aws-lc-rs = { version = "1", default-features = false }
 base64 = "0.23"
 sha2 = "0.10"
 getrandom = "0.4"
@@ -48,6 +51,9 @@ rusqlite = { version = "0.42", features = ["bundled", "bundled-sqlcipher", "func
 # Keychain key via MYWHISPER_DB_KEY (see store.rs db_key).
 [target.'cfg(all(not(target_os = "android"), not(target_os = "ios")))'.dependencies]
 keyring = "4.2.0"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 
 # APK SLIM: squeeze the JNI .so (libmywhisper_core.so is ~12MB/arch
 # unoptimized). LTO + size-opt + symbol strip + single codegen unit.
