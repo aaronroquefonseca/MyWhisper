@@ -721,7 +721,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "sync.syncing" => ("Syncing with {id}…", "Sincronizando con {id}…"),
         "sync.synced" => (
             "Sync complete: {words} words, {snippets} snippets, {history} dictations received from {id}.",
-            "Sincronización completa: {words} palabras, {snippets} fragmentos y {history} dictados recibidos de {id}.",
+            "Sincronización completa: {words} palabras, {snippets} snippets y {history} dictados recibidos de {id}.",
         ),
         "sync.failed" => ("Sync failed: {err}", "Falló la sincronización: {err}"),
         "sync.err.untrusted" => (
@@ -848,7 +848,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         // Dictionary
         "dict.title" => ("Dictionary", "Diccionario"),
         "dict.tab.words" => ("Words", "Palabras"),
-        "dict.tab.snippets" => ("Snippets", "Fragmentos"),
+        "dict.tab.snippets" => ("Snippets", "Snippets"),
         "dict.words.empty" => (
             "Your dictionary is empty. Add names and terms that MyWhisper misspells.",
             "El diccionario está vacío. Añade los nombres y términos que MyWhisper escribe mal.",
@@ -859,13 +859,13 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "dict.snippets.empty" => (
             "No snippets yet. Save text and say its trigger phrase during dictation to insert it.",
-            "Aún no hay fragmentos. Guarda un texto y di su frase de activación al dictar para insertarlo.",
+            "Aún no hay snippets. Guarda un texto y di su frase de activación al dictar para insertarlo.",
         ),
         "dict.snippets.trigger" => (
             "For example, email signature",
             "Por ejemplo, firma de correo",
         ),
-        "dict.snippets.create" => ("Create snippet", "Crear fragmento"),
+        "dict.snippets.create" => ("Create snippet", "Crear snippet"),
         "feedback.saved" => ("Saved", "Guardado"),
         "feedback.deleted" => ("Deleted", "Eliminado"),
         "feedback.copied" => ("Copied to clipboard", "Copiado al portapapeles"),
@@ -1175,7 +1175,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "stt.thiscomputer" => ("On this computer", "En este ordenador"),
         "dict.subtitle" => (
             "Add names and terms to help MyWhisper spell them correctly. Use snippets to insert saved text by saying a phrase.",
-            "Añade nombres y términos para ayudar a MyWhisper a escribirlos bien. Con los fragmentos puedes insertar un texto guardado con solo decir una frase.",
+            "Añade nombres y términos para ayudar a MyWhisper a escribirlos bien. Con los snippets puedes insertar un texto guardado con solo decir una frase.",
         ),
         "dict.words.hint" => (
             "Some speech engines use this list to help spell the words you dictate.",
@@ -1195,7 +1195,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Introduce la frase de activación y el texto que se insertará.",
         ),
         "dict.word.deleted" => ("Deleted “{word}”", "Se ha eliminado «{word}»"),
-        "dict.snippet.deleted" => ("Snippet deleted", "Fragmento eliminado"),
+        "dict.snippet.deleted" => ("Snippet deleted", "Snippet eliminado"),
         "dict.duplicate" => (
             "This word or trigger already exists. Edit the existing entry instead.",
             "Esta palabra o frase ya existe. Edita la entrada existente.",
@@ -1230,7 +1230,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "confirm.reset.body" => (
             "Deletes this device’s history, words, snippets, recordings, downloads and settings. This device keeps its ID and paired devices. Sync turns off. If you turn it back on, data still on paired devices will return. This cannot be undone.",
-            "Se borrarán el historial, las palabras, los fragmentos, las grabaciones, las descargas y los ajustes de este dispositivo. Se conservarán su ID y los emparejamientos. La sincronización se desactivará. Si vuelves a activarla, se recuperarán los datos que sigan en los dispositivos emparejados. Esta acción no se puede deshacer.",
+            "Se borrarán el historial, las palabras, los snippets, las grabaciones, las descargas y los ajustes de este dispositivo. Se conservarán su ID y los emparejamientos. La sincronización se desactivará. Si vuelves a activarla, se recuperarán los datos que sigan en los dispositivos emparejados. Esta acción no se puede deshacer.",
         ),
         "confirm.finish_reset.title" => ("Finish reset?", "¿Completar el restablecimiento?"),
         "confirm.finish_reset.body" => (
@@ -1262,7 +1262,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "sync.remove.body" => (
             "It will stop syncing with this device. Saved words, snippets, and dictations stay on each device.",
-            "Dejará de sincronizar con este dispositivo. Las palabras, los fragmentos y los dictados se conservan en cada dispositivo.",
+            "Dejará de sincronizar con este dispositivo. Las palabras, los snippets y los dictados se conservan en cada dispositivo.",
         ),
         "sync.add.idlabel" => ("Other device’s ID", "ID del otro dispositivo"),
         "sync.add.optional" => (
@@ -1271,7 +1271,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         ),
         "sync.subtitle" => (
             "Sync words, snippets, and dictation history directly between your trusted devices.",
-            "Sincroniza palabras, fragmentos e historial directamente entre tus dispositivos de confianza.",
+            "Sincroniza palabras, snippets e historial directamente entre tus dispositivos de confianza.",
         ),
         "sync.port.invalid" => (
             "Enter a port between 0 and 65535.",

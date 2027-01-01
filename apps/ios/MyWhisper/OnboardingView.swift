@@ -77,7 +77,7 @@ struct OnboardingStrings {
         devices: "Dispositivos y sincronización",
         guideSummary: "Repite la configuración y la práctica",
         dictationSummary: "Acceso al micrófono, prioridad de entrada y prueba de dictado",
-        syncSummary: "Mantén tus palabras y fragmentos en todos tus dispositivos",
+        syncSummary: "Mantén tus palabras y snippets en todos tus dispositivos",
         library: "Biblioteca y sincronización",
         appGroup: "Aplicación",
         appearance: "Aspecto",
