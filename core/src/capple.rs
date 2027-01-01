@@ -458,6 +458,33 @@ pub unsafe extern "C" fn mywhisper_get_snippets() -> *mut c_char {
     string_to_c(&snippets_get_rs())
 }
 
+/// Envelope (`data`: whether a snippet other than `original`, empty for a
+/// new one, uses a phrase of `trigger`).
+/// # Safety
+/// Pointer args must be valid for reads (NUL-terminated UTF-8 for
+/// strings; `len` samples for PCM) or NULL (fails closed with an
+/// error envelope). The returned C string is owned — release it with
+/// `mywhisper_free_string`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mywhisper_snippet_taken(
+    trigger: *const c_char,
+    original: *const c_char,
+) -> *mut c_char {
+    let out = match (unsafe { cstr_to_string(trigger) }, unsafe {
+        cstr_to_string(original)
+    }) {
+        (Ok(t), Ok(o)) => with_engine(
+            |e| match e.snippet_taken(&t, &o) {
+                Ok(taken) => ok_json(serde_json::Value::Bool(taken)),
+                Err(err) => err_json(err),
+            },
+            || err_json("engine not open"),
+        ),
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    string_to_c(&out)
+}
+
 /// Envelope (`data: null`).
 /// # Safety
 /// Pointer args must be valid for reads (NUL-terminated UTF-8 for
@@ -921,6 +948,14 @@ mod tests {
         );
         assert_eq!(data_of(&put), serde_json::Value::Null);
         assert!(snippets_get_rs().contains(&trigger));
+        // Saving would replace it, so editors have to hear about it.
+        let taken = |new: &str, original: &str| {
+            with_engine(|e| e.snippet_taken(new, original).unwrap(), || false)
+        };
+        let shouted = format!("another, {}", trigger.to_uppercase());
+        assert!(taken(&shouted, ""));
+        assert!(!taken(&shouted, &trigger));
+        assert!(!taken("another", ""));
     }
 
     fn words_get_rs_after_add(word: &str) -> serde_json::Value {

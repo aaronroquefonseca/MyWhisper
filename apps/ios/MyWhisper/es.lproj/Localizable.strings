@@ -174,6 +174,7 @@
 "Search words" = "Buscar palabras";
 "Search snippets" = "Buscar snippets";
 "No custom words yet." = "Aún no hay palabras propias.";
+"That phrase already belongs to another snippet. Edit the existing snippet or choose a different phrase." = "Esa frase ya se usa en otro snippet. Edita el snippet existente o elige otra frase.";
 "No snippets yet." = "Aún no hay snippets.";
 "Trigger" = "Frase corta";
 "Replacement" = "Texto completo";

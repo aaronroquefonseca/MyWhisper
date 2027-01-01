@@ -56,6 +56,9 @@ enum CoreBridge {
     ) -> UnsafeMutablePointer<CChar>?
     @_silgen_name("mywhisper_get_snippets") private static func ffiGetSnippets()
         -> UnsafeMutablePointer<CChar>?
+    @_silgen_name("mywhisper_snippet_taken") private static func ffiSnippetTaken(
+        _ trigger: UnsafePointer<CChar>?, _ original: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
     @_silgen_name("mywhisper_put_snippet") private static func ffiPutSnippet(
         _ trigger: UnsafePointer<CChar>?, _ replacement: UnsafePointer<CChar>?
     ) -> UnsafeMutablePointer<CChar>?
@@ -273,6 +276,17 @@ enum CoreBridge {
             }
             return (trigger, replacement)
         }
+    }
+
+    /// Whether a snippet other than `original` already uses a phrase of `trigger`: `putSnippet` would replace it.
+    static func snippetTaken(trigger: String, original: String?) throws -> Bool {
+        let raw = try withCString(trigger) { triggerPtr in
+            try withCString(original ?? "") { originalPtr in
+                try call(ffiSnippetTaken(triggerPtr, originalPtr))
+            }
+        }
+        guard let taken = try dataOf(raw) as? Bool else { throw CoreError.badReply("bad snippet check") }
+        return taken
     }
 
     static func putSnippet(trigger: String, replacement: String) throws {

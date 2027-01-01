@@ -735,6 +735,7 @@
     <string name="hist_auto_title">¿Borrar los dictados más antiguos?</string>
     <string name="dict_edit_word">Editar palabra</string>
     <string name="dict_word_label">Palabra</string>
+    <string name="dict_trigger_taken">Esa frase ya se usa en otro snippet. Edita el snippet existente o elige otra frase.</string>
     <string name="dict_trigger_help">Si añades varias frases, sepáralas con comas.</string>
     <string name="dict_add_from_history">Añadir al diccionario</string>
     <string name="dict_add_from_history_help">Toca la palabra que esté mal escrita y corrígela.</string>

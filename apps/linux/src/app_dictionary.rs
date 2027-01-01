@@ -103,14 +103,6 @@ fn duplicate_word(state: &AppState, value: &str, original: Option<&str>) -> bool
 }
 
 fn duplicate_snippet(state: &AppState, value: &str, original: Option<&str>) -> bool {
-    // Same fold as expansion matching: case- and accent-insensitive,
-    // so "Óscar" and "oscar" count as the same trigger.
-    let triggers: HashSet<_> = value
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(crate::textnorm::norm_string)
-        .collect();
     state
         .store
         .load_snippets()
@@ -118,11 +110,7 @@ fn duplicate_snippet(state: &AppState, value: &str, original: Option<&str>) -> b
         .iter()
         .any(|snippet| {
             Some(snippet.trigger.as_str()) != original
-                && snippet
-                    .triggers()
-                    .iter()
-                    .map(|trigger| crate::textnorm::norm_string(trigger))
-                    .any(|trigger| triggers.contains(&trigger))
+                && crate::textnorm::triggers_overlap(value, &snippet.trigger)
         })
 }
 

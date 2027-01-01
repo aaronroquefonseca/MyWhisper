@@ -6,6 +6,7 @@ enum DictionaryError: Error, Equatable {
     case emptyWord
     case emptyTrigger
     case emptyReplacement
+    case duplicateTrigger
 }
 
 /// Words/snippets CRUD through `CoreBridge` (store-backed, desktop
@@ -63,6 +64,13 @@ enum DictionaryStore {
 
     static func snippets() throws -> [Snippet] {
         try CoreBridge.getSnippets().map { Snippet(trigger: $0.trigger, replacement: $0.replacement) }
+    }
+
+    /// The editor's check before saving: the core replaces by phrase, and the loss would sync to every device.
+    static func validateUnused(trigger: String, replacing original: String?) throws {
+        if try CoreBridge.snippetTaken(trigger: trigger, original: original) {
+            throw DictionaryError.duplicateTrigger
+        }
     }
 
     static func putSnippet(trigger: String, replacement: String) throws {

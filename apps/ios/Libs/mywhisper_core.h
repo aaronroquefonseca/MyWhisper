@@ -72,6 +72,10 @@ char *mywhisper_delete_word(const char *word);
 // Raw snippets JSON array (no envelope).
 char *mywhisper_get_snippets(void);
 
+// Envelope (data: whether a snippet other than `original`, empty for a new one,
+// uses a phrase of `trigger`).
+char *mywhisper_snippet_taken(const char *trigger, const char *original);
+
 // Envelope (data: null).
 char *mywhisper_put_snippet(const char *trigger, const char *replacement);
 

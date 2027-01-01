@@ -11,6 +11,7 @@ All notable changes to the Android app are documented here. Tags: `android-vX.Y.
 - When you use a computer running MyWhisper as your speech provider, your phone sends audio as you speak. The text arrives sooner after you stop, especially on mobile data. To turn this off, disable "Send audio as you speak" in the provider's advanced options.
 
 ### Fixed
+- Adding or renaming a snippet with a phrase another snippet already uses no longer replaces that snippet. The editor stays open and says why.
 - WebSocket servers that require a password or API key now connect.
 - Cancelling the floating button while it is processing now stops right away. The cancelled dictation is no longer saved to History, pasted, or sent to a fallback provider, and the next dictation no longer waits for the slow request.
 - Pairing requests that don't arrive are retried, then stop after repeated failures.

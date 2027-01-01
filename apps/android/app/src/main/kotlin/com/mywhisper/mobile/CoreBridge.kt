@@ -49,6 +49,7 @@ object CoreBridge {
     @JvmStatic external fun nativeAddWord(word: String): String
     @JvmStatic external fun nativeDeleteWord(word: String): String
     @JvmStatic external fun nativeGetSnippets(): String
+    @JvmStatic external fun nativeSnippetTaken(trigger: String, original: String): String
     @JvmStatic external fun nativePutSnippet(trigger: String, replacement: String): String
     @JvmStatic external fun nativeDeleteSnippet(trigger: String): String
     @JvmStatic external fun nativeLocalLlmStatus(): String
@@ -230,6 +231,11 @@ object CoreBridge {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /** Whether a snippet other than [original] already uses a phrase of [trigger]: [putSnippet] would replace it. */
+    fun snippetTaken(trigger: String, original: String?): Result<Boolean> = runCatching {
+        dataOf(nativeSnippetTaken(trigger, original.orEmpty())) as Boolean
     }
 
     fun putSnippet(trigger: String, replacement: String): Result<Unit> = runCatching {

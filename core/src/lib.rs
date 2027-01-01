@@ -950,6 +950,30 @@ pub unsafe extern "system" fn Java_com_mywhisper_mobile_CoreBridge_nativeGetSnip
 /// Called from the JVM with valid JNI handles (`env` attached, object args valid local refs).
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_mywhisper_mobile_CoreBridge_nativeSnippetTaken(
+    mut env: JNIEnv,
+    _cls: JClass,
+    trigger: JString,
+    original: JString,
+) -> jstring {
+    let out = {
+        let t = get_string(&mut env, &trigger).unwrap_or_default();
+        let o = get_string(&mut env, &original).unwrap_or_default();
+        with_engine(
+            |e| match e.snippet_taken(&t, &o) {
+                Ok(taken) => ok_json(serde_json::Value::Bool(taken)),
+                Err(err) => err_json(err),
+            },
+            || err_json("engine not open"),
+        )
+    };
+    jstr(&mut env, &out)
+}
+
+/// # Safety
+/// Called from the JVM with valid JNI handles (`env` attached, object args valid local refs).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_com_mywhisper_mobile_CoreBridge_nativePutSnippet(
     mut env: JNIEnv,
     _cls: JClass,

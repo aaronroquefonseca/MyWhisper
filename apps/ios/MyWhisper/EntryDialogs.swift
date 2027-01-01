@@ -424,6 +424,8 @@ func dictionaryErrorText(_ error: DictionaryError) -> String {
     case .emptyWord: return "Enter a word."
     case .emptyTrigger: return "Enter a trigger."
     case .emptyReplacement: return "Enter a replacement."
+    case .duplicateTrigger:
+        return String(localized: "That phrase already belongs to another snippet. Edit the existing snippet or choose a different phrase.")
     }
 }
 
@@ -470,6 +472,7 @@ struct SnippetForm: View {
                     Button("Save") {
                         do {
                             let valid = try DictionaryStore.validateSnippet(trigger: trigger, replacement: replacement)
+                            try DictionaryStore.validateUnused(trigger: valid.0, replacing: existing?.trigger)
                             onSave(valid.0, valid.1, existing?.trigger)
                             dismiss()
                         } catch let validation as DictionaryError {
