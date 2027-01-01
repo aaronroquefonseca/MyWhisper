@@ -532,3 +532,31 @@ fn the_status_file_follows_every_change() {
     .unwrap_err();
     assert_eq!(read().phase, Phase::Off);
 }
+
+#[test]
+fn turbo_preload_exercises_the_card_but_a_recording_load_does_not() {
+    // Loads on the GPU but fails on the very first decode.
+    let mut turbo = spec("weak-card");
+    turbo.id = "turbo";
+    let engine = pretend();
+    engine.tidy(Some(&turbo), true, None);
+    assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    engine.stop();
+    engine.start(&turbo, engine.ticket()).unwrap();
+    assert_eq!(engine.status().device.as_deref(), Some("gpu"));
+}
+
+#[test]
+fn full_speed_is_only_asked_of_a_card_that_is_ready() {
+    let engine = pretend();
+    assert!(engine.hold().is_none());
+    assert_eq!(engine.status().phase, Phase::Off, "it starts nothing");
+    run(&engine, "no-card").unwrap();
+    assert!(engine.hold().is_none());
+    run(&engine, "a").unwrap();
+    let (first, second) = (engine.hold(), engine.hold());
+    assert!(first.is_some() && second.is_some());
+    drop(first);
+    // No answers come that a transcript could take for its own.
+    assert_eq!(run(&engine, "a").unwrap(), "a 3 es ");
+}

@@ -404,12 +404,15 @@ pub fn spawn_engine_watcher(db_path: PathBuf) {
                 let lm = &settings.language_models;
                 let target = crate::transcribe::cleanup_target(lm, &data_dir);
                 let first = target.as_ref().is_some_and(|(_, first)| *first);
-                crate::cleaner::cleaner().tidy(
+                let system = crate::transcribe::cleanup_system(lm, &settings.dictionary.words);
+                let cleaner = crate::cleaner::cleaner();
+                cleaner.tidy(
                     target.as_ref().map(|(spec, _)| spec),
                     first && stt.auto_start_server,
                     idle(first),
-                    &crate::transcribe::cleanup_system(lm, &settings.dictionary.words),
+                    &system,
                 );
+                cleaner.practise(&system, crate::transcribe::inference_active);
             }
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -457,7 +460,8 @@ pub fn start_cleaner(ticket: u64) {
 #[derive(Debug, Clone)]
 pub enum PillCmd {
     Show,
-    Hide,
+    /// Include time queued on the GTK thread in release-to-paste timing.
+    Hide(std::time::Instant),
     /// This press could not start recording: say so (i18n tag) now.
     Failed(u64, &'static str),
     /// Escape midway: hide at once, discard worker lands the row.

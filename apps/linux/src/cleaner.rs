@@ -21,7 +21,7 @@ use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,10 @@ const WORK_TIMEOUT: Duration = Duration::from_secs(180);
 const CARD_REST: Duration = Duration::from_secs(600);
 /// Instructions, transcript and answer, in tokens: about 40 minutes of speech.
 const CONTEXT: &str = "16384";
+/// Most words the server guesses at once, in tokens.
+const GUESS: usize = 16;
+const WARMUP: &str = "<transcript>One, two, three.</transcript>";
+pub(crate) const AHEAD_TIMEOUT: Duration = Duration::from_millis(300);
 
 pub struct Cleaner {
     command: fn() -> Command,
@@ -75,6 +79,8 @@ struct Server {
     _alive: Option<ChildStdin>,
     client: reqwest::blocking::Client,
     socket: PathBuf,
+    /// How far [`Cleaner::practise`] got.
+    practised: AtomicUsize,
 }
 
 enum Fault {
@@ -115,7 +121,7 @@ impl Server {
             // The transcript is the draft of the answer.
             .args(["--spec-type", "ngram-simple"])
             .args(["--spec-ngram-simple-size-n", "2"])
-            .args(["--spec-ngram-simple-size-m", "16"])
+            .args(["--spec-ngram-simple-size-m", &GUESS.to_string()])
             // Errors only: the rest could quote a transcript.
             .args(["-lv", "1"]);
         if cpu_only {
@@ -133,6 +139,7 @@ impl Server {
             child: Mutex::new(child),
             client,
             socket,
+            practised: AtomicUsize::new(0),
         })
     }
 
@@ -166,7 +173,9 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        match self.ask(system, "", 1) {
+        // Exercise decoding and the transcript-copy path as well as prompt
+        // ingestion. A one-token reply never runs the next decode step.
+        match self.ask(system, WARMUP, 8) {
             // Instructions that are too long fail with the transcript too,
             // and no other way to run the model would change that.
             Ok(_) | Err(Fault::Refused(_)) => Ok(()),
@@ -174,8 +183,22 @@ impl Server {
         }
     }
 
+    /// Make the server guess exactly `size` tokens at once: that is how far
+    /// back a pattern of this length repeats. Any tokens do.
+    fn guess(&self, size: usize) -> Result<serde_json::Value, Fault> {
+        let pattern = (5000..5000 + size).cycle().take((6 * size).max(24));
+        let body = serde_json::json!({
+            "prompt": pattern.collect::<Vec<_>>(),
+            "n_predict": 2 * size + 20,
+            "temperature": 0,
+            "ignore_eos": true,
+            "cache_prompt": false,
+        });
+        post(&self.client, "/completion", &body, WORK_TIMEOUT)
+    }
+
     fn ask(&self, system: &str, user: &str, limit: usize) -> Result<serde_json::Value, Fault> {
-        ask(&self.client, system, user, limit)
+        ask(&self.client, system, user, limit, WORK_TIMEOUT)
     }
 }
 
@@ -194,6 +217,7 @@ fn ask(
     system: &str,
     user: &str,
     limit: usize,
+    timeout: Duration,
 ) -> Result<serde_json::Value, Fault> {
     let body = serde_json::json!({
         "messages": [
@@ -204,11 +228,20 @@ fn ask(
         "cache_prompt": true,
         "max_tokens": limit,
     });
+    post(client, "/v1/chat/completions", &body, timeout)
+}
+
+fn post(
+    client: &reqwest::blocking::Client,
+    path: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, Fault> {
     let lost =
         |e: reqwest::Error| Fault::Lost(if e.is_timeout() { STUCK } else { CLOSED }.to_string());
     let answer = client
-        .post("http://cleanup/v1/chat/completions")
-        .timeout(WORK_TIMEOUT)
+        .post(format!("http://cleanup{path}"))
+        .timeout(timeout)
         .header("Content-Type", "application/json")
         .body(body.to_string())
         .send()
@@ -248,8 +281,10 @@ pub fn ask_service(system: &str, text: &str) -> Option<Result<String, String>> {
     let answer = connect(newest.path())
         .map_err(|e| e.to_string())
         .and_then(|client| {
-            ask(&client, system, text, longest_answer(text)).map_err(|fault| match fault {
-                Fault::Refused(e) | Fault::Lost(e) => e,
+            ask(&client, system, text, longest_answer(text), WORK_TIMEOUT).map_err(|fault| {
+                match fault {
+                    Fault::Refused(e) | Fault::Lost(e) => e,
+                }
             })
         });
     Some(answer.and_then(|answer| crate::provider_contract::chat_answer(&answer)))
@@ -407,6 +442,44 @@ impl Cleaner {
         }
     }
 
+    /// The server, if it is ready on the graphics card.
+    fn on_card(&self) -> Option<Arc<Server>> {
+        let state = lock(&self.state);
+        let on_card = state.spec.as_ref().is_some_and(|spec| !spec.cpu_only);
+        let ready = state.phase == Phase::Ready && !state.fell_back && on_card;
+        state.server.clone().filter(|_| ready)
+    }
+
+    /// A graphics card compiles a program for each number of tokens it works
+    /// on at once, when that number first comes up. That takes up to 10 s, so
+    /// it is done here while nobody waits. One size at a time: a transcript
+    /// goes first, and the rest follows on the next call.
+    pub fn practise(&self, system: &str, busy: impl Fn() -> bool) {
+        loop {
+            let Ok(_work) = self.work.try_lock() else {
+                return;
+            };
+            let Some(server) = self.on_card().filter(|_| !busy()) else {
+                return;
+            };
+            let size = server.practised.load(Ordering::SeqCst) + 1;
+            if size > GUESS + 1 {
+                return;
+            }
+            server.practised.store(size, Ordering::SeqCst);
+            let done = if size <= GUESS {
+                server.guess(size)
+            } else {
+                // It has to have the instructions at hand again.
+                server.ask(system, WARMUP, 1)
+            };
+            // The next transcript, or `tidy`, deals with a server that is gone.
+            if done.is_err() {
+                return;
+            }
+        }
+    }
+
     /// The running server, or a new one, on the `processor` if asked. The
     /// caller holds `work`.
     fn running(
@@ -482,6 +555,40 @@ impl Cleaner {
         Err(error)
     }
 
+    /// A pause may end before the answer is needed. Only borrow an idle,
+    /// already loaded GPU model, never start a worker or retry on CPU.
+    pub(crate) fn try_ahead(
+        &self,
+        spec: &Spec,
+        ticket: u64,
+        system: &str,
+        user: &str,
+    ) -> Option<String> {
+        let _work = self.work.try_lock().ok()?;
+        let server = {
+            let state = lock(&self.state);
+            if self.ticket() != ticket
+                || state.phase != Phase::Ready
+                || state.fell_back
+                || spec.cpu_only
+                || state.spec.as_ref() != Some(spec)
+            {
+                return None;
+            }
+            state.server.clone()?
+        };
+        let answer = ask(
+            &server.client,
+            system,
+            user,
+            longest_answer(user),
+            AHEAD_TIMEOUT,
+        )
+        .ok()?;
+        let text = crate::provider_contract::chat_answer(&answer).ok()?;
+        (self.ticket() == ticket && !text.trim().is_empty()).then(|| text.trim().to_owned())
+    }
+
     /// `text` corrected as `system` says, loading `spec` first when needed.
     pub fn clean(
         &self,
@@ -501,7 +608,12 @@ impl Cleaner {
                     self.enter(&mut state, Phase::Busy);
                 }
             }
+            let started = Instant::now();
             let answer = server.ask(system, text, limit);
+            eprintln!(
+                "[cleanup] model request took {} ms",
+                started.elapsed().as_millis()
+            );
             let mut state = lock(&self.state);
             if self.ticket() != ticket {
                 return Err(STOPPED.to_string());

@@ -41,6 +41,17 @@ fn pretend_server() {
                 answer(&mut stream, 200, "{}");
                 continue;
             }
+            if path == "/completion" {
+                // A pattern of this length makes it guess as far.
+                let pattern: Vec<u64> = serde_json::from_value(body["prompt"].clone()).unwrap();
+                let first = pattern
+                    .iter()
+                    .skip(1)
+                    .position(|token| *token == pattern[0]);
+                assert!(first.unwrap() < GUESS);
+                answer(&mut stream, 200, "{}");
+                continue;
+            }
             // The first one only makes it read the instructions.
             asked += 1;
             match model.as_str() {
@@ -232,4 +243,50 @@ fn tidy_loads_ahead_and_unloads_what_is_idle_or_unwanted() {
     clean(&cleaner, "other").unwrap();
     cleaner.tidy(None, false, None, "fix");
     assert_eq!(phase(&cleaner), Phase::Off);
+}
+
+#[test]
+fn speculative_cleanup_never_starts_or_switches_models_or_waits_for_work() {
+    let cleaner = pretend();
+    let ticket = cleaner.ticket();
+    let ahead = |model| cleaner.try_ahead(&spec(model), ticket, "fix", "hola");
+    assert_eq!(ahead("good"), None);
+    assert!(lock(&cleaner.state).server.is_none());
+    cleaner
+        .prepare(&spec("good"), ticket, "fix", || {})
+        .unwrap();
+    assert_eq!(ahead("other"), None);
+    {
+        let _busy = lock(&cleaner.work);
+        assert_eq!(ahead("good"), None);
+    }
+    assert_eq!(ahead("good").as_deref(), Some("fix hola card 2"));
+    cleaner.stop();
+    assert_eq!(ahead("good"), None);
+    cleaner
+        .prepare(&spec("no-memory"), cleaner.ticket(), "fix", || {})
+        .unwrap();
+    assert!(
+        cleaner
+            .try_ahead(&spec("no-memory"), cleaner.ticket(), "fix", "hola")
+            .is_none()
+    );
+}
+
+#[test]
+fn the_card_practises_every_size_of_guess_while_nobody_waits() {
+    let practised = |cleaner: &Cleaner| {
+        let server = lock(&cleaner.state).server.clone().unwrap();
+        server.practised.load(Ordering::SeqCst)
+    };
+    let cleaner = pretend();
+    cleaner.practise("fix", || false);
+    assert_eq!(cleaner.ticket(), 0);
+    cleaner.prepare(&spec("good"), 0, "fix", || {}).unwrap();
+    // A recording starts after three sizes, and the rest follows later.
+    let asked = std::cell::Cell::new(0);
+    cleaner.practise("fix", || asked.replace(asked.get() + 1) == 3);
+    assert_eq!(practised(&cleaner), 3);
+    cleaner.practise("fix", || false);
+    assert_eq!(practised(&cleaner), GUESS + 1);
 }

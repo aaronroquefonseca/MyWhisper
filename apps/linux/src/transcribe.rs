@@ -462,12 +462,14 @@ pub fn shared_live(
     {
         return Ok(Live::Stream(engine().stream(spec, ticket, lang)?));
     }
+    let full_speed = engine().hold();
     Ok(Live::repeat(
         true,
         now.live_model(),
         // The model may have been changed since. Only one is loaded, so
         // staying with the old one would load both in turns.
         Box::new(move |audio, before| {
+            let _until_the_end = &full_speed;
             transcribe_blocking(&plan()?, audio, &wish.words, before, ticket)
         }),
     ))
@@ -1612,6 +1614,8 @@ struct LiveUtterance {
     cancel: Arc<AtomicBool>,
     /// Engines that hear the recording as it is made: pump thread exit + final text channel.
     result_rx: Option<mpsc::Receiver<Result<String, String>>>,
+    /// Only the last pause of this recording can supply an early answer.
+    early: Option<mpsc::Receiver<EarlyCleanup>>,
     /// Duplicate of the online pump's socket, so discard can interrupt
     /// a send or read without waiting for the pump to see its flag.
     online_abort: Option<TcpStream>,
@@ -1878,6 +1882,7 @@ pub fn begin_utterance_for(
     // spawn): a release during a slow setup must still finalize the
     // recording (one-shot + fallback chain), never discard it.
     let stream_plan = plan.clone();
+    let (early_tx, early_rx) = mpsc::channel();
     {
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         if !press_can_publish(ticket) {
@@ -1901,6 +1906,7 @@ pub fn begin_utterance_for(
             stop: stop.clone(),
             cancel: cancel.clone(),
             result_rx: None,
+            early: Some(early_rx),
             online_abort: None,
             plan,
             fallbacks,
@@ -1949,6 +1955,8 @@ pub fn begin_utterance_for(
         let (tx, rx) = mpsc::channel();
         let hear = move || {
             let words = load_hint_words(&data_dir);
+            // Until the text is there.
+            let _full_speed = engine().hold();
             let live = match stream_plan {
                 Plan::Local { model, spec, lang } if streams(model, &words) => engine()
                     .stream(&spec, ticket.engine, &lang)
@@ -1969,7 +1977,16 @@ pub fn begin_utterance_for(
                     Ok(Live::repeat(preview, model, one_at_a_time(parts, &tap)))
                 }
             };
-            let _ = tx.send(live.and_then(|live| pump_local(live, preview, &tap)));
+            let mut early = None;
+            let result = live.and_then(|live| {
+                pump_local(live, preview, &tap, |raw| {
+                    early = EarlyCleanup::start(raw, &tap, &data_dir);
+                })
+            });
+            if let Some(early) = early {
+                let _ = early_tx.send(early);
+            }
+            let _ = tx.send(result);
         };
         attach(rx, Box::new(hear), None);
     } else if let Some((url, key, lang)) = stream_plan.live_server() {
@@ -2053,9 +2070,15 @@ fn one_at_a_time(
 }
 
 /// The text of a recording from our engine, mostly done when it ends.
-fn pump_local(mut live: Live, preview: bool, tap: &Tap) -> Result<String, String> {
+fn pump_local(
+    mut live: Live,
+    preview: bool,
+    tap: &Tap,
+    mut on_pause: impl FnMut(&str),
+) -> Result<String, String> {
     let released = || tap.stop.load(Ordering::Relaxed);
-    pump(tap, |chunk| {
+    live.local_mic();
+    pump(tap, 4, |chunk| {
         if !tap.wanted() {
             return Err("cancelled".into());
         }
@@ -2064,8 +2087,13 @@ fn pump_local(mut live: Live, preview: bool, tap: &Tap) -> Result<String, String
             chunk.len() > ENGINE_RATE as usize || released() || BUSY.load(Ordering::SeqCst);
         let text = live.hear(chunk, behind)?;
         // It may have been released while the model was busy.
-        if let Some(text) = text.filter(|text| preview && !text.is_empty() && !released()) {
-            set_live_text(text);
+        if let Some(text) = text.filter(|text| !text.is_empty() && !released() && tap.wanted()) {
+            if live.at_pause() {
+                on_pause(&text);
+            }
+            if preview {
+                set_live_text(text);
+            }
         }
         Ok(())
     })?;
@@ -2073,13 +2101,19 @@ fn pump_local(mut live: Live, preview: bool, tap: &Tap) -> Result<String, String
 }
 
 fn pump_online(mut session: OnlineSession, tap: &Tap) -> Result<String, String> {
-    pump(tap, |chunk| session.send_chunk_if(chunk, || tap.wanted()))?;
+    pump(tap, 20, |chunk| {
+        session.send_chunk_if(chunk, || tap.wanted())
+    })?;
     session.finish()
 }
 
-/// Send the recording as it grows: realtime ~200 ms cadence while held,
-/// then the settled tail.
-fn pump(tap: &Tap, mut send: impl FnMut(&[f32]) -> Result<(), String>) -> Result<(), String> {
+/// Feed the local pause detector every 40 ms, retaining 200 ms network
+/// frames. Both paths drain the settled tail on release.
+fn pump(
+    tap: &Tap,
+    ticks: usize,
+    mut send: impl FnMut(&[f32]) -> Result<(), String>,
+) -> Result<(), String> {
     let Tap {
         rec,
         stop,
@@ -2116,7 +2150,7 @@ fn pump(tap: &Tap, mut send: impl FnMut(&[f32]) -> Result<(), String>) -> Result
             .unwrap_or(0.0);
         if behind_secs <= 1.0 {
             // Short naps: the end must not wait for a long one.
-            for _ in 0..20 {
+            for _ in 0..ticks {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
@@ -2210,7 +2244,12 @@ pub fn cancel_utterance(on_done: impl FnOnce() + Send + 'static) {
 /// thread: returns immediately. `on_done` fires on the worker when the
 /// pill may hide (success, empty, or failure alike).
 pub fn end_utterance(on_done: impl FnOnce() + Send + 'static) {
-    end_utterance_inner(close_pending_presses(), Some(Box::new(on_done)));
+    end_utterance_at(Instant::now(), on_done);
+}
+
+/// As above, counting latency from the release event on the hotkey thread.
+pub fn end_utterance_at(released: Instant, on_done: impl FnOnce() + Send + 'static) {
+    end_utterance_inner(close_pending_presses(), released, Some(Box::new(on_done)));
 }
 
 /// Release settle: bound on waiting for in-flight slices to land
@@ -2234,7 +2273,7 @@ fn wait_settled(settled: &AtomicBool) {
     }
 }
 
-fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) {
+fn end_utterance_inner(through: u64, released: Instant, on_done: Option<Box<dyn FnOnce() + Send>>) {
     let Some(mut sess) = take_live_through(through) else {
         if let Some(done) = on_done {
             done();
@@ -2278,15 +2317,24 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
         let od = on_done.clone();
         let captured = recorder.clone();
         if let Err(e) = crate::runtime::submit("stt-worker", move || {
+            let done = || {
+                if let Ok(mut g) = od.lock()
+                    && let Some(callback) = g.take()
+                {
+                    callback();
+                }
+            };
             let words = load_hint_words(&sess.data_dir);
             let reset = sess.reset.clone();
+            let early = sess.early.take();
             let out = finish_session(sess, &words);
+            let early = early.and_then(|rx| rx.try_recv().ok());
             let _turn = delivery_turn(&BUSY, &DELIVERY);
             match out {
                 Ok(Some((text, secs, wav))) => {
                     engine_ok();
                     if reset.current() {
-                        deliver(text, secs, wav);
+                        deliver(text, secs, wav, early, released, done);
                     }
                 }
                 Ok(None) => {
@@ -2304,11 +2352,8 @@ fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) 
                     eprintln!("[stt] transcription failed: {e}");
                 }
             }
-            if let Ok(mut g) = od.lock()
-                && let Some(done) = g.take()
-            {
-                done();
-            }
+            // Empty, copy only, cancelled, or failed before paste.
+            done();
         }) {
             // Saturated: release the guard and hide the pill now; the
             // recording is kept and the app survives to dictate again.
@@ -2440,7 +2485,7 @@ pub fn retry_failed() {
 /// Store a retried transcript, or copy it when it was not stored (history
 /// off). False when it reached neither.
 fn deliver_retry(raw: String, secs: f64) -> bool {
-    let Some((text, settings, stored)) = store_transcript(raw, secs, None) else {
+    let Some((text, settings, stored)) = store_transcript(raw, secs, None, None) else {
         return false;
     };
     if stored {
@@ -3259,14 +3304,110 @@ fn restore_protected(cleaned: &str, token: &str, replacements: &[String]) -> Opt
     Some(out)
 }
 
+fn snippet_pairs(settings: &crate::settings::AppSettings) -> Vec<(String, String)> {
+    settings
+        .dictionary
+        .snippets
+        .iter()
+        .flat_map(|s| s.triggers().into_iter().map(|t| (t, s.replacement.clone())))
+        .collect()
+}
+
+/// The exact inputs of a local cleanup. Never submit partial speech to a
+/// remote provider. Snippets use the normal protected path at release.
+#[derive(PartialEq)]
+struct LocalRequest {
+    spec: engine::Spec,
+    ticket: u64,
+    system: String,
+    raw: String,
+}
+
+impl LocalRequest {
+    fn new(
+        raw: &str,
+        settings: &crate::settings::AppSettings,
+        data_dir: &Path,
+        snips: &[(String, String)],
+    ) -> Option<Self> {
+        let lm = &settings.language_models;
+        let first = lm.entries.iter().find(|e| e.enabled)?;
+        if !lm.cleanup_enabled
+            || lm.local_cpu_only
+            || first.kind != crate::settings::LlmKind::Local
+            || !crate::textnorm::find_snippet_matches(raw, snips).is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            spec: cleanup_spec(&first.model, false, data_dir)?,
+            ticket: crate::cleaner::cleaner().ticket(),
+            system: cleanup_system(lm, &settings.dictionary.words),
+            raw: raw.trim().to_owned(),
+        })
+    }
+}
+
+struct EarlyCleanup {
+    request: LocalRequest,
+    result: mpsc::Receiver<String>,
+}
+
+impl EarlyCleanup {
+    fn start(raw: &str, tap: &Tap, data_dir: &Path) -> Option<Self> {
+        // Longer ones take longer than a pause, and would only be in the way.
+        if raw.len() > 200 {
+            return None;
+        }
+        let settings = tap.reset.store.lock().ok()?.load_settings();
+        let request = LocalRequest::new(raw, &settings, data_dir, &snippet_pairs(&settings))?;
+        let (tx, result) = mpsc::channel();
+        let (stop, cancel, reset) = (tap.stop.clone(), tap.cancel.clone(), tap.reset.clone());
+        let (spec, ticket, system) = (request.spec.clone(), request.ticket, request.system.clone());
+        let user = format!("<transcript>{}</transcript>", request.raw);
+        crate::runtime::submit("early-cleanup", move || {
+            if !stop.load(Ordering::Relaxed)
+                && !cancel.load(Ordering::Relaxed)
+                && reset.current()
+                && let Some(text) =
+                    crate::cleaner::cleaner().try_ahead(&spec, ticket, &system, &user)
+            {
+                let _ = tx.send(text);
+            }
+        })
+        .ok()?;
+        Some(Self { request, result })
+    }
+
+    fn finish(self, final_request: &LocalRequest) -> Option<String> {
+        if self.request != *final_request {
+            return None;
+        }
+        let text = self
+            .result
+            .recv_timeout(crate::cleaner::AHEAD_TIMEOUT)
+            .ok()?;
+        (self.request.ticket == crate::cleaner::cleaner().ticket()).then_some(text)
+    }
+}
+
 /// Store the transcript, then paste it via the configured clipboard
 /// pipeline.
-fn deliver(raw: String, secs: f64, wav: Option<Vec<u8>>) {
-    let Some((text, settings, stored)) = store_transcript(raw, secs, wav) else {
+fn deliver(
+    raw: String,
+    secs: f64,
+    wav: Option<Vec<u8>>,
+    early: Option<EarlyCleanup>,
+    released: Instant,
+    pasted: impl FnOnce(),
+) {
+    let Some((text, settings, stored)) = store_transcript(raw, secs, wav, early) else {
         report_failure("dictation.err.lost");
         return;
     };
-    if let Err(tag) = crate::clipboard::run_pipeline(&text, &settings.preferences) {
+    if let Err(tag) =
+        crate::clipboard::run_after_release(&text, &settings.preferences, released, pasted)
+    {
         // Not stored: there is no Activity entry to point at.
         report_failure(if tag == "dictation.err.copy" && !stored {
             "dictation.err.lost"
@@ -3284,6 +3425,7 @@ fn store_transcript(
     raw: String,
     secs: f64,
     wav: Option<Vec<u8>>,
+    early: Option<EarlyCleanup>,
 ) -> Option<(String, crate::settings::AppSettings, bool)> {
     let paths = match crate::paths::AppPaths::create() {
         Ok(p) => p,
@@ -3305,18 +3447,21 @@ fn store_transcript(
     // BEFORE cleanup, with placeholders guarding the matched spans.
     // Raw stays pure for the raw view and history; final carries
     // literal replacements.
-    let snips: Vec<(String, String)> = settings
-        .dictionary
-        .snippets
-        .iter()
-        .flat_map(|s| s.triggers().into_iter().map(|t| (t, s.replacement.clone())))
-        .collect();
-    let text = finalize_transcript(
-        &raw,
-        &settings.language_models,
-        &settings.dictionary.words,
-        &snips,
-    );
+    let snips = snippet_pairs(&settings);
+    let text = early
+        .and_then(|early| {
+            let request = LocalRequest::new(&raw, &settings, &paths.data_dir, &snips)?;
+            early.finish(&request)
+        })
+        .inspect(|_| eprintln!("[llm] reused local cleanup from pause"))
+        .unwrap_or_else(|| {
+            finalize_transcript(
+                &raw,
+                &settings.language_models,
+                &settings.dictionary.words,
+                &snips,
+            )
+        });
     eprintln!("[stt] final transcript ready");
     crate::retention::apply(&store, &paths.data_dir);
     let mut stored = false;
@@ -3347,6 +3492,74 @@ fn store_transcript(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_cleanup_requires_the_same_final_words_prompt_model_and_ticket() {
+        let request = || LocalRequest {
+            spec: pretend_spec("good"),
+            ticket: crate::cleaner::cleaner().ticket(),
+            system: "Fix this.".into(),
+            raw: "hola".into(),
+        };
+        let early = || {
+            let (tx, result) = mpsc::channel();
+            tx.send("Hola.".to_string()).unwrap();
+            EarlyCleanup {
+                request: request(),
+                result,
+            }
+        };
+        assert_eq!(early().finish(&request()).as_deref(), Some("Hola."));
+        for changed in [
+            LocalRequest {
+                raw: "hola mundo".into(),
+                ..request()
+            },
+            LocalRequest {
+                system: "New dictionary".into(),
+                ..request()
+            },
+            LocalRequest {
+                spec: pretend_spec("other"),
+                ..request()
+            },
+            LocalRequest {
+                ticket: STOPPED_TICKET,
+                ..request()
+            },
+        ] {
+            assert_eq!(early().finish(&changed), None);
+        }
+    }
+
+    #[test]
+    fn early_cleanup_is_local_only_and_respects_snippet_triggers() {
+        use crate::settings::{AppSettings, LlmEntry, Snippet};
+        let root = tempfile::tempdir().unwrap();
+        stt::fake_install(root.path(), stt::CLEANUP_PACK_ID);
+        stt::fake_install(root.path(), "gemma-4-e4b");
+        let mut settings = AppSettings::default();
+        settings.language_models.entries = vec![LlmEntry::local("gemma-4-e4b")];
+        settings.dictionary.snippets.push(Snippet {
+            trigger: "my address, home address".into(),
+            replacement: "Example".into(),
+        });
+        let eligible = |raw, settings: &AppSettings| {
+            LocalRequest::new(raw, settings, root.path(), &snippet_pairs(settings)).is_some()
+        };
+        assert!(!eligible("hola", &settings));
+        settings.language_models.cleanup_enabled = true;
+        assert!(eligible("hola", &settings));
+        assert!(!eligible("use my home address", &settings));
+        settings.language_models.local_cpu_only = true;
+        assert!(!eligible("hola", &settings));
+        settings.language_models.local_cpu_only = false;
+        settings
+            .language_models
+            .entries
+            .insert(0, LlmEntry::ollama("http://example.test", "custom"));
+        assert!(!eligible("hola", &settings));
+    }
 
     #[test]
     fn delivery_turns_keep_utterance_order() {
@@ -4952,7 +5165,7 @@ mod tests {
                 }
             });
             let live = Live::repeat(true, whisper_plan().live_model(), one_at_a_time(look, &tap));
-            let _ = pump_local(live, true, &tap);
+            let _ = pump_local(live, true, &tap, |_| {});
         });
         (cancel, done)
     }
@@ -5201,6 +5414,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(true)),
             cancel: Arc::new(AtomicBool::new(false)),
             result_rx: None,
+            early: None,
             online_abort: None,
             plan: whisper_plan(),
             fallbacks: vec![(
@@ -5422,6 +5636,7 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         end_utterance_inner(
             old_release,
+            Instant::now(),
             Some(Box::new(move || {
                 let _ = done_tx.send(());
             })),

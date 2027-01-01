@@ -184,7 +184,7 @@ fn run_headless(
     let up: mywhisper::hotkey::DictationHook = std::sync::Arc::new({
         let tx = tx.clone();
         move || {
-            let _ = tx.send(PillCmd::Hide);
+            let _ = tx.send(PillCmd::Hide(std::time::Instant::now()));
         }
     });
     let cancel: mywhisper::hotkey::DictationHook = std::sync::Arc::new({
@@ -250,7 +250,7 @@ fn run_headless(
         let tx_done = tx.clone();
         // Press that could not record, with its reason.
         let mut failed_press: Option<(u64, &'static str)> = None;
-        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(10), move || {
             // Live preview drain: pump-published partials reach the
             // pill here (option-gated at the pumps; silent otherwise).
             if let Some(text) = mywhisper::transcribe::take_live_text()
@@ -323,7 +323,7 @@ fn run_headless(
                             );
                             let _ = tx_done.send(PillCmd::Done(press, Some(tag)));
                         }
-                        PillCmd::Hide => {
+                        PillCmd::Hide(released) => {
                             // Nothing was recorded: show the reason again
                             // instead of pretending to transcribe.
                             let current = gen_hide.load(std::sync::atomic::Ordering::SeqCst);
@@ -345,7 +345,7 @@ fn run_headless(
                             let tx_done = tx_done.clone();
                             let gen_at_release = gen_hide.load(std::sync::atomic::Ordering::SeqCst);
                             let gen_hide = gen_hide.clone();
-                            mywhisper::transcribe::end_utterance(move || {
+                            mywhisper::transcribe::end_utterance_at(released, move || {
                                 let failure = mywhisper::transcribe::take_failure();
                                 // Stale completion (new press meanwhile):
                                 // leave the newer pill alone.

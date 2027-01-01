@@ -24,6 +24,7 @@
 //!   after a while without use, at a growing distance if that fails.
 
 mod library;
+mod speed;
 mod worker;
 
 use std::collections::HashMap;
@@ -161,6 +162,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Worker {
+    /// For requests without a reply.
+    fn tell(&self, request: Request) {
+        let _ = write_frame(&mut lock(&self.link), &(0u64, request), &[]);
+    }
+
     fn spawn(mut command: Command, cpu_only: bool) -> std::io::Result<Self> {
         let (ours, theirs) = UnixStream::pair()?;
         if cpu_only {
@@ -168,6 +174,8 @@ impl Worker {
         }
         let child = command
             .env_remove("MYWHISPER_DB_KEY")
+            // For programs that compute all day. [`speed`] asks only when needed.
+            .env_remove("CUDA_DISABLE_PERF_BOOST")
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
             .spawn()?;
@@ -400,6 +408,18 @@ impl Engine {
         self.start(spec, ticket)
     }
 
+    /// Keep the graphics card at full speed until this is dropped, if the
+    /// model is ready there. See [`speed`].
+    pub fn hold(&self) -> Option<Hold> {
+        let state = lock(&self.state);
+        let ready = matches!(state.phase, Phase::Ready | Phase::Busy);
+        let worker = state.worker.clone();
+        let worker = worker.filter(|_| ready && !state.on_processor())?;
+        drop(state);
+        worker.tell(Request::Hold { on: true });
+        Some(Hold(worker))
+    }
+
     /// Turn the engine off now, whatever it is doing, and free its memory.
     pub fn stop(&self) {
         let mut state = lock(&self.state);
@@ -452,7 +472,7 @@ impl Engine {
             (self.ticket(), unused_since)
         };
         if let Some(spec) = wanted
-            && let Err(e) = self.load(spec, ticket, false)
+            && let Err(e) = self.load(spec, ticket, false, warm && unused_since.is_none())
         {
             eprintln!("[engine] {}: {e}", spec.id);
         }
@@ -484,7 +504,7 @@ impl Engine {
                 return Ok(self.job(&state, worker));
             }
         }
-        self.load(spec, ticket, processor)
+        self.load(spec, ticket, processor, false)
     }
 
     fn job<'a>(&'a self, state: &State, worker: &Arc<Worker>) -> Job<'a> {
@@ -499,7 +519,13 @@ impl Engine {
     /// Replace the process by one that holds `spec`. The caller holds
     /// `changing`. A graphics card that fails (driver, memory) is retried
     /// on the processor.
-    fn load(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
+    fn load(
+        &self,
+        spec: &Spec,
+        ticket: u64,
+        processor: bool,
+        preload: bool,
+    ) -> Result<Job<'_>, String> {
         let old = lock(&self.state).worker.clone();
         if let Some(old) = old {
             // Let the requests that are running finish first.
@@ -542,7 +568,31 @@ impl Engine {
                 library: spec.library.clone(),
                 model: spec.model.clone(),
             };
-            let reply = worker.call(&request, &[], LOAD_TIMEOUT);
+            let reply = worker.call(&request, &[], LOAD_TIMEOUT).and_then(|reply| {
+                // Vulkan compiles kernels at the first decode. Pay that cost
+                // once during automatic preload, never on a recording's own
+                // load, CPU fallback, or a retry of a failed card. Discard
+                // any guessed words, including for card recovery accounting.
+                if preload
+                    && spec.id == "turbo"
+                    && !cpu_only
+                    && let Reply::Loaded { device } = &reply
+                    && !device.eq_ignore_ascii_case("cpu")
+                {
+                    let warm = Request::Run {
+                        language: "auto".into(),
+                        words: Vec::new(),
+                        before: String::new(),
+                    };
+                    let silence = vec![0.0; crate::audio::ENGINE_RATE as usize];
+                    if let Err(lost @ Fault::Lost { .. }) =
+                        worker.call(&warm, &silence, LOAD_TIMEOUT)
+                    {
+                        return Err(lost);
+                    }
+                }
+                Ok(reply)
+            });
             let mut state = lock(&self.state);
             if !state.is_current(&worker) {
                 return Err(STOPPED.to_string());
@@ -660,7 +710,11 @@ impl Engine {
             state.streams += 1;
             state.streams
         };
-        let stream = Stream { job, id };
+        let stream = Stream {
+            job,
+            id,
+            _full_speed: self.hold(),
+        };
         let language = language.to_string();
         stream.ask(
             &Request::Begin {
@@ -673,16 +727,26 @@ impl Engine {
     }
 }
 
+/// See [`Engine::hold`].
+pub struct Hold(Arc<Worker>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.tell(Request::Hold { on: false });
+    }
+}
+
 pub struct Stream<'a> {
     job: Job<'a>,
     id: u64,
+    _full_speed: Option<Hold>,
 }
 
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
         // No reply comes, so nobody waits.
         let close = Request::Close { stream: self.id };
-        let _ = write_frame(&mut lock(&self.job.worker.link), &(0u64, close), &[]);
+        self.job.worker.tell(close);
     }
 }
 
