@@ -691,6 +691,8 @@
     <string name="form_get_key">Crear clave de API en %1$s</string>
     <string name="form_key_optional">Clave de API (opcional)</string>
     <string name="form_key_optional_help">Solo la necesitas si tu servidor te la pide.</string>
+    <string name="form_model_optional">Modelo (opcional)</string>
+    <string name="form_model_optional_help">No hace falta si es un ordenador con MyWhisper.</string>
     <string name="stt_model_help">Escribe el nombre del modelo tal y como aparece en la web del proveedor.</string>
     <string name="form_model_default">El campo ya incluye el modelo sugerido. Puedes cambiarlo si prefieres otro.</string>
     <string name="form_advanced_sub">Nombre y dirección web del proveedor</string>

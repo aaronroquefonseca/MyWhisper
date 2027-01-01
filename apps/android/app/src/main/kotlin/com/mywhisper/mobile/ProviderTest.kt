@@ -151,7 +151,8 @@ object ProviderTest {
         val u = url.trim()
         val m = model.trim()
         if (kind == "Local") return SttError.NONE
-        if (m.isEmpty()) return SttError.NEED_MODEL
+        // A computer running MyWhisper has one model and needs no name; for other servers the core sends a usual one.
+        if (m.isEmpty() && kind != "SelfHosted") return SttError.NEED_MODEL
         if (kind == "SelfHosted") {
             if (u.isEmpty()) return SttError.NEED_URL
             val scheme = u.substringBefore("://", "")

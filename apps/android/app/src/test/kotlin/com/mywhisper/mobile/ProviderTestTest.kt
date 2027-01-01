@@ -103,13 +103,13 @@ class ProviderTestTest {
     // -- STT validation (SelfHosted / Cloud / Local) ----------------
 
     @Test
-    fun stt_selfHostedNeedsUrlAndModel() {
+    fun stt_selfHostedNeedsOnlyItsUrl() {
         assertEquals(
             ProviderTest.SttError.NEED_URL,
             ProviderTest.validateStt("SelfHosted", "", "whisper-1"),
         )
         assertEquals(
-            ProviderTest.SttError.NEED_MODEL,
+            ProviderTest.SttError.NONE,
             ProviderTest.validateStt("SelfHosted", "http://s:8000", ""),
         )
         assertEquals(
@@ -198,7 +198,7 @@ class ProviderTestTest {
     fun gate_serverSttFollowsValidation() {
         assertTrue(ProviderTest.sttServerTestAllowed("SelfHosted", "http://s:8000", "m"))
         assertFalse(ProviderTest.sttServerTestAllowed("SelfHosted", "", "m"))
-        assertFalse(ProviderTest.sttServerTestAllowed("SelfHosted", "http://s:8000", ""))
+        assertTrue(ProviderTest.sttServerTestAllowed("SelfHosted", "http://s:8000", ""))
         assertTrue(ProviderTest.sttServerTestAllowed("Cloud", "", "whisper-1"))
         assertFalse(ProviderTest.sttServerTestAllowed("Cloud", "", ""))
     }

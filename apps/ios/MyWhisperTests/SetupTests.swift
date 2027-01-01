@@ -89,7 +89,7 @@ final class SetupTests: XCTestCase {
         ]]]
         XCTAssertFalse(isServerConfigured(settings: noURL))
         let withURL: [String: Any] = ["stt": ["entries": [
-            ["kind": "SelfHosted", "enabled": true, "model": "whisper-1", "url": "http://127.0.0.1:8080"]
+            ["kind": "SelfHosted", "enabled": true, "model": "", "url": "http://127.0.0.1:8080"]
         ]]]
         XCTAssertTrue(isServerConfigured(settings: withURL))
     }

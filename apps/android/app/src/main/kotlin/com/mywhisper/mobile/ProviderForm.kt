@@ -206,7 +206,8 @@ internal fun ProviderForm(
     val server = kind == job.serverKind
     val singletonBlocked = hasOtherLocal && local && storedKind != "Local"
     val urlMissing = server && url.isBlank()
-    val modelMissing = !local && model.isBlank()
+    val modelOptional = server && job == ProviderJob.SPEECH
+    val modelMissing = !local && !modelOptional && model.isBlank()
     val keyMissing = entry.optBoolean("enabled", true) && cloudCredentialsMissing(kind, url, key)
     val canSave = !urlMissing && !modelMissing && !keyMissing && !singletonBlocked && providerKindAvailable(kind, localSupported)
 
@@ -273,8 +274,12 @@ internal fun ProviderForm(
                     onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, apiKeyPage(cloud).toUri())) } catch (_: Exception) {} }) {
                     Text(stringResource(R.string.form_get_key, cloud))
                 }
-                FormField(model, { model = it; result = null }, stringResource(R.string.stt_model),
-                    help = stringResource(if (!server && model == job.defaultModel(cloud)) R.string.form_model_default else R.string.stt_model_help),
+                FormField(model, { model = it; result = null }, stringResource(if (modelOptional) R.string.form_model_optional else R.string.stt_model),
+                    help = stringResource(when {
+                        modelOptional -> R.string.form_model_optional_help
+                        !server && model == job.defaultModel(cloud) -> R.string.form_model_default
+                        else -> R.string.stt_model_help
+                    }),
                     error = stringResource(R.string.provider_test_model_required).takeIf { modelMissing }, showErrors = showErrors)
                 Spacer(Modifier.height(8.dp))
                 testRow(kind, url, model, busy, result, testAllowed(kind, url, model)) {

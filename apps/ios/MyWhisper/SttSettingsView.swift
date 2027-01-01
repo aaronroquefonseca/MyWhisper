@@ -91,7 +91,7 @@ struct SttChainEntry: Equatable, Identifiable {
     var summary: String {
         switch kind {
         case .local: return "current local configuration"
-        case .selfHosted: return "\(url) · \(model)"
+        case .selfHosted: return [url, model].filter { !$0.isEmpty }.joined(separator: " · ")
         case .cloud: return "\(provider) · \(model)"
         }
     }

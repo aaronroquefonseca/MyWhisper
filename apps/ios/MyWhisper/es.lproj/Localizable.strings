@@ -339,6 +339,7 @@
 
 /* Provider entry forms */
 "Name" = "Nombre";
+"Not needed for MyWhisper" = "No hace falta con MyWhisper";
 "Optional" = "Opcional";
 "Required" = "Obligatorio";
 "Base URL" = "URL base";

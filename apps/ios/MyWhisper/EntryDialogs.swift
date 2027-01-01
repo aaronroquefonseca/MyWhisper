@@ -149,7 +149,7 @@ struct SttEntryForm: View {
                     Section {
                         // This phone's own address never works; show what a computer at home looks like.
                         LabeledField(label: "Server address", text: $url, prompt: "https://192.168.1.20:8080", isURL: true)
-                        LabeledField(label: "Model", text: $model, prompt: "Required")
+                        LabeledField(label: "Model", text: $model, prompt: "Not needed for MyWhisper")
                         LabeledField(label: "API key", text: $apiKey, prompt: "Optional", isSecure: true)
                     } footer: {
                         Text("Use MyWhisper on your computer or your own server if it supports OpenAI's transcription API.")

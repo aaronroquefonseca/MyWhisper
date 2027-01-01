@@ -250,8 +250,7 @@ class MainActivity : ComponentActivity() {
                 val e = entries.optJSONObject(i) ?: continue
                 if (!e.optBoolean("enabled", true)) continue
                 if (e.optString("kind") == "Local") continue
-                if (e.optString("model").isBlank()) continue
-                if (e.optString("kind") == "SelfHosted" && e.optString("url").isBlank()) continue
+                if (e.optString(if (e.optString("kind") == "SelfHosted") "url" else "model").isBlank()) continue
                 if (cloudCredentialsMissing(e.optString("kind"), e.optString("url"), e.optString("api_key"))) continue
                 return e
             }
@@ -2969,7 +2968,7 @@ class MainActivity : ComponentActivity() {
     private fun entrySummary(e: JSONObject): String {
         return when (e.optString("kind")) {
             "Local" -> getString(R.string.stt_local_summary)
-            "SelfHosted" -> "${e.optString("url")} · ${e.optString("model")}"
+            "SelfHosted" -> listOf(e.optString("url"), e.optString("model")).filter { it.isNotBlank() }.joinToString(" · ")
             else -> "${e.optString("provider")} · ${e.optString("model")}"
         }
     }
