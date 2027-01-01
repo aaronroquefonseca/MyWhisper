@@ -452,7 +452,7 @@ impl Engine {
             (self.ticket(), unused_since)
         };
         if let Some(spec) = wanted
-            && let Err(e) = self.load(spec, ticket, false)
+            && let Err(e) = self.load(spec, ticket, false, warm && unused_since.is_none())
         {
             eprintln!("[engine] {}: {e}", spec.id);
         }
@@ -484,7 +484,7 @@ impl Engine {
                 return Ok(self.job(&state, worker));
             }
         }
-        self.load(spec, ticket, processor)
+        self.load(spec, ticket, processor, false)
     }
 
     fn job<'a>(&'a self, state: &State, worker: &Arc<Worker>) -> Job<'a> {
@@ -499,7 +499,13 @@ impl Engine {
     /// Replace the process by one that holds `spec`. The caller holds
     /// `changing`. A graphics card that fails (driver, memory) is retried
     /// on the processor.
-    fn load(&self, spec: &Spec, ticket: u64, processor: bool) -> Result<Job<'_>, String> {
+    fn load(
+        &self,
+        spec: &Spec,
+        ticket: u64,
+        processor: bool,
+        preload: bool,
+    ) -> Result<Job<'_>, String> {
         let old = lock(&self.state).worker.clone();
         if let Some(old) = old {
             // Let the requests that are running finish first.
@@ -542,7 +548,31 @@ impl Engine {
                 library: spec.library.clone(),
                 model: spec.model.clone(),
             };
-            let reply = worker.call(&request, &[], LOAD_TIMEOUT);
+            let reply = worker.call(&request, &[], LOAD_TIMEOUT).and_then(|reply| {
+                // Vulkan compiles kernels at the first decode. Pay that cost
+                // once during automatic preload, never on a recording's own
+                // load, CPU fallback, or a retry of a failed card. Discard
+                // any guessed words, including for card recovery accounting.
+                if preload
+                    && spec.id == "turbo"
+                    && !cpu_only
+                    && let Reply::Loaded { device } = &reply
+                    && !device.eq_ignore_ascii_case("cpu")
+                {
+                    let warm = Request::Run {
+                        language: "auto".into(),
+                        words: Vec::new(),
+                        before: String::new(),
+                    };
+                    let silence = vec![0.0; crate::audio::ENGINE_RATE as usize];
+                    if let Err(lost @ Fault::Lost { .. }) =
+                        worker.call(&warm, &silence, LOAD_TIMEOUT)
+                    {
+                        return Err(lost);
+                    }
+                }
+                Ok(reply)
+            });
             let mut state = lock(&self.state);
             if !state.is_current(&worker) {
                 return Err(STOPPED.to_string());

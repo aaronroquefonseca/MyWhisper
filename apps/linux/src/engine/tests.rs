@@ -532,3 +532,16 @@ fn the_status_file_follows_every_change() {
     .unwrap_err();
     assert_eq!(read().phase, Phase::Off);
 }
+
+#[test]
+fn turbo_preload_exercises_the_card_but_a_recording_load_does_not() {
+    // Loads on the GPU but fails on the very first decode.
+    let mut turbo = spec("weak-card");
+    turbo.id = "turbo";
+    let engine = pretend();
+    engine.tidy(Some(&turbo), true, None);
+    assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    engine.stop();
+    engine.start(&turbo, engine.ticket()).unwrap();
+    assert_eq!(engine.status().device.as_deref(), Some("gpu"));
+}
