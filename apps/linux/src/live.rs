@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::audio::{ENGINE_RATE, VAD_FRAME};
 use crate::engine;
-use crate::transcribe::{WHOLE_PART, quiet_point};
+use crate::transcribe::quiet_point;
 
 /// New sound before words are shown again. Slow computers wait longer: at
 /// most half of the time goes to text that is thrown away.
@@ -23,7 +23,18 @@ const AHEAD: Duration = Duration::from_millis(500);
 /// Models invent words for silence. Quieter than any speech.
 const SILENCE: f32 = 0.01;
 
-pub type Transcribe = Box<dyn Fn(&[f32]) -> Result<String, String>>;
+/// Gets the sound, and the text before it.
+pub type Transcribe = Box<dyn Fn(&[f32], &str) -> Result<String, String>>;
+
+/// What matters about a model that works in parts.
+#[derive(Clone, Copy)]
+pub struct Model {
+    /// Most sound in one part.
+    pub part: usize,
+    /// It goes on from the text before, and writes in the same way: with
+    /// punctuation or without.
+    pub goes_on: bool,
+}
 
 pub enum Live {
     Stream(engine::Stream<'static>),
@@ -32,6 +43,7 @@ pub enum Live {
 
 pub struct Repeat {
     transcribe: Transcribe,
+    model: Model,
     /// Words are shown while somebody speaks.
     shown: bool,
     /// Text of the closed parts.
@@ -58,10 +70,39 @@ fn loudest(audio: &[f32]) -> f32 {
         .fold(0.0, f32::max)
 }
 
+fn punctuated(text: &str) -> bool {
+    text.contains(['.', ',', '?', '!', ';', ':', '。', '、', '，'])
+}
+
+/// For a text without any punctuation, its first words with some. Shown to
+/// the model, it writes the rest like that. Words in another language would
+/// make it translate.
+fn example(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() < 8 || punctuated(text) {
+        return None;
+    }
+    let mut example = String::new();
+    for (i, four) in words.as_chunks::<4>().0.iter().take(4).enumerate() {
+        let four = four.join(" ");
+        let mut letters = four.chars();
+        match letters.next() {
+            // The second four go on after a comma.
+            Some(first) if i != 1 => example.extend(first.to_uppercase()),
+            Some(first) => example.push(first),
+            None => {}
+        }
+        example += letters.as_str();
+        example += if i == 0 { ", " } else { ". " };
+    }
+    Some(example.trim_end().to_string())
+}
+
 impl Live {
-    pub fn repeat(shown: bool, transcribe: Transcribe) -> Self {
+    pub fn repeat(shown: bool, model: Model, transcribe: Transcribe) -> Self {
         Self::Repeat(Repeat {
             transcribe,
+            model,
             shown,
             closed: String::new(),
             open: Vec::new(),
@@ -90,9 +131,23 @@ impl Live {
 }
 
 impl Repeat {
-    fn with_closed(&self, audio: &[f32]) -> Result<String, String> {
+    fn with_closed(&self, audio: &[f32], last: bool) -> Result<String, String> {
+        /// More than enough to go on from, in bytes.
+        const BEFORE: usize = 400;
         let start = Instant::now();
-        let text = (self.transcribe)(audio)?;
+        let from = self
+            .closed
+            .ceil_char_boundary(self.closed.len().saturating_sub(BEFORE));
+        let before = &self.closed[from..];
+        let goes_on = self.model.goes_on && punctuated(before);
+        let mut text = (self.transcribe)(audio, if goes_on { before } else { "" })?;
+        // All the parts after this one would be written like that too.
+        if !last
+            && self.model.goes_on
+            && let Some(example) = example(&text)
+        {
+            text = (self.transcribe)(audio, &example)?;
+        }
         TOOK.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
         Ok(format!("{} {}", self.closed, text).trim().to_string())
     }
@@ -125,16 +180,16 @@ impl Repeat {
         self.open.extend_from_slice(audio);
         self.loudest = self.loudest.max(loudest(audio));
         let mut closed = false;
-        while self.open.len() > WHOLE_PART {
-            let end = quiet_point(&self.open, WHOLE_PART);
-            self.closed = self.with_closed(&self.open[..end])?;
+        while self.open.len() > self.model.part {
+            let end = quiet_point(&self.open, self.model.part);
+            self.closed = self.with_closed(&self.open[..end], false)?;
             self.open.drain(..end);
             self.look = None;
             closed = true;
         }
         if !behind && self.look_now() {
             let start = Instant::now();
-            match self.with_closed(&self.open) {
+            match self.with_closed(&self.open, true) {
                 Ok(text) => {
                     self.look = Some((self.open.len(), text.clone()));
                     let took = start.elapsed().as_secs_f32() * ENGINE_RATE as f32;
@@ -160,16 +215,21 @@ impl Repeat {
         if self.open.is_empty() || !self.closed.is_empty() && self.silent(&self.open) {
             return Ok(self.closed);
         }
-        self.with_closed(&self.open)
+        self.with_closed(&self.open, true)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transcribe::WHOLE_PART;
     use std::sync::{Arc, Mutex};
 
     const SECOND: usize = ENGINE_RATE as usize;
+    const PLAIN: Model = Model {
+        part: WHOLE_PART,
+        goes_on: false,
+    };
 
     /// Speech with a pause of half a second every 7 s. "Transcribed" as what was heard.
     fn speech(seconds: usize) -> Vec<f32> {
@@ -193,7 +253,8 @@ mod tests {
         let counted = work.clone();
         let live = Live::repeat(
             shown,
-            Box::new(move |audio: &[f32]| {
+            PLAIN,
+            Box::new(move |audio: &[f32], _| {
                 assert!(audio.len() <= WHOLE_PART);
                 *counted.lock().unwrap() += audio.len();
                 Ok(heard(audio))
@@ -280,7 +341,8 @@ mod tests {
         let (failing, tried) = (fail.clone(), tries.clone());
         let mut live = Live::repeat(
             true,
-            Box::new(move |audio| {
+            PLAIN,
+            Box::new(move |audio, _| {
                 *tried.lock().unwrap() += 1;
                 match *failing.lock().unwrap() {
                     true => Err("busy".into()),
@@ -296,5 +358,39 @@ mod tests {
         *fail.lock().unwrap() = false;
         assert_eq!(live.finish().unwrap(), heard(&audio));
         assert_eq!(listener(true).0.finish().unwrap(), "");
+    }
+
+    #[test]
+    fn punctuation_goes_from_part_to_part_in_the_language_that_is_spoken() {
+        const SAID: &str = "ella dijo que no vendría hasta el lunes";
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        // Writes like the text it is shown.
+        let model = Model {
+            part: 5 * SECOND,
+            goes_on: true,
+        };
+        let mut live = Live::repeat(
+            false,
+            model,
+            Box::new(move |_, before| {
+                heard.lock().unwrap().push(before.to_string());
+                Ok(match before {
+                    "" => SAID.to_string(),
+                    _ => format!("{SAID}."),
+                })
+            }),
+        );
+        live.hear(&vec![0.2; 12 * SECOND], true).unwrap();
+        let text = live.finish().unwrap();
+        let asked = asked.lock().unwrap();
+        assert_eq!(
+            asked[..2],
+            ["", "Ella dijo que no, vendría hasta el lunes."].map(String::from)
+        );
+        assert_eq!(asked[2], format!("{SAID}."));
+        assert_eq!(text, vec![format!("{SAID}."); asked.len() - 1].join(" "));
+        assert_eq!(example("sí, claro que sí, mañana te lo mando todo"), None);
+        assert_eq!(example("solo cuatro palabras aquí"), None);
     }
 }

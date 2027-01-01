@@ -259,11 +259,13 @@ impl Library {
         }
     }
 
-    /// Call `f` with run params for this language and these words.
+    /// Call `f` with run params for this language, these words and the text
+    /// before.
     fn with_params<R>(
         &self,
         language: &str,
         words: &[String],
+        before: &str,
         f: impl FnOnce(&RunParams) -> R,
     ) -> R {
         // Unknown to this model (or "auto"): let it detect.
@@ -288,6 +290,10 @@ impl Library {
         if !pointers.is_empty() {
             params.vocabulary = pointers.as_ptr();
             params.n_vocabulary = pointers.len() as i32;
+        }
+        let before = CString::new(before).ok().filter(|b| !b.is_empty());
+        if let Some(before) = &before {
+            params.prompt = before.as_ptr();
         }
         f(&params)
     }
@@ -334,10 +340,16 @@ impl LibrarySession {
 }
 
 impl Session for LibrarySession {
-    fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String> {
+    fn run(
+        &mut self,
+        audio: &[f32],
+        language: &str,
+        words: &[String],
+        before: &str,
+    ) -> Result<Text, String> {
         let api = &self.library.api;
         let len = samples(audio)?;
-        let status = self.library.with_params(language, words, |params| {
+        let status = self.library.with_params(language, words, before, |params| {
             // SAFETY: a live session, `len` valid samples, live params.
             unsafe { (api.run)(self.session, audio.as_ptr(), len, params) }
         });
@@ -356,7 +368,7 @@ impl Session for LibrarySession {
 
     fn begin(&mut self, language: &str) -> Result<(), String> {
         let api = &self.library.api;
-        let status = self.library.with_params(language, &[], |params| {
+        let status = self.library.with_params(language, &[], "", |params| {
             // SAFETY: a live session; the library copies the params. A null
             // stream config means the model's defaults.
             unsafe { (api.stream_begin)(self.session, params, std::ptr::null()) }

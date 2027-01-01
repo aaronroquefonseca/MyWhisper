@@ -86,6 +86,20 @@ pub enum Plan {
 }
 
 impl Plan {
+    fn live_model(&self) -> crate::live::Model {
+        use crate::live::Model;
+        match self {
+            Plan::Local { model, .. } if model.kind == stt::ModelKind::Whisper => Model {
+                part: WHISPER_PART,
+                goes_on: true,
+            },
+            _ => Model {
+                part: WHOLE_PART,
+                goes_on: false,
+            },
+        }
+    }
+
     /// Address, key and language of a server that may take the sound as it
     /// comes. A computer that shares does at its `http(s)://` address too.
     fn live_server(&self) -> Option<(String, &str, &str)> {
@@ -346,6 +360,9 @@ fn capped_words(words: &[String], limit: usize) -> Vec<String> {
 /// Parakeet needs 5 GB for 20 minutes, and Cohere stops writing after about
 /// 80 s of speech.
 pub(crate) const WHOLE_PART: usize = 20 * ENGINE_RATE as usize;
+/// The same for Whisper, which works in steps of 30 s. With less to hear,
+/// Turbo often writes without punctuation.
+const WHISPER_PART: usize = 30 * ENGINE_RATE as usize;
 /// Audio this short is not split any further.
 const SHORT_PART: usize = 10 * ENGINE_RATE as usize;
 
@@ -370,6 +387,7 @@ pub(crate) fn local_transcribe(
     lang: &str,
     audio: &[f32],
     words: &[String],
+    before: &str,
     engine_ticket: u64,
 ) -> Result<String, String> {
     let words = model_words(model, words);
@@ -384,7 +402,7 @@ pub(crate) fn local_transcribe(
         let latest = if part.len() > window {
             window
         } else {
-            let heard = engine().transcribe(spec, engine_ticket, part, lang, &words)?;
+            let heard = engine().transcribe(spec, engine_ticket, part, lang, &words, before)?;
             if !heard.cut || part.len() <= SHORT_PART {
                 text += &heard.text;
                 text.push(' ');
@@ -427,7 +445,7 @@ pub fn shared_transcribe(
     job: &crate::share::Job,
 ) -> Result<String, String> {
     let plan = shared_plan(s, data_dir, job.wish.language.as_deref())?;
-    transcribe_blocking(&plan, &job.audio, &job.wish.words, engine().ticket())
+    transcribe_blocking(&plan, &job.audio, &job.wish.words, "", engine().ticket())
 }
 
 /// The same while the other device still records.
@@ -438,16 +456,20 @@ pub fn shared_live(
 ) -> Result<Live, String> {
     let ticket = engine().ticket();
     let plan = move || shared_plan(&settings()?, &data_dir, wish.language.as_deref());
-    if let Plan::Local { model, spec, lang } = plan()?
+    let now = plan()?;
+    if let Plan::Local { model, spec, lang } = &now
         && streams(model, &wish.words)
     {
-        return Ok(Live::Stream(engine().stream(&spec, ticket, &lang)?));
+        return Ok(Live::Stream(engine().stream(spec, ticket, lang)?));
     }
     Ok(Live::repeat(
         true,
+        now.live_model(),
         // The model may have been changed since. Only one is loaded, so
         // staying with the old one would load both in turns.
-        Box::new(move |audio| transcribe_blocking(&plan()?, audio, &wish.words, ticket)),
+        Box::new(move |audio, before| {
+            transcribe_blocking(&plan()?, audio, &wish.words, before, ticket)
+        }),
     ))
 }
 
@@ -1932,7 +1954,8 @@ pub fn begin_utterance_for(
                     .stream(&spec, ticket.engine, &lang)
                     .map(Live::Stream),
                 plan => {
-                    let parts = move |audio: &[f32]| {
+                    let model = plan.live_model();
+                    let parts = move |audio: &[f32], before: &str| {
                         let heard = match vad_gate.map(|gate| audio::apply_vad(audio, gate)) {
                             Some(audio::VadResult::Silence) => return Ok(String::new()),
                             Some(audio::VadResult::Speech(heard)) => Cow::Owned(heard),
@@ -1941,9 +1964,9 @@ pub fn begin_utterance_for(
                         if heard.len() < MIN_SAMPLES_16K {
                             return Ok(String::new());
                         }
-                        transcribe_blocking(&plan, &heard, &words, ticket.engine)
+                        transcribe_blocking(&plan, &heard, &words, before, ticket.engine)
                     };
-                    Ok(Live::repeat(preview, one_at_a_time(parts, &tap)))
+                    Ok(Live::repeat(preview, model, one_at_a_time(parts, &tap)))
                 }
             };
             let _ = tx.send(live.and_then(|live| pump_local(live, preview, &tap)));
@@ -2015,17 +2038,17 @@ fn streams(model: &stt::ModelEntry, words: &[String]) -> bool {
 /// Recordings that were cancelled wait here with their last look, not in
 /// the engine before the text of a newer one.
 fn one_at_a_time(
-    transcribe: impl Fn(&[f32]) -> Result<String, String> + 'static,
+    transcribe: impl Fn(&[f32], &str) -> Result<String, String> + 'static,
     tap: &Tap,
 ) -> crate::live::Transcribe {
     static ONE: Mutex<()> = Mutex::new(());
     let (cancel, reset) = (tap.cancel.clone(), tap.reset.clone());
-    Box::new(move |audio| {
+    Box::new(move |audio, before| {
         let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
         if cancel.load(Ordering::Relaxed) || !reset.current() {
             return Err("cancelled".into());
         }
-        transcribe(audio)
+        transcribe(audio, before)
     })
 }
 
@@ -2441,7 +2464,7 @@ fn transcribe_again(
 ) -> Result<String, String> {
     let mut last = String::new();
     for (name, plan) in plans_for(stt, data_dir)? {
-        match transcribe_blocking(&plan, audio, words, engine_ticket) {
+        match transcribe_blocking(&plan, audio, words, "", engine_ticket) {
             Ok(text) => return Ok(text),
             Err(e) => last = format!("{name}: {e}"),
         }
@@ -2551,7 +2574,7 @@ fn finish_session(
         };
         any_ready |= ready.is_ok();
         let result =
-            ready.and_then(|()| transcribe_blocking(plan, &f32s, words, sess.engine_ticket));
+            ready.and_then(|()| transcribe_blocking(plan, &f32s, words, "", sess.engine_ticket));
         if !sess.reset.current() {
             return Ok(None);
         }
@@ -2593,11 +2616,12 @@ fn transcribe_blocking(
     plan: &Plan,
     f32s: &[f32],
     words: &[String],
+    before: &str,
     engine_ticket: u64,
 ) -> Result<String, String> {
     match plan {
         Plan::Local { model, spec, lang } => {
-            local_transcribe(model, spec, lang, f32s, words, engine_ticket)
+            local_transcribe(model, spec, lang, f32s, words, before, engine_ticket)
         }
         Plan::WhistleCli {
             engine,
@@ -3437,7 +3461,7 @@ mod tests {
             .unwrap();
             String::from_utf8_lossy(&request).into_owned()
         });
-        let result = transcribe_blocking(&plan(base), &[0.0; 16], words, 0);
+        let result = transcribe_blocking(&plan(base), &[0.0; 16], words, "", 0);
         let request = server.join().unwrap();
         assert_eq!(result.unwrap(), "hello");
         request
@@ -4904,7 +4928,7 @@ mod tests {
     /// Start a recording that hears a second of speech every
     /// 250 ms, with `look` as its model.
     fn recorded(
-        look: impl Fn(&[f32]) -> Result<String, String> + Send + 'static,
+        look: impl Fn(&[f32], &str) -> Result<String, String> + Send + 'static,
     ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
         let rec = Arc::new(Mutex::new(Recorder::default()));
         rec.lock().unwrap().start(16_000);
@@ -4927,7 +4951,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(250));
                 }
             });
-            let live = Live::repeat(true, one_at_a_time(look, &tap));
+            let live = Live::repeat(true, whisper_plan().live_model(), one_at_a_time(look, &tap));
             let _ = pump_local(live, true, &tap);
         });
         (cancel, done)
@@ -4938,7 +4962,7 @@ mod tests {
         let _guard = serial();
         // A model that fails is not tried again every second.
         let (tried, tries) = mpsc::channel();
-        let (cancel, done) = recorded(move |_| {
+        let (cancel, done) = recorded(move |_, _| {
             let _ = tried.send(());
             Err("no memory".into())
         });
@@ -4950,14 +4974,14 @@ mod tests {
 
         // Cancelled while an older look still runs: its own never starts.
         let ((busy, is_busy), (finish, finished)) = (mpsc::channel(), mpsc::channel::<()>());
-        let (first, first_done) = recorded(move |_| {
+        let (first, first_done) = recorded(move |_, _| {
             let _ = busy.send(());
             let _ = finished.recv_timeout(Duration::from_secs(10));
             Ok(String::new())
         });
         is_busy.recv_timeout(Duration::from_secs(5)).unwrap();
         let (tried, tries) = mpsc::channel();
-        let (second, second_done) = recorded(move |_| {
+        let (second, second_done) = recorded(move |_, _| {
             let _ = tried.send(());
             Ok(String::new())
         });
@@ -4988,7 +5012,7 @@ mod tests {
                 cpu_only: true,
             };
             let ticket = engine().ticket();
-            local_transcribe(entry, &spec, "es", &audio, &[], ticket)
+            local_transcribe(entry, &spec, "es", &audio, &[], "", ticket)
                 .unwrap()
                 .split_whitespace()
                 .filter_map(|word| word.parse::<usize>().ok())

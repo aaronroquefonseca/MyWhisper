@@ -19,7 +19,11 @@ fn start(settings: &SharingSettings) -> (Server, Arc<AtomicUsize>) {
         }
         Ok(Live::repeat(
             true,
-            Box::new(move |audio| {
+            crate::live::Model {
+                part: 20 * SECOND,
+                goes_on: false,
+            },
+            Box::new(move |audio, _| {
                 counted.fetch_add(1, Ordering::SeqCst);
                 if wish.language.as_deref() == Some("slow") {
                     std::thread::sleep(Duration::from_millis(600));

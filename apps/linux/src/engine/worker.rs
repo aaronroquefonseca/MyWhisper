@@ -31,6 +31,8 @@ pub(super) enum Request {
     Run {
         language: String,
         words: Vec<String>,
+        /// The text before this sound, for models that can go on from it.
+        before: String,
     },
     /// `stream` is a number the service picks.
     Begin {
@@ -76,7 +78,13 @@ pub(super) trait Model: Send + Sync {
 /// Work on one recording at a time. Only used, made and dropped by who has
 /// the turn; long work calls [`Turns::pass`] of [`TURNS`] on its way.
 pub(super) trait Session: Send {
-    fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String>;
+    fn run(
+        &mut self,
+        audio: &[f32],
+        language: &str,
+        words: &[String],
+        before: &str,
+    ) -> Result<Text, String>;
     fn begin(&mut self, language: &str) -> Result<(), String>;
     /// The text so far, after hearing `audio` too.
     fn feed(&mut self, audio: &[f32]) -> Result<String, String>;
@@ -308,10 +316,14 @@ impl Desk {
         };
         match request {
             Request::Load { .. } => unreachable!("handled above"),
-            Request::Run { language, words } => {
+            Request::Run {
+                language,
+                words,
+                before,
+            } => {
                 let idle = lock(&self.idle).pop();
                 let mut session = idle.map_or_else(|| model.session(), Ok)?;
-                let result = session.run(audio, &language, &words);
+                let result = session.run(audio, &language, &words, &before);
                 lock(&self.idle).push(session);
                 result.map(Reply::Text)
             }

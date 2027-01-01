@@ -23,7 +23,13 @@ impl Model for Pretend {
 }
 
 impl Session for Pretend {
-    fn run(&mut self, audio: &[f32], language: &str, words: &[String]) -> Result<Text, String> {
+    fn run(
+        &mut self,
+        audio: &[f32],
+        language: &str,
+        words: &[String],
+        before: &str,
+    ) -> Result<Text, String> {
         match self.name.as_str() {
             "slow" => std::thread::sleep(Duration::from_secs(30)),
             "crash" => std::process::abort(),
@@ -46,7 +52,7 @@ impl Session for Pretend {
         }
         Ok(Text {
             text: format!(
-                "{} {} {language} {}",
+                "{} {} {language} {}{before}",
                 self.name,
                 audio.len(),
                 words.join("+")
@@ -128,7 +134,7 @@ fn spec(id: &'static str) -> Spec {
 
 fn run(engine: &Engine, id: &'static str) -> Result<String, String> {
     engine
-        .transcribe(&spec(id), engine.ticket(), &[0.0; 3], "es", &[])
+        .transcribe(&spec(id), engine.ticket(), &[0.0; 3], "es", &[], "")
         .map(|t| t.text)
 }
 
@@ -162,7 +168,7 @@ fn starts_on_demand_keeps_the_process_and_replaces_it_for_another_model() {
     assert_eq!(engine.status().phase, Phase::Off);
     let words = ["Aarón".to_string(), "niri".to_string()];
     let text = engine
-        .transcribe(&spec("a"), 0, &[0.5; 4], "es", &words)
+        .transcribe(&spec("a"), 0, &[0.5; 4], "es", &words, "")
         .unwrap();
     assert_eq!(text.text, "a 4 es Aarón+niri");
     assert_eq!(
@@ -395,7 +401,7 @@ fn a_short_recording_does_not_wait_for_a_long_one() {
     let engine = pretend();
     let steps = |n: usize| {
         let ticket = engine.ticket();
-        let text = engine.transcribe(&spec("steps"), ticket, &vec![0.0; n], "es", &[]);
+        let text = engine.transcribe(&spec("steps"), ticket, &vec![0.0; n], "es", &[], "");
         assert_eq!(text.unwrap().text, format!("steps {n} es "));
         Instant::now()
     };
@@ -422,7 +428,7 @@ fn a_lost_process_does_not_lose_the_other_recordings() {
     engine.start(spec, engine.ticket()).unwrap();
     std::thread::scope(|scope| {
         let ticket = engine.ticket();
-        let long = move || engine.transcribe(spec, ticket, &[0.0; 300], "es", &[]);
+        let long = move || engine.transcribe(spec, ticket, &[0.0; 300], "es", &[], "");
         let both = [scope.spawn(long), scope.spawn(long)];
         let worker = lock(&engine.state).worker.clone().unwrap();
         while lock(&worker.calls.open).as_ref().unwrap().len() < 2 {
@@ -449,7 +455,7 @@ fn only_the_recording_that_breaks_the_engine_fails() {
         };
         let run = |steps: usize, word: &str| {
             let (ticket, words) = (engine.ticket(), [word.to_string()]);
-            let text = engine.transcribe(spec, ticket, &vec![0.0; steps], "es", &words);
+            let text = engine.transcribe(spec, ticket, &vec![0.0; steps], "es", &words, "");
             text.map(|t| t.text)
         };
         // Work that takes long is no hang.
@@ -489,7 +495,7 @@ fn a_recording_that_meets_a_replacement_asks_the_new_process() {
     // It waits for its turn while the process is replaced under it.
     let lane = engine.lane.write().unwrap();
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| engine.transcribe(&chosen, ticket, &[0.0; 3], "es", &[]));
+        let waiting = scope.spawn(|| engine.transcribe(&chosen, ticket, &[0.0; 3], "es", &[], ""));
         let worker = lock(&engine.state).worker.clone().unwrap();
         while worker.jobs.load(Ordering::SeqCst) == 0 {
             std::thread::yield_now();
