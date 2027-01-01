@@ -243,6 +243,11 @@ final class CleanupTests: XCTestCase {
         try DictionaryStore.putSnippet(trigger: trigger, replacement: "Replacement Text")
         let loaded = try DictionaryStore.snippets()
         XCTAssertTrue(loaded.contains(DictionaryStore.Snippet(trigger: trigger, replacement: "Replacement Text")))
+        // Another snippet can't take the phrase; the snippet itself keeps it.
+        XCTAssertThrowsError(try DictionaryStore.validateUnused(trigger: "other, \(trigger.uppercased())", replacing: nil)) {
+            XCTAssertEqual($0 as? DictionaryError, .duplicateTrigger)
+        }
+        XCTAssertNoThrow(try DictionaryStore.validateUnused(trigger: trigger, replacing: trigger))
         try DictionaryStore.deleteSnippet(trigger: trigger)
         XCTAssertFalse(try DictionaryStore.snippets().map { $0.trigger }.contains(trigger))
     }

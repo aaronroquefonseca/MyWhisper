@@ -250,8 +250,7 @@ class MainActivity : ComponentActivity() {
                 val e = entries.optJSONObject(i) ?: continue
                 if (!e.optBoolean("enabled", true)) continue
                 if (e.optString("kind") == "Local") continue
-                if (e.optString("model").isBlank()) continue
-                if (e.optString("kind") == "SelfHosted" && e.optString("url").isBlank()) continue
+                if (e.optString(if (e.optString("kind") == "SelfHosted") "url" else "model").isBlank()) continue
                 if (cloudCredentialsMissing(e.optString("kind"), e.optString("url"), e.optString("api_key"))) continue
                 return e
             }
@@ -2969,7 +2968,7 @@ class MainActivity : ComponentActivity() {
     private fun entrySummary(e: JSONObject): String {
         return when (e.optString("kind")) {
             "Local" -> getString(R.string.stt_local_summary)
-            "SelfHosted" -> "${e.optString("url")} · ${e.optString("model")}"
+            "SelfHosted" -> listOf(e.optString("url"), e.optString("model")).filter { it.isNotBlank() }.joinToString(" · ")
             else -> "${e.optString("provider")} · ${e.optString("model")}"
         }
     }
@@ -4802,14 +4801,16 @@ class MainActivity : ComponentActivity() {
             val isNew = snipOld == null
             var trig by remember { mutableStateOf(initTrig) }
             var repl by remember { mutableStateOf(initRepl) }
+            var taken by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { snipDialog = null },
                 title = { Text(if (isNew) stringResource(R.string.dict_add_snippet) else stringResource(R.string.dict_edit_snippet)) },
                 text = {
                     Column {
-                        OutlinedTextField(value = trig, onValueChange = { trig = it },
+                        OutlinedTextField(value = trig, onValueChange = { trig = it; taken = false },
                             label = { Text(stringResource(R.string.dict_trigger)) },
-                            supportingText = { Text(stringResource(R.string.dict_trigger_help)) },
+                            isError = taken,
+                            supportingText = { Text(stringResource(if (taken) R.string.dict_trigger_taken else R.string.dict_trigger_help)) },
                             modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(value = repl, onValueChange = { repl = it },
@@ -4820,6 +4821,9 @@ class MainActivity : ComponentActivity() {
                 confirmButton = {
                     TextButton(enabled = trig.isNotBlank() && repl.isNotBlank(), onClick = {
                         try {
+                            // Saving replaces by phrase, and the loss would sync to every device.
+                            taken = CoreBridge.snippetTaken(trig, snipOld).getOrThrow()
+                            if (taken) return@TextButton
                             CoreBridge.putSnippet(trig, repl).getOrThrow()
                             // A new trigger is a new snippet; drop the old one only once that is stored.
                             snipOld?.takeIf { it != trig.trim() }?.let { CoreBridge.deleteSnippet(it).getOrThrow() }

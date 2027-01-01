@@ -152,6 +152,20 @@ pub fn norm_string(s: &str) -> String {
         .collect()
 }
 
+/// Whether two snippet triggers, each one or more phrases between commas,
+/// have a phrase in common. Saving both would let only one of them expand.
+pub fn triggers_overlap(a: &str, b: &str) -> bool {
+    let phrases = |trigger: &str| -> Vec<String> {
+        trigger
+            .split(',')
+            .map(|phrase| norm_string(phrase.trim()))
+            .filter(|phrase| !phrase.is_empty())
+            .collect()
+    };
+    let others = phrases(b);
+    phrases(a).iter().any(|phrase| others.contains(phrase))
+}
+
 /// Spelling-dictionary identity: NFC canonical normalization plus
 /// full lowercase, so canonically equivalent spellings share one key
 /// while accents stay meaningful. `si` and `sí` (likewise `papa`/
@@ -409,6 +423,14 @@ mod tests {
             expand_snippets("signature from Oscar", &snips),
             "Regards, Oscar from ANOTHER SNIPPET"
         );
+    }
+
+    #[test]
+    fn triggers_overlap_on_any_phrase_whatever_its_case_or_accents() {
+        assert!(triggers_overlap("Acción", " otra, ACCION "));
+        assert!(triggers_overlap("omw, on my way", "On My Way"));
+        assert!(!triggers_overlap("on my", "on my way"));
+        assert!(!triggers_overlap(" , ", ","));
     }
 
     #[test]

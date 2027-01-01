@@ -687,6 +687,8 @@
     <string name="form_get_key">Create API key on %1$s</string>
     <string name="form_key_optional">API key (optional)</string>
     <string name="form_key_optional_help">Only needed if your server requires one.</string>
+    <string name="form_model_optional">Model (optional)</string>
+    <string name="form_model_optional_help">Not needed for a computer running MyWhisper.</string>
     <string name="stt_model_help">Enter the model name exactly as the provider writes it.</string>
     <string name="form_model_default">The suggested model is already filled in. Change it if you prefer another one.</string>
     <string name="form_advanced_sub">Provider name and web address</string>
@@ -726,6 +728,7 @@
     <string name="hist_auto_title">Delete older dictations?</string>
     <string name="dict_edit_word">Edit word</string>
     <string name="dict_word_label">Word</string>
+    <string name="dict_trigger_taken">That phrase already belongs to another snippet. Edit the existing snippet or choose a different phrase.</string>
     <string name="dict_trigger_help">If you enter several phrases, separate them with commas.</string>
     <string name="dict_add_from_history">Add to dictionary</string>
     <string name="dict_add_from_history_help">Tap a misspelled word, then correct it.</string>

@@ -2,9 +2,8 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// True when at least one enabled, non-Local STT entry has a model
-/// (SelfHosted additionally needs a URL; Cloud allows blank URL = vendor
-/// default). Port of Android `MainActivity.isServerConfigured` over the
+/// True when at least one enabled, non-Local STT entry has what it needs:
+/// SelfHosted a URL, Cloud a model (blank URL = vendor default). Port of Android `MainActivity.isServerConfigured` over the
 /// decoded settings dict; on-device Local is not offered on iOS.
 func isServerConfigured(settings: [String: Any]?) -> Bool {
     guard let entries = (settings?["stt"] as? [String: Any])?["entries"] as? [[String: Any]] else {
@@ -14,12 +13,8 @@ func isServerConfigured(settings: [String: Any]?) -> Bool {
         if entry["enabled"] as? Bool == false { continue }
         let kind = entry["kind"] as? String ?? ""
         if kind == "Local" { continue }
-        let model = (entry["model"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.isEmpty { continue }
-        if kind == "SelfHosted" {
-            let url = (entry["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if url.isEmpty { continue }
-        }
+        let needed = entry[kind == "SelfHosted" ? "url" : "model"] as? String ?? ""
+        if needed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
         return true
     }
     return false

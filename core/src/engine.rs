@@ -1078,6 +1078,17 @@ impl Engine {
         serde_json::to_string(&mapped).unwrap_or_else(|_| "[]".to_string())
     }
 
+    /// Whether a snippet other than `original` already uses a phrase of
+    /// `trigger`. Editors ask before saving: [`Self::put_snippet`] replaces.
+    pub fn snippet_taken(&self, trigger: &str, original: &str) -> Result<bool, String> {
+        let snippets = with_busy_retry(|| self.store.load_snippets())
+            .map_err(|e| format!("read snippets: {e}"))?;
+        Ok(snippets.iter().any(|snippet| {
+            snippet.trigger != original
+                && crate::textnorm::triggers_overlap(trigger, &snippet.trigger)
+        }))
+    }
+
     pub fn put_snippet(&self, trigger: &str, replacement: &str) -> Result<(), String> {
         if trigger.trim().is_empty() || replacement.trim().is_empty() {
             return Err("trigger and replacement are required".to_string());

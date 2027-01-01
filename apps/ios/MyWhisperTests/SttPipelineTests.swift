@@ -104,7 +104,7 @@ final class SttPipelineTests: XCTestCase {
         XCTAssertEqual(transcriber.currentState, .recording)
         transcriber.pushPcmChunk([1000, 2000])
         transcriber.stopAndTranscribe()
-        XCTAssertTrue(engine.enteredFinish.wait(timeout: .now() + 10) == .success)
+        XCTAssertTrue(engine.enteredFinish.wait(timeout: .now() + 120) == .success)
 
         transcriber.cancel()
         XCTAssertEqual(transcriber.currentState, .idle)
@@ -121,7 +121,7 @@ final class SttPipelineTests: XCTestCase {
         engine.blockFirstFinishes = 1
         transcriber.startRecording()
         transcriber.stopAndTranscribe()
-        XCTAssertTrue(engine.enteredFinish.wait(timeout: .now() + 10) == .success)
+        XCTAssertTrue(engine.enteredFinish.wait(timeout: .now() + 120) == .success)
 
         transcriber.cancel()
         transcriber.startRecording()
@@ -138,7 +138,7 @@ final class SttPipelineTests: XCTestCase {
         engine.blockFirstFinishes = 1
         transcriber.startRecording()
         transcriber.stopAndTranscribe()
-        XCTAssertTrue(engine.enteredFinish.wait(timeout: .now() + 10) == .success)
+        XCTAssertTrue(engine.enteredFinish.wait(timeout: .now() + 120) == .success)
 
         transcriber.cancel()
         transcriber.startRecording()

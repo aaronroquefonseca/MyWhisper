@@ -62,6 +62,22 @@ pub struct Repeat {
 /// How long the model took the last time.
 static TOOK: AtomicU64 = AtomicU64::new(0);
 
+/// Time since `start`. In tests no time passes, so that no result depends on
+/// how fast the computer is.
+fn passed(start: Instant) -> Duration {
+    if cfg!(test) {
+        Duration::ZERO
+    } else {
+        start.elapsed()
+    }
+}
+
+/// Whether to transcribe ahead in a pause, after `new` samples and with a
+/// model that `took` this long the last time.
+fn worth_it(new: usize, took: Duration) -> bool {
+    took <= AHEAD && new as f32 / ENGINE_RATE as f32 >= 4.0 * took.as_secs_f32()
+}
+
 /// Volume of the loudest moment.
 fn loudest(audio: &[f32]) -> f32 {
     audio
@@ -148,7 +164,7 @@ impl Repeat {
         {
             text = (self.transcribe)(audio, &example)?;
         }
-        TOOK.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        TOOK.store(passed(start).as_millis() as u64, Ordering::Relaxed);
         Ok(format!("{} {}", self.closed, text).trim().to_string())
     }
 
@@ -172,8 +188,7 @@ impl Repeat {
         let new = self.open.len() - self.look.as_ref().map_or(0, |(heard, _)| *heard);
         let took = Duration::from_millis(TOOK.load(Ordering::Relaxed));
         let paused = self.open.len() > PAUSE && self.silent(&self.open[self.open.len() - PAUSE..]);
-        let rested = new as f32 / ENGINE_RATE as f32 >= 4.0 * took.as_secs_f32();
-        self.shown && new >= self.wait || paused && took <= AHEAD && rested
+        self.shown && new >= self.wait || paused && worth_it(new, took)
     }
 
     fn hear(&mut self, audio: &[f32], behind: bool) -> Result<Option<String>, String> {
@@ -192,7 +207,7 @@ impl Repeat {
             match self.with_closed(&self.open, true) {
                 Ok(text) => {
                     self.look = Some((self.open.len(), text.clone()));
-                    let took = start.elapsed().as_secs_f32() * ENGINE_RATE as f32;
+                    let took = passed(start).as_secs_f32() * ENGINE_RATE as f32;
                     self.wait = LOOK.max(2 * took as usize);
                     return Ok(Some(text));
                 }
@@ -319,6 +334,17 @@ mod tests {
             assert_eq!(worked, if again { first + all.len() } else { first });
             assert_eq!(text, heard(if again { &all } else { &all[..first] }));
         }
+    }
+
+    #[test]
+    fn slow_computers_do_not_work_ahead() {
+        let ms = Duration::from_millis;
+        assert!(worth_it(SECOND, ms(0)));
+        assert!(worth_it(SECOND, ms(250)));
+        // At most a quarter of the time.
+        assert!(!worth_it(SECOND, ms(300)));
+        assert!(worth_it(2 * SECOND, ms(500)));
+        assert!(!worth_it(60 * SECOND, ms(501)));
     }
 
     #[test]

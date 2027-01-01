@@ -9,7 +9,9 @@ All notable changes to the iPhone app are documented here. Tags: `ios-vX.Y.Z`.
 - When you use a computer running MyWhisper as your speech provider, your phone sends audio as you speak. The text arrives sooner after you stop, especially on mobile data. To turn this off, disable "Send audio as you speak" in the provider's advanced options.
 
 ### Fixed
+- Adding or renaming a snippet with a phrase another snippet already uses no longer replaces that snippet. The editor stays open and says why.
 - Swipe typing knows thousands more everyday words, such as "hola", "necesito" and "dime" in Spanish, and "ok" and "wow" in English.
+- Adding a computer running MyWhisper no longer asks for a model name: its address and password are enough.
 - WebSocket servers that require a password or API key now connect.
 - With a `wss://` address, a computer running MyWhisper now gets your language and dictionary words too, as it already did with `https://`.
 

@@ -16,7 +16,8 @@ enum ProviderTest {
     static func blockedReason(kind: String, url: String, model: String) -> LocalizedStringKey? {
         let url = url.trimmingCharacters(in: .whitespaces)
         if kind == "Local" { return nil }
-        if model.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter a model first." }
+        // A computer running MyWhisper has one model and needs no name; for other servers the core sends a usual one.
+        if kind != "SelfHosted", model.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter a model first." }
         let scheme = url.components(separatedBy: "://").first?.lowercased() ?? ""
         switch kind {
         case "SelfHosted":

@@ -855,7 +855,12 @@ final class KeyboardWebMic: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNa
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        if let body = message.body as? [String: Any] { hear(body) }
+    }
+
+    /// What the page says. Tests call it too, so they don't have to wait for a page to load.
+    func hear(_ body: [String: Any]) {
+        guard let type = body["type"] as? String else { return }
         switch type {
         case "ready":
             ready = true

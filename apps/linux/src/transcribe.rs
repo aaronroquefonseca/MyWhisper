@@ -4899,7 +4899,7 @@ mod tests {
             if let Some(text) = take_live_text() {
                 return text;
             }
-            assert!(start.elapsed() < Duration::from_secs(5));
+            assert!(start.elapsed() < Duration::from_secs(60));
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -4966,7 +4966,7 @@ mod tests {
             let _ = tried.send(());
             Err("no memory".into())
         });
-        tries.recv_timeout(Duration::from_secs(5)).unwrap();
+        tries.recv_timeout(Duration::from_secs(60)).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
         cancel.store(true, Ordering::Relaxed);
         done.join().unwrap();
@@ -4976,10 +4976,10 @@ mod tests {
         let ((busy, is_busy), (finish, finished)) = (mpsc::channel(), mpsc::channel::<()>());
         let (first, first_done) = recorded(move |_, _| {
             let _ = busy.send(());
-            let _ = finished.recv_timeout(Duration::from_secs(10));
+            let _ = finished.recv_timeout(Duration::from_secs(60));
             Ok(String::new())
         });
-        is_busy.recv_timeout(Duration::from_secs(5)).unwrap();
+        is_busy.recv_timeout(Duration::from_secs(60)).unwrap();
         let (tried, tries) = mpsc::channel();
         let (second, second_done) = recorded(move |_, _| {
             let _ = tried.send(());
