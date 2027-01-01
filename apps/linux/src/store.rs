@@ -707,7 +707,20 @@ impl Store {
 
     pub fn load_settings(&self) -> AppSettings {
         let mut settings = match self.saved_settings() {
-            Ok(settings) => settings.unwrap_or_default(),
+            Ok(settings) => settings.unwrap_or_else(|| {
+                let mut settings = AppSettings::default();
+                // Nothing saved, but the default model of earlier versions
+                // is there: it is the one in use.
+                let base = crate::stt::find_model("base");
+                let data_dir = self.conn.path().and_then(|path| Path::new(path).parent());
+                if let (Some(base), Some(data_dir)) = (base, data_dir)
+                    && crate::stt::is_installed(data_dir, base)
+                {
+                    settings.stt.local_provider = crate::settings::LocalSttProvider::OpenAi;
+                    settings.stt.whisper_model = base.id.to_string();
+                }
+                settings
+            }),
             Err(_) => {
                 let mut settings = AppSettings::default();
                 settings.sync.enabled = false;
@@ -3522,5 +3535,22 @@ mod tests {
             .record_outgoing(&fresh, "fresh", &[], &node(0xe4))
             .unwrap();
         assert_eq!(store.list_outgoing().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_installed_old_default_stays_in_use_until_something_is_saved() {
+        use crate::settings::LocalSttProvider;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("mywhisper.db")).unwrap();
+        let stt = store.load_settings().stt;
+        assert_eq!(stt.local_provider, LocalSttProvider::Nvidia);
+        crate::stt::fake_install(dir.path(), "base");
+        let mut settings = store.load_settings();
+        assert_eq!(settings.stt.local_provider, LocalSttProvider::OpenAi);
+        assert_eq!(settings.stt.whisper_model, "base");
+        settings.stt.local_provider = LocalSttProvider::Nvidia;
+        store.save_settings(&settings).unwrap();
+        let stt = store.load_settings().stt;
+        assert_eq!(stt.local_provider, LocalSttProvider::Nvidia);
     }
 }

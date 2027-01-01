@@ -5058,6 +5058,7 @@ mod tests {
         use crate::settings::{SttChainEntry, SttEntryKind};
         let data = tempfile::tempdir().unwrap();
         let mut s = SttSettings {
+            local_provider: LocalSttProvider::OpenAi,
             whisper_model: "tiny".into(),
             ..Default::default()
         };
