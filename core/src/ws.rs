@@ -50,7 +50,7 @@ pub(crate) async fn connect(url: &str, api_key: &str) -> Result<Socket, String> 
             .map_err(|_| "this key cannot be sent")?;
         request.headers_mut().insert(AUTHORIZATION, value);
     }
-    let tls = Connector::Rustls(Arc::new(crate::tls::client_config()?));
+    let tls = Connector::Rustls(Arc::new(crate::tls::client_config(api_key)?));
     let connecting =
         tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(tls));
     let (socket, _) = timeout(CONNECT_LIMIT, connecting)

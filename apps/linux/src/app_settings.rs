@@ -3295,7 +3295,8 @@ fn sharing_line(state: &AppState, wanted: &crate::settings::SharingSettings) -> 
                 .then(crate::net::lan_ip)
                 .flatten()
                 .map_or("localhost".to_string(), |ip| ip.to_string());
-            (format!("http://{host}:{port}"), true)
+            let scheme = if network { "https" } else { "http" };
+            (format!("{scheme}://{host}:{port}"), true)
         }
         Status::Failed { port: p, taken } if p == wanted.port => {
             let reason = if taken {

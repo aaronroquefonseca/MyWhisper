@@ -17,6 +17,7 @@ All notable changes to the Android app are documented here. Tags: `android-vX.Y.
 - Sync gives other devices the address of the network in use, instead of ones they may not reach.
 
 ### Security
+- The connection to a computer that shares its speech model is encrypted. Update MyWhisper on the computer too, then enter its new address, which starts with https://.
 - Update the sync encryption and networking libraries, several with known advisories.
 
 ## [1.4.0] - 2026-11-24

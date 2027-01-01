@@ -2,7 +2,7 @@
 //!
 //! One HTTP server on the one port the user picks, only while sharing is
 //! on. The speech engine itself has no port; this is the only way in.
-//! On the network every request needs the password.
+//! On the network every connection is encrypted and needs the password.
 //!
 //! It answers at the address the phone apps use (OpenAI's transcription
 //! format) and at `/inference`, whisper-server's, for proxies set up for
@@ -21,6 +21,7 @@ use hyper::{Method, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::audio::{ENGINE_RATE, Resampler};
@@ -43,6 +44,8 @@ const MAX_SECONDS: usize = 60 * 60;
 const MAX_CONNECTIONS: usize = 16;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(15);
 const BODY_TIMEOUT: Duration = Duration::from_secs(120);
+/// How an encrypted connection starts.
+const TLS_HANDSHAKE: u8 = 0x16;
 /// Makes guessing passwords slow.
 const REFUSAL_DELAY: Duration = Duration::from_secs(1);
 
@@ -128,6 +131,8 @@ impl Drop for Server {
 
 /// Everything a request needs.
 struct Shared {
+    /// `None` for this computer only.
+    tls: Option<tokio_rustls::TlsAcceptor>,
     /// Hash of the password; `None` for this computer only.
     password: Option<[u8; 32]>,
     transcribe: Transcribe,
@@ -148,7 +153,13 @@ fn serve(
     };
     let listener = TcpListener::bind(SocketAddr::from((host, settings.port)))?;
     listener.set_nonblocking(true)?;
+    let tls = settings
+        .network
+        .then(|| crate::tls::server_config(&settings.password))
+        .transpose()
+        .map_err(std::io::Error::other)?;
     let shared = Arc::new(Shared {
+        tls: tls.map(|config| Arc::new(config).into()),
         password: settings
             .network
             .then(|| Sha256::digest(settings.password.trim()).into()),
@@ -187,8 +198,8 @@ async fn accept(listener: tokio::net::TcpListener, shared: Arc<Shared>) {
         let Ok(slot) = slots.clone().acquire_owned().await else {
             return;
         };
-        let stream = match listener.accept().await {
-            Ok((stream, _)) => stream,
+        let (stream, from) = match listener.accept().await {
+            Ok(connection) => connection,
             Err(e) => {
                 // Out of file handles, for example: do not spin.
                 eprintln!("[share] accept: {e}");
@@ -198,19 +209,53 @@ async fn accept(listener: tokio::net::TcpListener, shared: Arc<Shared>) {
         };
         let shared = shared.clone();
         tokio::spawn(async move {
-            let slot = Arc::new(slot);
-            let service = hyper::service::service_fn(move |request| {
-                let (shared, slot) = (shared.clone(), slot.clone());
-                async move { Ok::<_, Infallible>(answer(request, &shared, &slot).await) }
-            });
-            let _ = hyper::server::conn::http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEAD_TIMEOUT)
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades()
-                .await;
+            let Some(tls) = shared.tls.clone() else {
+                return converse(stream, shared, slot, true).await;
+            };
+            let mut first = [0];
+            let peeked = tokio::time::timeout(HEAD_TIMEOUT, stream.peek(&mut first)).await;
+            if !matches!(peeked, Ok(Ok(1))) {
+                return;
+            }
+            if first[0] != TLS_HANDSHAKE {
+                // Programs on this computer may go without.
+                let private = from.ip().is_loopback();
+                return converse(stream, shared, slot, private).await;
+            }
+            let handshake = tls.accept(stream);
+            if let Ok(Ok(stream)) = tokio::time::timeout(HEAD_TIMEOUT, handshake).await {
+                converse(stream, shared, slot, true).await;
+            }
         });
     }
+}
+
+/// Answer one connection. `private`: nobody on the network can read it.
+async fn converse(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    shared: Arc<Shared>,
+    slot: OwnedSemaphorePermit,
+    private: bool,
+) {
+    let slot = Arc::new(slot);
+    let service = hyper::service::service_fn(move |request| {
+        let (shared, slot) = (shared.clone(), slot.clone());
+        async move {
+            let reply = if private {
+                answer(request, &shared, &slot).await
+            } else {
+                let message = "this computer only accepts encrypted connections: use https://";
+                turn_away(request, StatusCode::UPGRADE_REQUIRED, message).await
+            };
+            Ok::<_, Infallible>(reply)
+        }
+    });
+    let _ = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEAD_TIMEOUT)
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await;
 }
 
 type Events = BoxStream<'static, Result<Frame<Bytes>, Infallible>>;
@@ -228,6 +273,17 @@ fn reply(status: StatusCode, body: serde_json::Value) -> Reply {
 
 fn refuse(status: StatusCode, message: &str) -> Reply {
     reply(status, serde_json::json!({"error": {"message": message}}))
+}
+
+/// Refuse a request without reading what it brought.
+async fn turn_away(request: Request<Incoming>, status: StatusCode, message: &str) -> Reply {
+    // Most apps read the answer only after they sent everything.
+    let mut body = request.into_body();
+    let _ = tokio::time::timeout(HEAD_TIMEOUT, async {
+        while let Some(Ok(_)) = body.frame().await {}
+    })
+    .await;
+    refuse(status, message)
 }
 
 fn admitted(request: &Request<Incoming>, password: Option<&[u8; 32]>) -> bool {
@@ -251,13 +307,12 @@ async fn answer(
 ) -> Reply {
     if !admitted(&request, shared.password.as_ref()) {
         tokio::time::sleep(REFUSAL_DELAY).await;
-        // Most apps read the answer only after they sent everything.
-        let mut body = request.into_body();
-        let _ = tokio::time::timeout(HEAD_TIMEOUT, async {
-            while let Some(Ok(_)) = body.frame().await {}
-        })
+        return turn_away(
+            request,
+            StatusCode::UNAUTHORIZED,
+            "wrong or missing password",
+        )
         .await;
-        return refuse(StatusCode::UNAUTHORIZED, "wrong or missing password");
     }
     // At any address: apps ask for the one the person typed.
     if let Some(reply) = live::upgrade(&mut request, shared, connection) {

@@ -174,7 +174,7 @@ impl Upload {
 
     async fn http(self, sound: Sound) -> Result<String, String> {
         let url = http_transcribe_url(self.entry.url.trim());
-        let client = crate::tls::client()?
+        let client = crate::tls::client(&self.entry.api_key)?
             .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
             .build()
             .map_err(|e| format!("http client: {e}"))?;

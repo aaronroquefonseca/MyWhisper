@@ -343,7 +343,7 @@ fn post_openai_compat(
     prompt: Option<&str>,
     wav: Vec<u8>,
 ) -> Result<String, String> {
-    let client = crate::tls::blocking_client()?
+    let client = crate::tls::blocking_client(api_key)?
         .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
         .build()
@@ -363,7 +363,12 @@ fn post_openai_compat(
     {
         form = form.text("prompt", p.to_string());
     }
-    let mut req = client.post(url).multipart(form);
+    let kind = format!("multipart/form-data; boundary={}", form.boundary());
+    // In one piece: a streamed form hides why a connection failed.
+    let mut body = Vec::new();
+    std::io::Read::read_to_end(&mut form.into_reader(), &mut body)
+        .map_err(|e| format!("multipart: {e}"))?;
+    let mut req = client.post(url).header("Content-Type", kind).body(body);
     if !api_key.trim().is_empty() {
         req = req.bearer_auth(api_key.trim());
     }
@@ -407,7 +412,7 @@ fn post_deepgram(
     if !language.trim().is_empty() && language != "auto" {
         url.push_str(&format!("&language={}", language.trim()));
     }
-    let client = crate::tls::blocking_client()?
+    let client = crate::tls::blocking_client(api_key)?
         .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
         .build()
@@ -492,7 +497,7 @@ fn post_gemini(
     } else {
         model.trim()
     };
-    let client = crate::tls::blocking_client()?
+    let client = crate::tls::blocking_client(api_key)?
         .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(INFERENCE_TIMEOUT_SECS))
         .build()

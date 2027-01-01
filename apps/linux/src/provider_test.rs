@@ -506,8 +506,9 @@ enum Auth<'a> {
 
 /// Same-origin redirects only: a credential never follows a hop to
 /// another scheme, host, or port.
-fn client() -> Option<Client> {
+fn client(key: &str) -> Option<Client> {
     Client::builder()
+        .use_preconfigured_tls(crate::tls::client_config(key).ok()?)
         .timeout(PROBE_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let same_origin = attempt
@@ -533,7 +534,12 @@ fn fetch(url: &str, configured: &str, auth: Auth) -> Result<(u16, String), Outco
     if !same_origin || !matches!(parsed.scheme(), "http" | "https") {
         return Err(Outcome::Blocked(Blocker::BadUrl));
     }
-    let client = client().ok_or(Outcome::Network)?;
+    let key = match auth {
+        Auth::Bearer(key) => key,
+        // Only for clouds.
+        Auth::Header(..) | Auth::Anthropic(_) => "",
+    };
+    let client = client(key).ok_or(Outcome::Network)?;
     let mut req = client.get(parsed).header("Accept", "application/json");
     req = match auth {
         Auth::Bearer(k) if k.trim().is_empty() => req,
@@ -550,7 +556,9 @@ fn fetch(url: &str, configured: &str, auth: Auth) -> Result<(u16, String), Outco
 }
 
 fn transport_outcome(e: &reqwest::Error) -> Outcome {
-    if e.is_timeout() {
+    if crate::tls::wrong_password(e) {
+        Outcome::KeyRejected
+    } else if e.is_timeout() {
         Outcome::Timeout
     } else if e.is_redirect() {
         Outcome::Redirected

@@ -392,8 +392,8 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "share.password.new" => ("Generate", "Generar"),
         "share.password.short" => ("Use at least 8 characters", "Usa al menos 8 caracteres"),
         "share.password.about" => (
-            "Enter this password as the API key on the other device. Audio and passwords are sent unencrypted. Only share on networks you trust.",
-            "Introduce esta contraseña como clave API en el otro dispositivo. El audio y la contraseña se envían sin cifrar. Comparte solo en redes de confianza.",
+            "Enter this password as the API key on the other device. The connection between devices is encrypted.",
+            "Introduce esta contraseña como clave API en el otro dispositivo. La conexión entre ambos está cifrada.",
         ),
         "share.at_once" => ("Simultaneous transcriptions", "Transcripciones simultáneas"),
         "share.at_once.about" => (

@@ -253,7 +253,7 @@ pub struct SidecarBackend {
 
 impl LocalBackend for SidecarBackend {
     fn generate(&self, prompt: &str) -> Result<String, String> {
-        let client = crate::tls::blocking_client()?
+        let client = crate::tls::blocking_client("")?
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(self.timeout_secs.max(1)))
             .build()
