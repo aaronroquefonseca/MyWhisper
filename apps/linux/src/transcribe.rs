@@ -2240,7 +2240,12 @@ pub fn cancel_utterance(on_done: impl FnOnce() + Send + 'static) {
 /// thread: returns immediately. `on_done` fires on the worker when the
 /// pill may hide (success, empty, or failure alike).
 pub fn end_utterance(on_done: impl FnOnce() + Send + 'static) {
-    end_utterance_inner(close_pending_presses(), Some(Box::new(on_done)));
+    end_utterance_at(Instant::now(), on_done);
+}
+
+/// As above, counting latency from the release event on the hotkey thread.
+pub fn end_utterance_at(released: Instant, on_done: impl FnOnce() + Send + 'static) {
+    end_utterance_inner(close_pending_presses(), released, Some(Box::new(on_done)));
 }
 
 /// Release settle: bound on waiting for in-flight slices to land
@@ -2264,8 +2269,7 @@ fn wait_settled(settled: &AtomicBool) {
     }
 }
 
-fn end_utterance_inner(through: u64, on_done: Option<Box<dyn FnOnce() + Send>>) {
-    let released = Instant::now();
+fn end_utterance_inner(through: u64, released: Instant, on_done: Option<Box<dyn FnOnce() + Send>>) {
     let Some(mut sess) = take_live_through(through) else {
         if let Some(done) = on_done {
             done();
@@ -3518,6 +3522,35 @@ mod tests {
         ] {
             assert_eq!(early().finish(&changed), None);
         }
+    }
+
+    #[test]
+    fn early_cleanup_is_local_only_and_respects_snippet_triggers() {
+        use crate::settings::{AppSettings, LlmEntry, Snippet};
+        let root = tempfile::tempdir().unwrap();
+        stt::fake_install(root.path(), stt::CLEANUP_PACK_ID);
+        stt::fake_install(root.path(), "gemma-4-e4b");
+        let mut settings = AppSettings::default();
+        settings.language_models.entries = vec![LlmEntry::local("gemma-4-e4b")];
+        settings.dictionary.snippets.push(Snippet {
+            trigger: "my address, home address".into(),
+            replacement: "Example".into(),
+        });
+        let eligible = |raw, settings: &AppSettings| {
+            LocalRequest::new(raw, settings, root.path(), &snippet_pairs(settings)).is_some()
+        };
+        assert!(!eligible("hola", &settings));
+        settings.language_models.cleanup_enabled = true;
+        assert!(eligible("hola", &settings));
+        assert!(!eligible("use my home address", &settings));
+        settings.language_models.local_cpu_only = true;
+        assert!(!eligible("hola", &settings));
+        settings.language_models.local_cpu_only = false;
+        settings
+            .language_models
+            .entries
+            .insert(0, LlmEntry::ollama("http://example.test", "custom"));
+        assert!(!eligible("hola", &settings));
     }
 
     #[test]
@@ -5595,6 +5628,7 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         end_utterance_inner(
             old_release,
+            Instant::now(),
             Some(Box::new(move || {
                 let _ = done_tx.send(());
             })),

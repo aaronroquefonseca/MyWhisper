@@ -457,7 +457,8 @@ pub fn start_cleaner(ticket: u64) {
 #[derive(Debug, Clone)]
 pub enum PillCmd {
     Show,
-    Hide,
+    /// Include time queued on the GTK thread in release-to-paste timing.
+    Hide(std::time::Instant),
     /// This press could not start recording: say so (i18n tag) now.
     Failed(u64, &'static str),
     /// Escape midway: hide at once, discard worker lands the row.
