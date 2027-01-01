@@ -6,6 +6,11 @@ set of keyboard-related terms from the same source,
 excluding flagged entries and words that cannot be drawn on QWERTY.
 The files retain AOSP frequency values and use tab-separated UTF-8 text.
 
+The entries after those are everyday spoken words that a ranking based on written text
+leaves out. Most come from the same AOSP source and were chosen by how often they appear in
+sentences from Tatoeba (https://tatoeba.org, CC BY 2.0 FR). A few that AOSP lacks were added
+by hand. Some of their values are raised so the more common of two similar words comes first.
+
 
    Copyright (c) 2008, The Android Open Source Project
 
