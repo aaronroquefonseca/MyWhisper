@@ -290,3 +290,21 @@ fn the_card_practises_every_size_of_guess_while_nobody_waits() {
     cleaner.practise("fix", || false);
     assert_eq!(practised(&cleaner), GUESS + 1);
 }
+
+#[test]
+fn a_nudge_only_uses_a_card_that_is_ready() {
+    let cleaner = pretend();
+    assert!(!cleaner.nudge("fix"));
+    assert!(lock(&cleaner.state).server.is_none(), "it starts nothing");
+    cleaner.prepare(&spec("good"), 0, "fix", || {}).unwrap();
+    assert!(cleaner.nudge("fix"));
+    {
+        let _busy = lock(&cleaner.work);
+        assert!(!cleaner.nudge("fix"));
+    }
+    // This one fell back to the processor.
+    cleaner
+        .prepare(&spec("no-memory"), 0, "fix", || {})
+        .unwrap();
+    assert!(!cleaner.nudge("fix"));
+}

@@ -545,3 +545,13 @@ fn turbo_preload_exercises_the_card_but_a_recording_load_does_not() {
     engine.start(&turbo, engine.ticket()).unwrap();
     assert_eq!(engine.status().device.as_deref(), Some("gpu"));
 }
+
+#[test]
+fn a_nudge_starts_no_engine() {
+    let engine = pretend();
+    engine.nudge(&spec("a"), engine.ticket());
+    assert_eq!(engine.status().phase, Phase::Off);
+    run(&engine, "a").unwrap();
+    engine.nudge(&spec("a"), engine.ticket());
+    assert_eq!(engine.status().phase, Phase::Ready);
+}

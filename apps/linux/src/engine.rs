@@ -400,6 +400,19 @@ impl Engine {
         self.start(spec, ticket)
     }
 
+    /// A small piece of work for the graphics card, if the model is ready
+    /// there.
+    pub fn nudge(&self, spec: &Spec, ticket: u64) {
+        let ready = {
+            let state = lock(&self.state);
+            state.phase == Phase::Ready && state.device.is_some() && !state.on_processor()
+        };
+        if ready && !spec.cpu_only {
+            let silence = vec![0.0; crate::audio::ENGINE_RATE as usize];
+            let _ = self.transcribe(spec, ticket, &silence, "auto", &[], "");
+        }
+    }
+
     /// Turn the engine off now, whatever it is doing, and free its memory.
     pub fn stop(&self) {
         let mut state = lock(&self.state);

@@ -401,21 +401,7 @@ impl Cleaner {
             return Ok(());
         };
         before();
-        let idle = {
-            let state = lock(&self.state);
-            !spec.cpu_only
-                && !state.fell_back
-                && state.spec.as_ref() == Some(spec)
-                && state.phase == Phase::Ready
-                && state.used.elapsed() >= Duration::from_secs(30)
-        };
-        let server = self.running(spec, ticket, system, false)?;
-        // A loaded model can still have cold pages after a long break.
-        // Touch it once on press, without keeping the GPU awake while idle.
-        if idle {
-            let _ = ask(&server.client, system, WARMUP, 4, AHEAD_TIMEOUT);
-        }
-        Ok(())
+        self.running(spec, ticket, system, false).map(drop)
     }
 
     /// Unload a model that is idle or no longer `wanted`, and with `warm`
@@ -456,6 +442,26 @@ impl Cleaner {
         }
     }
 
+    /// The server, if it is ready on the graphics card.
+    fn on_card(&self) -> Option<Arc<Server>> {
+        let state = lock(&self.state);
+        let on_card = state.spec.as_ref().is_some_and(|spec| !spec.cpu_only);
+        let ready = state.phase == Phase::Ready && !state.fell_back && on_card;
+        state.server.clone().filter(|_| ready)
+    }
+
+    /// The smallest piece of work for the graphics card. False if this model
+    /// can't do it now.
+    pub fn nudge(&self, system: &str) -> bool {
+        let Ok(_work) = self.work.try_lock() else {
+            return false;
+        };
+        let answer = self
+            .on_card()
+            .map(|server| ask(&server.client, system, WARMUP, 1, AHEAD_TIMEOUT));
+        matches!(answer, Some(Ok(_)))
+    }
+
     /// A graphics card compiles a program for each number of tokens it works
     /// on at once, when that number first comes up. That takes up to 10 s, so
     /// it is done here while nobody waits. One size at a time: a transcript
@@ -465,15 +471,7 @@ impl Cleaner {
             let Ok(_work) = self.work.try_lock() else {
                 return;
             };
-            let server = {
-                let state = lock(&self.state);
-                let on_card = state.spec.as_ref().is_some_and(|spec| !spec.cpu_only);
-                if busy() || state.phase != Phase::Ready || state.fell_back || !on_card {
-                    return;
-                }
-                state.server.clone()
-            };
-            let Some(server) = server else {
+            let Some(server) = self.on_card().filter(|_| !busy()) else {
                 return;
             };
             let size = server.practised.load(Ordering::SeqCst) + 1;
