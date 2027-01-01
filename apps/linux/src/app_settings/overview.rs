@@ -409,11 +409,13 @@ fn directory(state: &Rc<AppState>, split: &libadwaita::Breakpoint) -> GtkBox {
 
 pub(super) fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let root = super::section_box(tr("settings.title"), "");
+    root.add_css_class("part-scrolls");
     let (page, split) = app::paired_page(&root);
     let search = SearchEntry::new();
     search.set_placeholder_text(Some(tr("settings.search")));
     search.set_widget_name("settings-search");
     search.set_tooltip_text(Some(&format!("{}  (Ctrl+,)", tr("settings.search"))));
+    search.set_margin_end(app::SCROLL_GUTTER);
     root.append(&search);
 
     let body = GtkBox::new(Orientation::Vertical, 0);
@@ -427,6 +429,7 @@ pub(super) fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     body.append(&groups);
     body.append(&matches);
     body.append(&empty);
+    body.set_margin_end(app::SCROLL_GUTTER);
     let scroll = super::scrolled_section(&body);
     root.append(&scroll);
     let first = matches.downgrade();

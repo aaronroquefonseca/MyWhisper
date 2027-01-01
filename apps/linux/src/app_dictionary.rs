@@ -178,6 +178,7 @@ pub(crate) fn add_word_dialog(
     scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
     scroll.set_propagate_natural_height(true);
     scroll.set_max_content_height(200);
+    words.set_margin_end(super::app::SCROLL_GUTTER);
     scroll.set_child(Some(&words));
     content.append(&scroll);
     content.append(&entry);
@@ -619,6 +620,7 @@ fn editing(list: &GtkBox) -> bool {
 pub fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     let col = GtkBox::new(Orientation::Vertical, 18);
     col.add_css_class("page");
+    col.add_css_class("part-scrolls");
     let (root, split) = super::app::paired_page(&col);
 
     let subtitle = page_heading(&col, tr("dict.title"), tr("dict.subtitle"));
@@ -629,6 +631,7 @@ pub fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
     // selected by the tabs, following focus when the columns fold together.
     let tabs = GtkBox::new(Orientation::Horizontal, 22);
     tabs.add_css_class("dictionary-tabs");
+    tabs.set_margin_end(super::app::SCROLL_GUTTER);
     split.add_setter(&tabs, "visible", Some(&false.to_value()));
     col.append(&tabs);
     let columns = GtkBox::new(Orientation::Horizontal, 32);
@@ -660,6 +663,7 @@ pub fn page(state: &Rc<AppState>) -> libadwaita::BreakpointBin {
         let scroll = gtk4::ScrolledWindow::new();
         scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
         scroll.set_vexpand(true);
+        editor.set_margin_end(super::app::SCROLL_GUTTER);
         scroll.set_child(Some(&editor));
         pane.append(&scroll);
         columns.append(&pane);

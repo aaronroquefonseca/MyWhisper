@@ -632,6 +632,11 @@ pub fn run(app: &gtk4::Application, state: &Rc<AppState>, window: &gtk4::Applica
                 );
                 assert!(root.width() > 1800, "wide window: {}", root.width());
                 assert!(main.width() < 1470, "bounded workspace: {}", main.width());
+                // The scrollbar needs room beside the words, not over them.
+                let add = button(&root, "dict.words.create");
+                let scroll = add.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();
+                let right = add.compute_bounds(&scroll).unwrap();
+                assert!(right.x() + right.width() + 12.0 <= scroll.width() as f32);
                 assert!(!named::<gtk4::ToggleButton>(&root, "snippets-tab").is_mapped());
                 window.set_size_request(396, 440);
                 window.set_default_size(420, 700);

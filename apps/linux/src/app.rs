@@ -498,6 +498,10 @@ pub fn notify(message: &str) {
     });
 }
 
+/// Room beside content that scrolls, so the scrollbar is not drawn over it.
+/// `.part-scrolls` takes the same width off the padding of the page.
+pub(crate) const SCROLL_GUTTER: i32 = 14;
+
 /// Limit line length in standalone forms and history entries.
 pub const COLUMN_WIDTH: i32 = 1000;
 

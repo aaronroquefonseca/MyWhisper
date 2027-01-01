@@ -76,6 +76,9 @@ headerbar { background: @app_bg; box-shadow: none; border: none; min-height: 46p
 .sidebar.vertical > box:first-child { margin-bottom: 20px; }
 .page { padding: 14px 28px 32px 36px; }
 .compact .page { padding: 4px 20px 16px; }
+/* Pages that scroll only in part: see SCROLL_GUTTER. */
+.page.part-scrolls { padding-right: 14px; }
+.compact .page.part-scrolls { padding-right: 6px; }
 .compact .settings-group { margin-top: 8px; }
 .page-title, .page-title label { color: @app_fg; font-size: 1.95rem; font-weight: 650; letter-spacing: -0.02em; }
 .compact .page-title, .compact .page-title label { font-size: 1.5rem; }
