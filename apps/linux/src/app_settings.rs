@@ -1348,6 +1348,8 @@ fn hotkeys_page(state: &Rc<AppState>) -> GtkBox {
     }
     actions.append(&reset);
     rows.append(&actions);
+    root.append(&card);
+    let (card, rows) = group(tr("group.paste"));
     rows.append(&shortcuts.paste_last_row());
     root.append(&card);
 
@@ -1495,10 +1497,19 @@ struct ShortcutList {
 }
 
 impl ShortcutList {
-    /// The row below the list, for the shortcut that does not dictate.
+    /// For the shortcut that does not dictate.
     fn paste_last_row(self: &Rc<Self>) -> GtkBox {
         let (row, label) = row(tr("hotkeys.pastelast"));
-        label.set_tooltip_text(Some(tr("hotkeys.pastelast.sub")));
+        row.remove(&label);
+        let about = Label::new(Some(tr("hotkeys.pastelast.sub")));
+        about.add_css_class("page-subtitle");
+        about.set_xalign(0.0);
+        about.set_wrap(true);
+        let text = GtkBox::new(Orientation::Vertical, 2);
+        text.set_hexpand(true);
+        text.append(&label);
+        text.append(&about);
+        row.append(&text);
         self.paste_last.set_widget_name("paste-last-shortcut");
         {
             let this = Rc::downgrade(self);

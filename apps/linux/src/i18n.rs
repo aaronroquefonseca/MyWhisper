@@ -233,6 +233,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.language" => ("Language", "Idioma"),
         "group.microphone" => ("Microphone", "Micrófono"),
         "group.dictation" => ("Dictation", "Dictado"),
+        "group.paste" => ("Paste", "Pegar"),
         "group.engine" => ("Engine", "Motor"),
         "group.cloud" => (
             "Cloud provider · your API key",
