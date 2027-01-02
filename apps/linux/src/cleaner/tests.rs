@@ -136,7 +136,7 @@ fn phase(cleaner: &Cleaner) -> Phase {
 }
 
 fn clean(cleaner: &Cleaner, model: &'static str) -> Result<String, String> {
-    cleaner.clean(&spec(model), cleaner.ticket(), "fix", "hola")
+    cleaner.clean(&spec(model), cleaner.ticket(), "fix", &[], "hola")
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn stop_ends_the_work_and_voids_what_was_waiting() {
     });
     assert!(begun.elapsed() < Duration::from_secs(20));
     assert_eq!(phase(&cleaner), Phase::Off);
-    let late = cleaner.clean(&spec("good"), ticket, "fix", "hola");
+    let late = cleaner.clean(&spec("good"), ticket, "fix", &[], "hola");
     assert_eq!(late.unwrap_err(), STOPPED);
     // Stopped on purpose: only a recording brings it back.
     cleaner.tidy(Some(&spec("slow")), true, None, "fix");
@@ -249,7 +249,7 @@ fn tidy_loads_ahead_and_unloads_what_is_idle_or_unwanted() {
 fn speculative_cleanup_never_starts_or_switches_models_or_waits_for_work() {
     let cleaner = pretend();
     let ticket = cleaner.ticket();
-    let ahead = |model| cleaner.try_ahead(&spec(model), ticket, "fix", "hola");
+    let ahead = |model| cleaner.try_ahead(&spec(model), ticket, "fix", &[], "hola", AHEAD_TIMEOUT);
     assert_eq!(ahead("good"), None);
     assert!(lock(&cleaner.state).server.is_none());
     cleaner
@@ -268,7 +268,14 @@ fn speculative_cleanup_never_starts_or_switches_models_or_waits_for_work() {
         .unwrap();
     assert!(
         cleaner
-            .try_ahead(&spec("no-memory"), cleaner.ticket(), "fix", "hola")
+            .try_ahead(
+                &spec("no-memory"),
+                cleaner.ticket(),
+                "fix",
+                &[],
+                "hola",
+                AHEAD_TIMEOUT
+            )
             .is_none()
     );
 }

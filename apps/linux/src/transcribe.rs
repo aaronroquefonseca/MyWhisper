@@ -33,6 +33,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tempfile::TempPath;
 
+use crate::ahead::Ahead;
 use crate::audio::{self, ENGINE_RATE, MIN_SAMPLES_16K, Recorder, Resampler, wav_bytes_16k};
 use crate::engine::{self, engine};
 use crate::live::Live;
@@ -1614,8 +1615,8 @@ struct LiveUtterance {
     cancel: Arc<AtomicBool>,
     /// Engines that hear the recording as it is made: pump thread exit + final text channel.
     result_rx: Option<mpsc::Receiver<Result<String, String>>>,
-    /// Only the last pause of this recording can supply an early answer.
-    early: Option<mpsc::Receiver<EarlyCleanup>>,
+    /// Text cleanup that started with the recording.
+    ahead: Option<mpsc::Receiver<Ahead>>,
     /// Duplicate of the online pump's socket, so discard can interrupt
     /// a send or read without waiting for the pump to see its flag.
     online_abort: Option<TcpStream>,
@@ -1882,7 +1883,7 @@ pub fn begin_utterance_for(
     // spawn): a release during a slow setup must still finalize the
     // recording (one-shot + fallback chain), never discard it.
     let stream_plan = plan.clone();
-    let (early_tx, early_rx) = mpsc::channel();
+    let (ahead_tx, ahead_rx) = mpsc::channel();
     {
         let mut live_guard = live().lock().unwrap_or_else(|p| p.into_inner());
         if !press_can_publish(ticket) {
@@ -1906,7 +1907,7 @@ pub fn begin_utterance_for(
             stop: stop.clone(),
             cancel: cancel.clone(),
             result_rx: None,
-            early: Some(early_rx),
+            ahead: Some(ahead_rx),
             online_abort: None,
             plan,
             fallbacks,
@@ -1977,14 +1978,17 @@ pub fn begin_utterance_for(
                     Ok(Live::repeat(preview, model, one_at_a_time(parts, &tap)))
                 }
             };
-            let mut early = None;
+            let mut ahead = None;
             let result = live.and_then(|live| {
-                pump_local(live, preview, &tap, |raw| {
-                    early = EarlyCleanup::start(raw, &tap, &data_dir);
+                pump_local(live, preview, &tap, |settled, text, paused| {
+                    let ahead = ahead.get_or_insert_with(|| clean_ahead(&tap, &data_dir));
+                    if let Some(ahead) = ahead {
+                        ahead.heard(settled, text, paused);
+                    }
                 })
             });
-            if let Some(early) = early {
-                let _ = early_tx.send(early);
+            if let Some(ahead) = ahead.flatten() {
+                let _ = ahead_tx.send(ahead);
             }
             let _ = tx.send(result);
         };
@@ -2074,7 +2078,7 @@ fn pump_local(
     mut live: Live,
     preview: bool,
     tap: &Tap,
-    mut on_pause: impl FnMut(&str),
+    mut heard: impl FnMut(&str, &str, bool),
 ) -> Result<String, String> {
     let released = || tap.stop.load(Ordering::Relaxed);
     live.local_mic();
@@ -2088,9 +2092,7 @@ fn pump_local(
         let text = live.hear(chunk, behind)?;
         // It may have been released while the model was busy.
         if let Some(text) = text.filter(|text| !text.is_empty() && !released() && tap.wanted()) {
-            if live.at_pause() {
-                on_pause(&text);
-            }
+            heard(live.settled(&text), &text, live.at_pause());
             if preview {
                 set_live_text(text);
             }
@@ -2098,6 +2100,18 @@ fn pump_local(
         Ok(())
     })?;
     live.finish()
+}
+
+/// Clean up the text of this recording while it is made, if that is possible.
+fn clean_ahead(tap: &Tap, data_dir: &Path) -> Option<Ahead> {
+    let settings = tap.reset.store.lock().ok()?.load_settings();
+    let request = crate::ahead::Request::new(&settings, data_dir)?;
+    let (stop, cancel, reset) = (tap.stop.clone(), tap.cancel.clone(), tap.reset.clone());
+    let wanted =
+        move || !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) && reset.current();
+    Ahead::start(request, wanted)
+        .inspect_err(|e| eprintln!("[llm] {e}"))
+        .ok()
 }
 
 fn pump_online(mut session: OnlineSession, tap: &Tap) -> Result<String, String> {
@@ -2326,15 +2340,15 @@ fn end_utterance_inner(through: u64, released: Instant, on_done: Option<Box<dyn 
             };
             let words = load_hint_words(&sess.data_dir);
             let reset = sess.reset.clone();
-            let early = sess.early.take();
+            let ahead = sess.ahead.take();
             let out = finish_session(sess, &words);
-            let early = early.and_then(|rx| rx.try_recv().ok());
+            let ahead = ahead.and_then(|rx| rx.try_recv().ok());
             let _turn = delivery_turn(&BUSY, &DELIVERY);
             match out {
                 Ok(Some((text, secs, wav))) => {
                     engine_ok();
                     if reset.current() {
-                        deliver(text, secs, wav, early, released, done);
+                        deliver(text, secs, wav, ahead, released, done);
                     }
                 }
                 Ok(None) => {
@@ -2788,7 +2802,7 @@ pub fn cleanup_system(lm: &crate::settings::LanguageModelSettings, words: &[Stri
 }
 
 /// How to run the downloaded text cleanup model `id` on this computer.
-fn cleanup_spec(id: &str, cpu_only: bool, data_dir: &Path) -> Option<engine::Spec> {
+pub(crate) fn cleanup_spec(id: &str, cpu_only: bool, data_dir: &Path) -> Option<engine::Spec> {
     let model = stt::find_cleanup_model(id)?;
     let ready = stt::cleanup_engine_installed(data_dir) && stt::is_installed(data_dir, model);
     ready.then(|| engine::Spec {
@@ -2917,7 +2931,7 @@ fn llm_cleanup(
             let paths = crate::paths::AppPaths::create().map_err(|e| e.to_string())?;
             let spec = cleanup_spec(&entry.model, cpu_only, &paths.data_dir)
                 .ok_or("the model is not downloaded")?;
-            cleaner.clean(&spec, ticket, system, &user)
+            cleaner.clean(&spec, ticket, system, &[], &user)
         }
         LlmKind::Ollama => {
             // Sampling mirrors OpenWhispr's local bridge: pinned
@@ -3313,95 +3327,17 @@ fn snippet_pairs(settings: &crate::settings::AppSettings) -> Vec<(String, String
         .collect()
 }
 
-/// The exact inputs of a local cleanup. Never submit partial speech to a
-/// remote provider. Snippets use the normal protected path at release.
-#[derive(PartialEq)]
-struct LocalRequest {
-    spec: engine::Spec,
-    ticket: u64,
-    system: String,
-    raw: String,
-}
-
-impl LocalRequest {
-    fn new(
-        raw: &str,
-        settings: &crate::settings::AppSettings,
-        data_dir: &Path,
-        snips: &[(String, String)],
-    ) -> Option<Self> {
-        let lm = &settings.language_models;
-        let first = lm.entries.iter().find(|e| e.enabled)?;
-        if !lm.cleanup_enabled
-            || lm.local_cpu_only
-            || first.kind != crate::settings::LlmKind::Local
-            || !crate::textnorm::find_snippet_matches(raw, snips).is_empty()
-        {
-            return None;
-        }
-        Some(Self {
-            spec: cleanup_spec(&first.model, false, data_dir)?,
-            ticket: crate::cleaner::cleaner().ticket(),
-            system: cleanup_system(lm, &settings.dictionary.words),
-            raw: raw.trim().to_owned(),
-        })
-    }
-}
-
-struct EarlyCleanup {
-    request: LocalRequest,
-    result: mpsc::Receiver<String>,
-}
-
-impl EarlyCleanup {
-    fn start(raw: &str, tap: &Tap, data_dir: &Path) -> Option<Self> {
-        // Longer ones take longer than a pause, and would only be in the way.
-        if raw.len() > 200 {
-            return None;
-        }
-        let settings = tap.reset.store.lock().ok()?.load_settings();
-        let request = LocalRequest::new(raw, &settings, data_dir, &snippet_pairs(&settings))?;
-        let (tx, result) = mpsc::channel();
-        let (stop, cancel, reset) = (tap.stop.clone(), tap.cancel.clone(), tap.reset.clone());
-        let (spec, ticket, system) = (request.spec.clone(), request.ticket, request.system.clone());
-        let user = format!("<transcript>{}</transcript>", request.raw);
-        crate::runtime::submit("early-cleanup", move || {
-            if !stop.load(Ordering::Relaxed)
-                && !cancel.load(Ordering::Relaxed)
-                && reset.current()
-                && let Some(text) =
-                    crate::cleaner::cleaner().try_ahead(&spec, ticket, &system, &user)
-            {
-                let _ = tx.send(text);
-            }
-        })
-        .ok()?;
-        Some(Self { request, result })
-    }
-
-    fn finish(self, final_request: &LocalRequest) -> Option<String> {
-        if self.request != *final_request {
-            return None;
-        }
-        let text = self
-            .result
-            .recv_timeout(crate::cleaner::AHEAD_TIMEOUT)
-            .ok()?;
-        (self.request.ticket == crate::cleaner::cleaner().ticket()).then_some(text)
-    }
-}
-
 /// Store the transcript, then paste it via the configured clipboard
 /// pipeline.
 fn deliver(
     raw: String,
     secs: f64,
     wav: Option<Vec<u8>>,
-    early: Option<EarlyCleanup>,
+    ahead: Option<Ahead>,
     released: Instant,
     pasted: impl FnOnce(),
 ) {
-    let Some((text, settings, stored)) = store_transcript(raw, secs, wav, early) else {
+    let Some((text, settings, stored)) = store_transcript(raw, secs, wav, ahead) else {
         report_failure("dictation.err.lost");
         return;
     };
@@ -3425,7 +3361,7 @@ fn store_transcript(
     raw: String,
     secs: f64,
     wav: Option<Vec<u8>>,
-    early: Option<EarlyCleanup>,
+    ahead: Option<Ahead>,
 ) -> Option<(String, crate::settings::AppSettings, bool)> {
     let paths = match crate::paths::AppPaths::create() {
         Ok(p) => p,
@@ -3448,12 +3384,13 @@ fn store_transcript(
     // Raw stays pure for the raw view and history; final carries
     // literal replacements.
     let snips = snippet_pairs(&settings);
-    let text = early
-        .and_then(|early| {
-            let request = LocalRequest::new(&raw, &settings, &paths.data_dir, &snips)?;
-            early.finish(&request)
+    let text = ahead
+        // Snippets are protected, which takes the whole text.
+        .filter(|_| crate::textnorm::find_snippet_matches(&raw, &snips).is_empty())
+        .and_then(|ahead| {
+            let request = crate::ahead::Request::new(&settings, &paths.data_dir)?;
+            ahead.finish(&raw, &request)
         })
-        .inspect(|_| eprintln!("[llm] reused local cleanup from pause"))
         .unwrap_or_else(|| {
             finalize_transcript(
                 &raw,
@@ -3492,74 +3429,6 @@ fn store_transcript(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn early_cleanup_requires_the_same_final_words_prompt_model_and_ticket() {
-        let request = || LocalRequest {
-            spec: pretend_spec("good"),
-            ticket: crate::cleaner::cleaner().ticket(),
-            system: "Fix this.".into(),
-            raw: "hola".into(),
-        };
-        let early = || {
-            let (tx, result) = mpsc::channel();
-            tx.send("Hola.".to_string()).unwrap();
-            EarlyCleanup {
-                request: request(),
-                result,
-            }
-        };
-        assert_eq!(early().finish(&request()).as_deref(), Some("Hola."));
-        for changed in [
-            LocalRequest {
-                raw: "hola mundo".into(),
-                ..request()
-            },
-            LocalRequest {
-                system: "New dictionary".into(),
-                ..request()
-            },
-            LocalRequest {
-                spec: pretend_spec("other"),
-                ..request()
-            },
-            LocalRequest {
-                ticket: STOPPED_TICKET,
-                ..request()
-            },
-        ] {
-            assert_eq!(early().finish(&changed), None);
-        }
-    }
-
-    #[test]
-    fn early_cleanup_is_local_only_and_respects_snippet_triggers() {
-        use crate::settings::{AppSettings, LlmEntry, Snippet};
-        let root = tempfile::tempdir().unwrap();
-        stt::fake_install(root.path(), stt::CLEANUP_PACK_ID);
-        stt::fake_install(root.path(), "gemma-4-e4b");
-        let mut settings = AppSettings::default();
-        settings.language_models.entries = vec![LlmEntry::local("gemma-4-e4b")];
-        settings.dictionary.snippets.push(Snippet {
-            trigger: "my address, home address".into(),
-            replacement: "Example".into(),
-        });
-        let eligible = |raw, settings: &AppSettings| {
-            LocalRequest::new(raw, settings, root.path(), &snippet_pairs(settings)).is_some()
-        };
-        assert!(!eligible("hola", &settings));
-        settings.language_models.cleanup_enabled = true;
-        assert!(eligible("hola", &settings));
-        assert!(!eligible("use my home address", &settings));
-        settings.language_models.local_cpu_only = true;
-        assert!(!eligible("hola", &settings));
-        settings.language_models.local_cpu_only = false;
-        settings
-            .language_models
-            .entries
-            .insert(0, LlmEntry::ollama("http://example.test", "custom"));
-        assert!(!eligible("hola", &settings));
-    }
 
     #[test]
     fn delivery_turns_keep_utterance_order() {
@@ -5165,7 +5034,7 @@ mod tests {
                 }
             });
             let live = Live::repeat(true, whisper_plan().live_model(), one_at_a_time(look, &tap));
-            let _ = pump_local(live, true, &tap, |_| {});
+            let _ = pump_local(live, true, &tap, |_, _, _| {});
         });
         (cancel, done)
     }
@@ -5414,7 +5283,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(true)),
             cancel: Arc::new(AtomicBool::new(false)),
             result_rx: None,
-            early: None,
+            ahead: None,
             online_abort: None,
             plan: whisper_plan(),
             fallbacks: vec![(
