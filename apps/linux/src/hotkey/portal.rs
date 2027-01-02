@@ -6,7 +6,7 @@
 //! Escape-to-cancel stays evdev-only: binding Escape globally would
 //! steal it from every app.
 
-use super::{BindingCallback, HOTKEY_GEN, HotkeyEvent, HotkeyStatus, Watched};
+use super::{BindingCallback, HOTKEY_GEN, HotkeyAction, HotkeyEvent, HotkeyStatus, Watched};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -139,11 +139,15 @@ async fn setup(
         .iter()
         .enumerate()
         .map(|(i, w)| {
-            let mut options = Options::from([("description", Value::from("MyWhisper dictation"))]);
+            let description = match w.action {
+                HotkeyAction::DictationToggle => "MyWhisper dictation",
+                HotkeyAction::PasteLast => "MyWhisper: paste last dictation",
+            };
+            let mut options = Options::from([("description", Value::from(description))]);
             if let Some(trigger) = xdg_trigger(&w.combo) {
                 options.insert("preferred_trigger", Value::from(trigger));
             }
-            (format!("dictation-{i}"), options)
+            (shortcut_id(i, w.action), options)
         })
         .collect();
     let bound = request(
@@ -191,10 +195,10 @@ async fn listen(
         if &session != handle {
             continue;
         }
-        let Some((index, w)) = id
-            .strip_prefix("dictation-")
-            .and_then(|i| i.parse::<usize>().ok())
-            .and_then(|i| watched.get(i).map(|w| (i, w)))
+        let Some((index, w)) = watched
+            .iter()
+            .enumerate()
+            .find(|(i, w)| shortcut_id(*i, w.action) == id)
         else {
             continue;
         };
@@ -204,6 +208,14 @@ async fn listen(
             HotkeyEvent::Up(w.action, w.mode)
         };
         on_event(event, Some(index));
+    }
+}
+
+/// The desktop keeps the keys the user chose for this name.
+fn shortcut_id(index: usize, action: HotkeyAction) -> String {
+    match action {
+        HotkeyAction::DictationToggle => format!("dictation-{index}"),
+        HotkeyAction::PasteLast => "paste-last".to_string(),
     }
 }
 

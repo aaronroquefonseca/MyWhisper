@@ -262,6 +262,25 @@ fn a_failing_graphics_card_falls_back_to_the_processor() {
 }
 
 #[test]
+fn a_new_start_does_not_disturb_a_card_that_rests() {
+    let engine = pretend();
+    let failing = spec("bad-driver");
+    run(&engine, "bad-driver").unwrap();
+    let retry = lock(&engine.state).card_retry;
+    // Unloaded and needed again: straight to the processor.
+    lock(&engine.state).unload();
+    run(&engine, "bad-driver").unwrap();
+    assert_eq!(engine.status().device.as_deref(), Some("cpu"));
+    assert_eq!(lock(&engine.state).card_failures, 1);
+    assert_eq!(lock(&engine.state).card_retry, retry);
+    // The user's Start button tries it.
+    engine.stop();
+    engine.try_card(&failing);
+    engine.start(&failing, engine.ticket()).unwrap();
+    assert!(lock(&engine.state).card_retry > retry);
+}
+
+#[test]
 fn asking_for_the_processor_replaces_a_process_on_the_card() {
     let engine = pretend();
     run(&engine, "a").unwrap();
@@ -542,6 +561,7 @@ fn turbo_preload_exercises_the_card_but_a_recording_load_does_not() {
     engine.tidy(Some(&turbo), true, None);
     assert_eq!(engine.status().device.as_deref(), Some("cpu"));
     engine.stop();
+    engine.try_card(&turbo);
     engine.start(&turbo, engine.ticket()).unwrap();
     assert_eq!(engine.status().device.as_deref(), Some("gpu"));
 }

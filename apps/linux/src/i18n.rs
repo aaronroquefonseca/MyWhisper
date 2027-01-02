@@ -233,6 +233,7 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
         "group.language" => ("Language", "Idioma"),
         "group.microphone" => ("Microphone", "Micrófono"),
         "group.dictation" => ("Dictation", "Dictado"),
+        "group.paste" => ("Paste", "Pegar"),
         "group.engine" => ("Engine", "Motor"),
         "group.cloud" => (
             "Cloud provider · your API key",
@@ -299,6 +300,12 @@ pub(crate) fn try_lookup(tag: &str) -> Option<(&'static str, &'static str)> {
             "Haz clic para cambiar el atajo",
         ),
         "hotkeys.add" => ("Add shortcut", "Añadir atajo"),
+        "hotkeys.set" => ("Set shortcut", "Elegir atajo"),
+        "hotkeys.pastelast" => ("Paste last dictation", "Pegar el último dictado"),
+        "hotkeys.pastelast.sub" => (
+            "Pastes your newest dictation again, including one synced from your phone.",
+            "Vuelve a pegar tu dictado más reciente, también si se sincronizó desde el móvil.",
+        ),
         "hotkeys.type" => ("Enter shortcut manually", "Escribir el atajo a mano"),
         "row.pastecombo" => ("Paste shortcut", "Atajo de pegado"),
         "row.startpos" => ("Start position", "Posición inicial"),

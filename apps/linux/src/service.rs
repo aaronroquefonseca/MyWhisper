@@ -336,6 +336,7 @@ pub fn spawn_hotkey_watcher(
                 .into_iter()
                 .map(|binding| (binding.combo, binding.mode))
                 .collect::<Vec<_>>(),
+            settings.paste_last_hotkey.clone(),
             settings.smart_tap_ms,
             settings.backend,
         )
@@ -355,14 +356,7 @@ pub fn spawn_hotkey_watcher(
             if current != last {
                 last = current;
                 eprintln!("[service] hotkeys changed, restarting listener");
-                crate::hotkey::start_dictation(
-                    hotkeys.effective_hotkeys(),
-                    hotkeys.smart_tap_ms,
-                    hotkeys.backend,
-                    down.clone(),
-                    up.clone(),
-                    cancel.clone(),
-                );
+                crate::hotkey::start_dictation(&hotkeys, down.clone(), up.clone(), cancel.clone());
             }
         }
     });
@@ -429,6 +423,7 @@ pub fn start_engine(ticket: u64) {
             let (spec, _) =
                 crate::transcribe::engine_target(&store.load_settings().stt, &paths.data_dir)
                     .ok_or("no local model is ready to run")?;
+            engine.try_card(&spec);
             engine.start(&spec, ticket)
         });
     if let Err(e) = loaded {
@@ -447,6 +442,7 @@ pub fn start_cleaner(ticket: u64) {
             let (spec, _) = crate::transcribe::cleanup_target(lm, &paths.data_dir)
                 .ok_or("no text cleanup model is ready to run")?;
             let system = crate::transcribe::cleanup_system(lm, &settings.dictionary.words);
+            crate::card::forget(spec.id);
             crate::cleaner::cleaner().prepare(&spec, ticket, &system, || {})
         });
     if let Err(e) = loaded {

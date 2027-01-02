@@ -303,6 +303,8 @@ pub struct HotkeySettings {
     /// Legacy single combo (pre-multi-binding). Migrated into
     /// `dictation_hotkeys` on load, then ignored on save.
     pub dictation_hotkey: String,
+    /// Pastes the newest dictation again. Empty: no shortcut.
+    pub paste_last_hotkey: String,
     /// Smart-mode tap ceiling in ms: presses shorter than this
     /// toggle, longer ones hold. Default 150.
     pub smart_tap_ms: u64,
@@ -319,6 +321,8 @@ struct SavedHotkeys {
     dictation_hotkeys: Option<Vec<HotkeyBinding>>,
     #[serde(default)]
     dictation_hotkey: String,
+    #[serde(default)]
+    paste_last_hotkey: String,
     #[serde(default = "default_smart_tap_ms")]
     smart_tap_ms: u64,
     #[serde(default = "default_true")]
@@ -344,6 +348,7 @@ impl From<SavedHotkeys> for HotkeySettings {
         Self {
             dictation_hotkeys,
             dictation_hotkey: saved.dictation_hotkey,
+            paste_last_hotkey: saved.paste_last_hotkey,
             smart_tap_ms: saved.smart_tap_ms,
             hotkeys_enabled: saved.hotkeys_enabled,
             backend: saved.backend,
@@ -360,6 +365,7 @@ impl Default for HotkeySettings {
         Self {
             dictation_hotkeys: default_dictation_hotkeys(),
             dictation_hotkey: String::new(),
+            paste_last_hotkey: String::new(),
             smart_tap_ms: default_smart_tap_ms(),
             hotkeys_enabled: true,
             backend: HotkeyBackend::Auto,

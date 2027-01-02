@@ -72,7 +72,7 @@ const GROUPS: &[(&str, &[Link])] = &[
                 icon: "input-keyboard-symbolic",
                 section: "Hotkeys",
                 anchor: "",
-                terms: "hotkeys.add hotkeys.holdlong hotkeys.presstoggle hotkey keyboard teclado push to talk",
+                terms: "hotkeys.add hotkeys.pastelast hotkeys.holdlong hotkeys.presstoggle hotkey keyboard teclado push to talk",
             },
             Link {
                 title: "settings.audio",

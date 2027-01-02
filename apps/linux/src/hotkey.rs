@@ -7,12 +7,12 @@
 //! resolves to `(modifiers, target)` exactly like the C listener:
 //! press emits `KeyDown`, release emits `KeyUp`.
 //!
-//! Actions are an enum (`DictationToggle` today) so future actions
+//! Actions are an enum (`DictationToggle`, `PasteLast`) so future actions
 //! reuse the same manager. Bindings are a `Vec<String>` per action:
 //! any combo may fire it.
 
 use evdev::{Device, EventSummary, EventType, KeyCode};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -28,10 +28,10 @@ mod x11;
 pub(crate) use capture::CaptureRequest;
 pub use capture::{acknowledge_capture_suspend, configure_capture_suspend};
 
-/// Extensible action set. Only dictation exists today.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HotkeyAction {
     DictationToggle,
+    PasteLast,
 }
 
 /// Parsed combo: required modifiers + one target key.
@@ -688,7 +688,7 @@ fn run_loop<D: KeyDevice>(
 /// any previous loop exits. `bindings` maps actions to raw combo
 /// strings; unparsable entries are skipped with a warning.
 pub fn start(
-    bindings: HashMap<HotkeyAction, Vec<crate::settings::HotkeyBinding>>,
+    bindings: BTreeMap<HotkeyAction, Vec<crate::settings::HotkeyBinding>>,
     on_event: HotkeyCallback,
     on_status: Arc<dyn Fn(HotkeyStatus) + Send + Sync + 'static>,
 ) {
@@ -705,7 +705,7 @@ pub fn start(
 }
 
 fn start_with_bindings(
-    bindings: HashMap<HotkeyAction, Vec<crate::settings::HotkeyBinding>>,
+    bindings: BTreeMap<HotkeyAction, Vec<crate::settings::HotkeyBinding>>,
     backend: crate::settings::HotkeyBackend,
     on_event: BindingCallback,
     on_status: Arc<dyn Fn(HotkeyStatus) + Send + Sync + 'static>,
@@ -886,20 +886,36 @@ impl Activation {
 /// the pill) hooks into `down` / `up`. Call on startup and after
 /// every hotkey change.
 pub fn start_dictation(
-    bindings: Vec<crate::settings::HotkeyBinding>,
-    tap_ms: u64,
-    backend: crate::settings::HotkeyBackend,
+    hotkeys: &crate::settings::HotkeySettings,
     down: DictationHook,
     up: DictationHook,
     cancel: DictationHook,
 ) {
+    let bindings = hotkeys.effective_hotkeys();
+    let tap_ms = hotkeys.smart_tap_ms;
     let command_mode = bindings
         .first()
         .map_or(crate::settings::ActivationMode::Push, |b| b.mode);
-    let mut map = HashMap::new();
+    // Sorted: the desktop portal remembers shortcuts by their place.
+    let mut map = BTreeMap::new();
     map.insert(HotkeyAction::DictationToggle, bindings);
+    if !hotkeys.paste_last_hotkey.is_empty() {
+        let binding = crate::settings::HotkeyBinding {
+            combo: hotkeys.paste_last_hotkey.clone(),
+            mode: crate::settings::ActivationMode::Push,
+        };
+        map.insert(HotkeyAction::PasteLast, vec![binding]);
+    }
     let activation = std::sync::Mutex::new(Activation::default());
     let on_event: BindingCallback = Arc::new(move |event, binding| {
+        match event {
+            // Once the keys are up, so they don't mix with the paste.
+            HotkeyEvent::Up(HotkeyAction::PasteLast, _) => {
+                return crate::transcribe::paste_last();
+            }
+            HotkeyEvent::Down(HotkeyAction::PasteLast, _) => return,
+            _ => {}
+        }
         let effect = activation
             .lock()
             .unwrap()
@@ -920,7 +936,7 @@ pub fn start_dictation(
         set_status(Some(status));
     });
     set_status(None);
-    start_with_bindings(map, backend, on_event, on_status);
+    start_with_bindings(map, hotkeys.backend, on_event, on_status);
 }
 
 #[cfg(test)]
@@ -1450,7 +1466,7 @@ mod tests {
             // Exercise original startup/rescan/dispatch through the listener
             // thread. Its first scan receives the already-grabbed owned fd;
             // it never scans or emits into a host keyboard.
-            let mut bindings = HashMap::new();
+            let mut bindings = BTreeMap::new();
             bindings.insert(
                 HotkeyAction::DictationToggle,
                 vec![crate::settings::HotkeyBinding {
